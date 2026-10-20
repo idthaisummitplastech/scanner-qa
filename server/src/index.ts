@@ -1,0 +1,72 @@
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import dotenv from 'dotenv';
+import path from 'path';
+import { initDb, UPLOAD_DIR } from './db';
+
+import authRouter from './routes/auth';
+import scanRouter from './routes/scan';
+import videosRouter from './routes/videos';
+import logsRouter from './routes/logs';
+import usersRouter from './routes/users';
+import computersRouter from './routes/computers';
+import dashboardRouter from './routes/dashboard';
+
+dotenv.config();
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+// Enable CORS for development and production
+app.use(cors({
+  origin: true,
+  credentials: true,
+}));
+
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Health check
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    status: 'online',
+    app: 'System-QGate Backend API',
+    timestamp: new Date().toISOString()
+  });
+});
+
+// API Routes
+app.use('/api/auth', authRouter);
+app.use('/api/scan', scanRouter);
+app.use('/api/videos', videosRouter);
+app.use('/api/logs', logsRouter);
+app.use('/api/users', usersRouter);
+app.use('/api/computers', computersRouter);
+app.use('/api/dashboard', dashboardRouter);
+
+// Global error handler
+app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('Unhandled server error:', err);
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || 'Terjadi kesalahan internal pada server.',
+  });
+});
+
+// Start server and initialize PostgreSQL schema
+async function startServer() {
+  try {
+    await initDb();
+    app.listen(PORT, () => {
+      console.log(`=================================================`);
+      console.log(`🚀 System-QGate Server running on http://localhost:${PORT}`);
+      console.log(`📁 Upload directory: ${UPLOAD_DIR}`);
+      console.log(`=================================================`);
+    });
+  } catch (error) {
+    console.error('Fatal error starting server:', error);
+    process.exit(1);
+  }
+}
+
+startServer();

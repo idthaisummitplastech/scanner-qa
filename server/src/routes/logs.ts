@@ -1,0 +1,364 @@
+import { Router, Request, Response } from 'express';
+import ExcelJS from 'exceljs';
+import { pool } from '../db';
+import { requireAuth } from '../middleware/auth';
+
+const router = Router();
+
+// Helper to generate timestamp string YYYYMMDD_HHmmss
+function getTimestampString(): string {
+  const now = new Date();
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  const y = now.getFullYear();
+  const m = pad(now.getMonth() + 1);
+  const d = pad(now.getDate());
+  const h = pad(now.getHours());
+  const min = pad(now.getMinutes());
+  const s = pad(now.getSeconds());
+  return `${y}${m}${d}_${h}${min}${s}`;
+}
+
+// Helper to build SQL WHERE clause based on query filters
+function buildLogFilter(query: any) {
+  const conditions: string[] = [];
+  const params: any[] = [];
+  let paramIndex = 1;
+
+  // 1. Date filters
+  if (query.today_only === 'true' || query.today_only === true) {
+    conditions.push(`l.created_at >= CURRENT_DATE AND l.created_at < CURRENT_DATE + INTERVAL '1 day'`);
+  } else {
+    if (query.from_date) {
+      conditions.push(`l.created_at >= $${paramIndex}`);
+      params.push(`${query.from_date} 00:00:00`);
+      paramIndex++;
+    }
+    if (query.to_date) {
+      conditions.push(`l.created_at <= $${paramIndex}`);
+      params.push(`${query.to_date} 23:59:59`);
+      paramIndex++;
+    }
+  }
+
+  // 2. Computer filter
+  if (query.computer_code && query.computer_code !== 'ALL' && query.computer_code !== '') {
+    conditions.push(`l.computer_code = $${paramIndex}`);
+    params.push(query.computer_code);
+    paramIndex++;
+  }
+
+  // 3. Status filter
+  if (query.status && query.status !== 'ALL') {
+    conditions.push(`l.status = $${paramIndex}`);
+    params.push(query.status);
+    paramIndex++;
+  }
+
+  // 4. Search query
+  if (query.search && query.search.trim() !== '') {
+    conditions.push(`(l.barcode ILIKE $${paramIndex} OR l.computer_name ILIKE $${paramIndex} OR f.part_name ILIKE $${paramIndex})`);
+    params.push(`%${query.search.trim()}%`);
+    paramIndex++;
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { whereClause, params };
+}
+
+// 1. Get filtered logs for web UI
+router.get('/', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { whereClause, params } = buildLogFilter(req.query);
+    const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+    const limit = Math.min(100, Math.max(10, parseInt(req.query.limit as string, 10) || 25));
+    const offset = (page - 1) * limit;
+
+    const countQuery = `
+      SELECT COUNT(l.id) AS total_count 
+      FROM scan_logs l
+      LEFT JOIN barcode_folders f ON l.folder_id = f.id
+      ${whereClause}
+    `;
+    const countResult = await pool.query(countQuery, params);
+    const totalRecords = parseInt(countResult.rows[0].total_count, 10);
+
+    const dataQuery = `
+      SELECT 
+        l.id,
+        l.computer_code,
+        l.computer_name,
+        l.barcode,
+        l.status,
+        l.videos_count,
+        l.ip_address,
+        l.created_at,
+        f.part_name,
+        f.id AS folder_id
+      FROM scan_logs l
+      LEFT JOIN barcode_folders f ON l.folder_id = f.id
+      ${whereClause}
+      ORDER BY l.created_at DESC
+      LIMIT ${limit} OFFSET ${offset}
+    `;
+    const dataResult = await pool.query(dataQuery, params);
+
+    // Summary stats for quick cards
+    const statsQuery = `
+      SELECT 
+        COUNT(*) AS total_all,
+        COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE) AS today_scans,
+        COUNT(*) FILTER (WHERE status = 'MATCH') AS match_scans,
+        COUNT(*) FILTER (WHERE status = 'NOT_FOUND') AS not_found_scans
+      FROM scan_logs
+    `;
+    const statsResult = await pool.query(statsQuery);
+
+    return res.json({
+      success: true,
+      data: dataResult.rows,
+      pagination: {
+        page,
+        limit,
+        total_records: totalRecords,
+        total_pages: Math.ceil(totalRecords / limit),
+      },
+      stats: statsResult.rows[0],
+    });
+  } catch (error) {
+    console.error('Fetch logs error:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengambil data log scan.' });
+  }
+});
+
+// 2. Export logs to Excel (.xlsx) with multi-sheet per computer name
+router.get('/export', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { whereClause, params } = buildLogFilter(req.query);
+
+    // Fetch all logs matching the filter, ordered DESC by created_at
+    const exportQuery = `
+      SELECT 
+        l.id,
+        l.computer_code,
+        l.computer_name,
+        l.barcode,
+        l.status,
+        l.videos_count,
+        l.ip_address,
+        l.user_agent,
+        l.created_at,
+        f.part_name
+      FROM scan_logs l
+      LEFT JOIN barcode_folders f ON l.folder_id = f.id
+      ${whereClause}
+      ORDER BY l.created_at DESC
+    `;
+
+    const result = await pool.query(exportQuery, params);
+    const rows = result.rows;
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'System-QGate Inspection Gateway';
+    workbook.created = new Date();
+
+    const timestamp = getTimestampString();
+    const fileName = `log_quality_${timestamp}.xlsx`;
+
+    // Helper to format worksheet columns & styling
+    const applyTableStyles = (worksheet: ExcelJS.Worksheet, title: string, dataRows: any[]) => {
+      // Title Block
+      worksheet.mergeCells('A1:H1');
+      const titleCell = worksheet.getCell('A1');
+      titleCell.value = `SYSTEM-QGATE - LOG QUALITY INSPECTION [${title}]`;
+      titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+      titleCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FF0F766E' } // Teal 700
+      };
+      titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      worksheet.getRow(1).height = 32;
+
+      // Subtitle info
+      worksheet.mergeCells('A2:H2');
+      const infoCell = worksheet.getCell('A2');
+      infoCell.value = `Waktu Ekspor: ${new Date().toLocaleString('id-ID')} | Total Data: ${dataRows.length} Scan`;
+      infoCell.font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FF334155' } };
+      infoCell.alignment = { horizontal: 'left', vertical: 'middle' };
+      worksheet.getRow(2).height = 20;
+
+      // Header row definition
+      const headers = [
+        'No',
+        'Waktu Scan (Timestamp)',
+        'Kode Komputer (PK)',
+        'Nama Komputer / Stasiun',
+        'Barcode Discan',
+        'Part / Komponen',
+        'Status Hasil',
+        'Jumlah Video',
+      ];
+
+      const headerRow = worksheet.getRow(4);
+      headers.forEach((h, idx) => {
+        const cell = headerRow.getCell(idx + 1);
+        cell.value = h;
+        cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FF1E293B' } // Slate 800
+        };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        cell.border = {
+          top: { style: 'thin' },
+          left: { style: 'thin' },
+          bottom: { style: 'medium' },
+          right: { style: 'thin' }
+        };
+      });
+      headerRow.height = 26;
+
+      // Populate Data Rows
+      dataRows.forEach((row, index) => {
+        const rowNumber = index + 5;
+        const excelRow = worksheet.getRow(rowNumber);
+        const scanDate = new Date(row.created_at);
+        const formattedDate = scanDate.toLocaleString('id-ID', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
+
+        const isMatch = row.status === 'MATCH';
+
+        excelRow.getCell(1).value = index + 1;
+        excelRow.getCell(2).value = formattedDate;
+        excelRow.getCell(3).value = row.computer_code || '-';
+        excelRow.getCell(4).value = row.computer_name || '-';
+        excelRow.getCell(5).value = row.barcode;
+        excelRow.getCell(6).value = row.part_name || '-';
+        excelRow.getCell(7).value = isMatch ? 'MATCH' : 'NOT FOUND';
+        excelRow.getCell(8).value = row.videos_count || 0;
+
+        // Alternating row styling & status coloring
+        const isEven = index % 2 === 0;
+        const rowBg = isEven ? 'FFF8FAFC' : 'FFFFFFFF';
+
+        for (let c = 1; c <= 8; c++) {
+          const cCell = excelRow.getCell(c);
+          cCell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: rowBg }
+          };
+          cCell.border = {
+            top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          };
+          cCell.font = { name: 'Arial', size: 9 };
+          if (c === 1 || c === 2 || c === 3 || c === 7 || c === 8) {
+            cCell.alignment = { horizontal: 'center', vertical: 'middle' };
+          } else {
+            cCell.alignment = { horizontal: 'left', vertical: 'middle' };
+          }
+        }
+
+        // Highlight status cell
+        const statusCell = excelRow.getCell(7);
+        if (isMatch) {
+          statusCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF065F46' } };
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+        } else {
+          statusCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF991B1B' } };
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+        }
+
+        excelRow.height = 22;
+      });
+
+      // Set Column Widths
+      worksheet.columns = [
+        { width: 6 },  // No
+        { width: 22 }, // Waktu Scan
+        { width: 20 }, // Kode Komputer
+        { width: 30 }, // Nama Komputer
+        { width: 22 }, // Barcode
+        { width: 25 }, // Part Name
+        { width: 15 }, // Status
+        { width: 14 }, // Jumlah Video
+      ];
+    };
+
+    // User requirement logic:
+    // "jika tidak memilih filter maka export semua tapi jangan di jadikan 1 sheet diexcel, tapi sheet diexcel itu di buat pernama komputer"
+    const isSpecificComputer = req.query.computer_code && req.query.computer_code !== 'ALL';
+
+    if (isSpecificComputer) {
+      // Single computer filtered -> 1 sheet named after that computer
+      const sheetName = (req.query.computer_code as string).substring(0, 31).replace(/[\\/\?\*\[\]]/g, '_');
+      const ws = workbook.addWorksheet(sheetName);
+      applyTableStyles(ws, req.query.computer_code as string, rows);
+    } else {
+      // All computers -> Create separate sheets per computer name!
+      // First, group rows by computer name (or computer_code)
+      const computerGroups = new Map<string, any[]>();
+
+      for (const row of rows) {
+        const key = (row.computer_name || row.computer_code || 'UNREGISTERED').trim();
+        if (!computerGroups.has(key)) {
+          computerGroups.set(key, []);
+        }
+        computerGroups.get(key)!.push(row);
+      }
+
+      if (computerGroups.size === 0) {
+        // Empty data case: create at least one sheet
+        const ws = workbook.addWorksheet('Semua Komputer');
+        applyTableStyles(ws, 'Semua Komputer', []);
+      } else {
+        // Also create a Summary Overview sheet first
+        const overviewWs = workbook.addWorksheet('Ringkasan_Semua');
+        applyTableStyles(overviewWs, 'SEMUA KOMPUTER (OVERVIEW)', rows);
+
+        // Now create a dedicated sheet for each computer name!
+        const existingNames = new Set<string>();
+        existingNames.add('Ringkasan_Semua');
+
+        for (const [computerName, compRows] of computerGroups.entries()) {
+          // Excel sheet names cannot exceed 31 chars and cannot contain: \ / ? * : [ ]
+          let cleanSheetName = computerName
+            .replace(/[\\/\?\*\[\]:]/g, '_')
+            .substring(0, 30);
+
+          let counter = 1;
+          while (existingNames.has(cleanSheetName)) {
+            cleanSheetName = `${computerName.substring(0, 26)}_${counter++}`;
+          }
+          existingNames.add(cleanSheetName);
+
+          const ws = workbook.addWorksheet(cleanSheetName);
+          applyTableStyles(ws, computerName, compRows);
+        }
+      }
+    }
+
+    // Set Response Headers
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+
+    // Stream workbook to client
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error('Export logs error:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengekspor data log ke Excel.' });
+  }
+});
+
+export default router;

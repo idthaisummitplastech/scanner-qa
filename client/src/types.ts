@@ -1,0 +1,85 @@
+export interface User {
+  id: number;
+  username: string;
+  email: string;
+  name: string;
+  role: 'admin' | 'operator';
+  mfa_enabled: boolean;
+  created_at: string;
+}
+
+export interface Computer {
+  computer_code: string;
+  name: string;
+  location?: string;
+  ip_address?: string;
+  is_active: boolean;
+  last_seen_at?: string;
+  created_at?: string;
+  total_scans?: number;
+  today_scans?: number;
+}
+
+export interface BarcodeFolder {
+  id: number;
+  barcode: string;
+  part_name?: string;
+  description?: string;
+  created_at: string;
+  updated_at: string;
+  videos_count: number;
+  total_size_bytes: number;
+}
+
+export interface FolderVideo {
+  id: number;
+  folder_id: number;
+  barcode: string;
+  filename: string;
+  original_name: string;
+  file_size: number;
+  mime_type: string;
+  stream_url: string;
+  created_at: string;
+}
+
+export interface ScanLog {
+  id: number;
+  computer_code: string;
+  computer_name: string;
+  barcode: string;
+  status: 'MATCH' | 'NOT_FOUND';
+  videos_count: number;
+  ip_address?: string;
+  created_at: string;
+  part_name?: string;
+  folder_id?: number;
+}
+
+export interface DashboardStats {
+  scans: {
+    total_scans: number;
+    today_scans: number;
+    match_scans: number;
+    not_found_scans: number;
+    today_match_scans: number;
+    match_rate: string;
+  };
+  inventory: {
+    total_folders: number;
+    total_videos: number;
+    total_storage_bytes: number;
+  };
+  stations: {
+    total_computers: number;
+    active_computers: number;
+  };
+  computer_breakdown: Array<{
+    computer_name: string;
+    computer_code: string;
+    scan_count: number;
+    match_count: number;
+    today_count: number;
+  }>;
+  recent_scans: ScanLog[];
+}

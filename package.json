@@ -1,0 +1,17 @@
+{
+  "name": "system-qgate",
+  "version": "1.0.0",
+  "description": "System-QGate - Quality Gate Barcode & Video Inspection System",
+  "scripts": {
+    "server": "npm.cmd --prefix server run dev",
+    "client": "npm.cmd --prefix client run dev",
+    "dev": "concurrently -k -p \"[{name}]\" -n \"SERVER,CLIENT\" -c \"cyan.bold,green.bold\" \"npm.cmd --prefix server run dev\" \"npm.cmd --prefix client run dev\"",
+    "build:server": "npm.cmd --prefix server run build",
+    "build:client": "npm.cmd --prefix client run build",
+    "build": "npm.cmd --prefix server run build && npm.cmd --prefix client run build",
+    "start": "npm.cmd --prefix server run start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

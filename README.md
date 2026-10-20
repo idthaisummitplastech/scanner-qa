@@ -1,0 +1,82 @@
+# Scanner QA (System-QGate)
+
+> **Sistem Inspeksi Quality Gate & Pemantauan Barcode Video**  
+> Aplikasi otomatisasi pemindaian barcode komponen/part dan pemutaran video SOP instruksi kerja di stasiun komputer/workstation produksi.
+
+---
+
+## 🚀 Fitur Utama
+
+- **Public Barcode Scanner (Webcam & Scanner USB):**
+  - Pemindaian barcode kamera otomatis dengan `html5-qrcode`.
+  - Dukungan scanner hardware USB (deteksi Enter / keystroke cepat).
+  - Pengecekan otomatis ke database: Status **MATCH** (video SOP langsung diputar berulang / loop fullscreen) atau **NOT FOUND** (suara alert & pesan peringatan).
+- **Video Management & Barcode Mapping:**
+  - Pengelompokan video berdasarkan kode barcode part / komponen.
+  - Upload multi-video per barcode dengan pratinjau langsung.
+- **Log Pemindaian & Pelaporan Kualitas:**
+  - Riwayat lengkap scan per stasiun komputer, waktu, barcode, dan status.
+  - Filter pencarian berdasarkan tanggal, stasiun, barcode, dan status.
+  - **Ekspor Excel (.xlsx)** otomatis terpisah per-Sheet untuk setiap stasiun komputer.
+  - **Ekspor Dokumen PDF (.pdf)** langsung terformat rapi.
+- **Manajemen Stasiun Komputer & Pengguna:**
+  - Pendaftaran stasiun workstation (Kode Komputer PK, IP, dan lokasi line).
+  - Manajemen akun operator & admin dengan dukungan 2FA / MFA.
+
+---
+
+## 🛠️ Arsitektur & Teknologi
+
+- **Backend:** Node.js, Express, TypeScript, PostgreSQL (`pg`), ExcelJS, JWT, Bcrypt.
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons, jsPDF & AutoTable, HTML5-QRCode.
+- **Database:** PostgreSQL (Database: `system_qgate`).
+
+---
+
+## 📦 Panduan Instalasi & Menjalankan
+
+### 1. Prasyarat
+- Node.js (v18 ke atas)
+- PostgreSQL Server
+
+### 2. Konfigurasi Database
+Buat database PostgreSQL baru dengan nama `system_qgate`:
+```sql
+CREATE DATABASE system_qgate;
+```
+
+Salin file lingkungan:
+```bash
+cp server/.env.example server/.env
+```
+Sesuaikan konfigurasi koneksi `DATABASE_URL` di dalam `server/.env`.
+
+### 3. Instalasi Dependensi
+```bash
+# Root & Concurrently
+npm install
+
+# Server
+cd server && npm install && cd ..
+
+# Client
+cd client && npm install && cd ..
+```
+
+### 4. Menjalankan Aplikasi (Development)
+Cukup jalankan file batch:
+```bash
+start.bat
+```
+Atau melalui terminal:
+```bash
+npm run dev
+```
+
+- **Frontend Client:** `http://localhost:5173`
+- **Backend API:** `http://localhost:5000`
+
+---
+
+## 📄 Lisensi & Pemilik
+Dikembangkan untuk sistem kontrol kualitas produksi.
