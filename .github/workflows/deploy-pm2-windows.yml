@@ -42,41 +42,12 @@ jobs:
 
           Write-Host "--- VERSIONS ---"
           node -v; npm.cmd -v; whoami
-          Write-Host "USERPROFILE=$env:USERPROFILE APPDATA=$env:APPDATA"
 
-          # --- Cari PM2 ---
-          $extraPaths = @(
-            (Join-Path $env:APPDATA "npm"),
-            "C:\Users\IT-PLASTECH\AppData\Roaming\npm",
-            "C:\Users\Administrator\AppData\Roaming\npm",
-            "C:\Program Files\nodejs"
-          )
-          foreach ($p in $extraPaths) {
-            if ((Test-Path $p) -and ($env:Path -notlike "*$p*")) { $env:Path = "$env:Path;$p" }
-          }
-          if (-not $env:PM2_HOME) {
-            if (Test-Path "C:\Users\IT-PLASTECH\.pm2") { $env:PM2_HOME = "C:\Users\IT-PLASTECH\.pm2" }
-          }
+          # Verifikasi npx pm2 bisa jalan
+          Write-Host "--- PM2 VERSION ---"
+          npx pm2 -v
 
-          $pm2Cmd = (Get-Command pm2.cmd -ErrorAction SilentlyContinue).Source
-          if (-not $pm2Cmd) {
-            foreach ($p in $extraPaths) {
-              $cand = Join-Path $p "pm2.cmd"
-              if (Test-Path $cand) { $pm2Cmd = $cand; break }
-            }
-          }
-          if (-not $pm2Cmd) {
-            npm.cmd i -g pm2
-            $pm2Cmd = (Get-Command pm2.cmd -ErrorAction SilentlyContinue).Source
-            if (-not $pm2Cmd) {
-              $maybe = Join-Path (Join-Path $env:APPDATA "npm") "pm2.cmd"
-              if (Test-Path $maybe) { $pm2Cmd = $maybe }
-            }
-          }
-          if (-not $pm2Cmd) { throw "pm2.cmd tetap tidak ditemukan" }
-          Write-Host "pm2 at: $pm2Cmd"; & $pm2Cmd -v
-
-          # --- GIT FETCH (web TETAP ON) ---
+          # --- GIT FETCH (server TETAP ON) ---
           Write-Host "--- GIT FETCH (server TETAP ON) ---"
           try { Remove-Item -Path .git\FETCH_HEAD -Force -ErrorAction SilentlyContinue } catch {}
           git fetch origin main
@@ -102,28 +73,20 @@ jobs:
           git clone --depth 1 --branch main $repoUrl $buildDir
           if ($LASTEXITCODE -ne 0) { throw "git clone ke buildDir gagal" }
 
-          # Copy .env files dari live ke build
+          # Copy .env dari live ke build
           Copy-Item "$liveDir\server\.env" "$buildDir\server\.env" -Force -ErrorAction SilentlyContinue
 
           # Install root dependencies
           Set-Location $buildDir
-          Write-Host "npm ci (root)..."
-          npm.cmd ci --legacy-peer-deps 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "npm ci root gagal - fallback npm install"
-            npm.cmd install --legacy-peer-deps
-            if ($LASTEXITCODE -ne 0) { throw "npm install root gagal" }
-          }
+          Write-Host "npm install (root)..."
+          npm.cmd install --legacy-peer-deps
+          if ($LASTEXITCODE -ne 0) { throw "npm install root gagal" }
 
           # Install + build server
           Set-Location "$buildDir\server"
-          Write-Host "npm ci (server)..."
-          npm.cmd ci --legacy-peer-deps 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "npm ci server gagal - fallback npm install"
-            npm.cmd install --legacy-peer-deps
-            if ($LASTEXITCODE -ne 0) { throw "npm install server gagal" }
-          }
+          Write-Host "npm install (server)..."
+          npm.cmd install --legacy-peer-deps
+          if ($LASTEXITCODE -ne 0) { throw "npm install server gagal" }
           Write-Host "tsc build server..."
           npm.cmd run build
           if ($LASTEXITCODE -ne 0) { throw "Server build (tsc) gagal" }
@@ -131,13 +94,9 @@ jobs:
 
           # Install + build client
           Set-Location "$buildDir\client"
-          Write-Host "npm ci (client)..."
-          npm.cmd ci --legacy-peer-deps 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "npm ci client gagal - fallback npm install"
-            npm.cmd install --legacy-peer-deps
-            if ($LASTEXITCODE -ne 0) { throw "npm install client gagal" }
-          }
+          Write-Host "npm install (client)..."
+          npm.cmd install --legacy-peer-deps
+          if ($LASTEXITCODE -ne 0) { throw "npm install client gagal" }
           Write-Host "vite build client..."
           npm.cmd run build
           if ($LASTEXITCODE -ne 0) { throw "Client build (vite) gagal" }
@@ -150,7 +109,7 @@ jobs:
           Set-Location $liveDir
 
           # Stop PM2 process
-          try { & $pm2Cmd stop $pm2Name 2>&1 | Out-String | Write-Host } catch {}
+          try { npx pm2 stop $pm2Name 2>&1 | Out-String | Write-Host } catch {}
           Start-Sleep -Seconds 2
 
           # Reset git ke commit terbaru
@@ -190,9 +149,6 @@ jobs:
             Copy-Item "$buildDir\server\node_modules" "server\node_modules" -Recurse -Force
           } else { Write-Host "server package-lock sama - skip." }
 
-          # Client (only needed if node_modules needed at runtime, normally not for Vite builds)
-          # Skip client node_modules - not needed at runtime
-
           # Copy package files
           Copy-Item "$buildDir\package.json" ".\package.json" -Force -ErrorAction SilentlyContinue
           Copy-Item "$buildDir\package-lock.json" ".\package-lock.json" -Force -ErrorAction SilentlyContinue
@@ -200,15 +156,15 @@ jobs:
           Copy-Item "$buildDir\server\package-lock.json" "server\package-lock.json" -Force -ErrorAction SilentlyContinue
 
           # Start/restart PM2
-          & $pm2Cmd restart $pm2Name 2>&1 | Out-String | Write-Host
+          npx pm2 restart $pm2Name 2>&1 | Out-String | Write-Host
           if ($LASTEXITCODE -ne 0) {
             Write-Host "PM2 restart gagal - start baru..."
             Set-Location $liveDir
-            & $pm2Cmd start "node server/dist/index.js" --name $pm2Name --cwd $liveDir
+            npx pm2 start "node server/dist/index.js" --name $pm2Name --cwd $liveDir
           }
 
-          & $pm2Cmd save
-          & $pm2Cmd list
+          npx pm2 save
+          npx pm2 list
 
           # Cleanup build directory
           try { Remove-Item -Recurse -Force $buildDir -ErrorAction SilentlyContinue } catch {}
@@ -217,26 +173,6 @@ jobs:
 
       - name: Health check :3010
         run: |
-          $extraPaths = @(
-            (Join-Path $env:APPDATA "npm"),
-            "C:\Users\IT-PLASTECH\AppData\Roaming\npm",
-            "C:\Users\Administrator\AppData\Roaming\npm",
-            "C:\Program Files\nodejs"
-          )
-          foreach ($p in $extraPaths) {
-            if ((Test-Path $p) -and ($env:Path -notlike "*$p*")) { $env:Path = "$env:Path;$p" }
-          }
-          if (-not $env:PM2_HOME) {
-            if (Test-Path "C:\Users\IT-PLASTECH\.pm2") { $env:PM2_HOME = "C:\Users\IT-PLASTECH\.pm2" }
-          }
-          $pm2Cmd = (Get-Command pm2.cmd -ErrorAction SilentlyContinue).Source
-          if (-not $pm2Cmd) {
-            foreach ($p in $extraPaths) {
-              $cand = Join-Path $p "pm2.cmd"
-              if (Test-Path $cand) { $pm2Cmd = $cand; break }
-            }
-          }
-
           Write-Host "Menunggu :3010 (polling 60s)..."
           $maxAttempts = 20; $attempt = 0; $healthy = $false
 
@@ -267,7 +203,7 @@ jobs:
           if (-not $healthy) {
             Write-Host "=== DIAG ==="
             netstat -ano | findstr 3010
-            if ($pm2Cmd) { & $pm2Cmd logs system-qgate --lines 50 --nostream }
+            npx pm2 logs system-qgate --lines 50 --nostream
             throw "Health check :3010 gagal setelah 60s"
           }
 
