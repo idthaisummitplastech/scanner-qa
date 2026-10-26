@@ -1157,6 +1157,12 @@ export const VideoManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleCreateFolder} className="p-6 space-y-4">
+              {errorMsg && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Plant Location *
@@ -1274,6 +1280,12 @@ export const VideoManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleEditFolder} className="p-6 space-y-4">
+              {errorMsg && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Plant Location *
@@ -1389,6 +1401,12 @@ export const VideoManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleUploadMedia} className="p-6 space-y-4 overflow-y-auto flex-1">
+              {errorMsg && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               {/* Hidden file inputs */}
               <input
                 type="file"

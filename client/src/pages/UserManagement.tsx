@@ -635,6 +635,12 @@ export const UserManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleCreateUser} className="p-6 space-y-4">
+              {errorMsg && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Account Role *</label>
                 <select
@@ -818,6 +824,12 @@ export const UserManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleUpdateUser} className="p-6 space-y-4">
+              {errorMsg && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Account Role *</label>
                 <select
@@ -950,6 +962,12 @@ export const UserManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleResetPassword} className="p-6 space-y-4">
+              {errorMsg && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <p className="text-xs text-slate-300">
                 Resetting password for account <strong className="text-teal-400 font-mono">@{selectedUser.username}</strong> ({selectedUser.name})
                 {selectedUser.employee_id && (
@@ -1025,6 +1043,12 @@ export const UserManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleBulkImport} className="p-6 space-y-4">
+              {errorMsg && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2 text-xs text-slate-300">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-teal-300 flex items-center gap-1.5">
