@@ -13,9 +13,11 @@ import computersRouter from "./routes/computers";
 import dashboardRouter from "./routes/dashboard";
 
 dotenv.config();
+dotenv.config({ path: path.join(__dirname, "../.env") });
+dotenv.config({ path: path.join(process.cwd(), "server/.env") });
 
 const app = express();
-const PORT = process.env.PORT || 5001;
+const PORT = process.env.PORT || 3010;
 
 // Enable CORS for development and production
 app.use(

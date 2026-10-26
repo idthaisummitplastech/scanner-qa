@@ -5,6 +5,8 @@ import path from "path";
 import fs from "fs";
 
 dotenv.config();
+dotenv.config({ path: path.join(__dirname, "../.env") });
+dotenv.config({ path: path.join(process.cwd(), "server/.env") });
 
 const connectionString =
   process.env.DATABASE_URL ||
