@@ -55,7 +55,7 @@ router.get('/detect-station', async (req: Request, res: Response) => {
         is_locked: true,
         client_ip: clientIp,
         computer: comp,
-        message: `Stasiun otomatis dikunci ke '${comp.computer_code}' berdasarkan alamat IP (${clientIp}).`
+        message: `Station automatically locked to '${comp.computer_code}' based on IP address (${clientIp}).`
       });
     }
 
@@ -65,11 +65,11 @@ router.get('/detect-station', async (req: Request, res: Response) => {
       is_locked: false,
       client_ip: clientIp,
       computer: null,
-      message: `Alamat IP (${clientIp}) belum terdaftar. Stasiun komputer dapat dipilih secara bebas.`
+      message: `IP address (${clientIp}) not registered. Workstation can be selected manually.`
     });
   } catch (error) {
     console.error('Detect station error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mendeteksi stasiun berdasarkan IP.' });
+    return res.status(500).json({ success: false, message: 'Failed to detect station based on IP.' });
   }
 });
 
@@ -78,7 +78,7 @@ router.post('/', async (req: Request, res: Response) => {
   try {
     const { barcode, computer_code, computer_name } = req.body;
     if (!barcode || typeof barcode !== 'string' || barcode.trim().length === 0) {
-      return res.status(400).json({ success: false, message: 'Kode barcode tidak boleh kosong.' });
+      return res.status(400).json({ success: false, message: 'Barcode code cannot be empty.' });
     }
 
     const cleanBarcode = barcode.trim();
@@ -117,12 +117,12 @@ router.post('/', async (req: Request, res: Response) => {
       folderData = folderResult.rows[0];
       folderId = folderData.id;
 
-      // Get all videos for this folder
+      // Get all media (videos & photos) for this folder
       const videoResult = await pool.query(
-        `SELECT id, barcode, filename, original_name, file_size, mime_type, created_at 
+        `SELECT id, barcode, filename, original_name, file_size, mime_type, media_type, display_duration_seconds, sort_order, created_at 
          FROM folder_videos 
          WHERE folder_id = $1 
-         ORDER BY id ASC`,
+         ORDER BY sort_order ASC, id ASC`,
         [folderId]
       );
       videos = videoResult.rows.map(v => ({
@@ -155,12 +155,12 @@ router.post('/', async (req: Request, res: Response) => {
       log_id: logRecord.id,
       timestamp: logRecord.created_at,
       message: status === 'MATCH' 
-        ? `Barcode '${cleanBarcode}' ditemukan! Memuat ${videos.length} video inspeksi.`
-        : `Barcode '${cleanBarcode}' tidak terdaftar dalam database folder video.`
+        ? `Barcode '${cleanBarcode}' verified! Loaded ${videos.length} inspection video(s).`
+        : `Barcode '${cleanBarcode}' is not registered in the video folders database.`
     });
   } catch (error) {
     console.error('Scan processing error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal memproses pemindaian barcode.' });
+    return res.status(500).json({ success: false, message: 'Failed to process barcode scan.' });
   }
 });
 
@@ -175,7 +175,7 @@ router.get('/computers', async (_req: Request, res: Response) => {
     );
     return res.json({ success: true, computers: result.rows });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Gagal mengambil daftar stasiun komputer.' });
+    return res.status(500).json({ success: false, message: 'Failed to retrieve computer stations.' });
   }
 });
 
@@ -184,7 +184,7 @@ router.post('/register-computer', async (req: Request, res: Response) => {
   try {
     const { computer_code, name, location } = req.body;
     if (!computer_code) {
-      return res.status(400).json({ success: false, message: 'Kode komputer (Primary Key) wajib diisi.' });
+      return res.status(400).json({ success: false, message: 'Workstation code (Primary Key) is required.' });
     }
 
     const cleanCode = computer_code.trim().toUpperCase();
@@ -206,12 +206,12 @@ router.post('/register-computer', async (req: Request, res: Response) => {
 
     return res.json({
       success: true,
-      message: `Stasiun ${cleanCode} (${cleanName}) berhasil didaftarkan.`,
+      message: `Station ${cleanCode} (${cleanName}) registered successfully.`,
       computer: { code: cleanCode, name: cleanName }
     });
   } catch (error) {
     console.error('Register computer error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mendaftarkan stasiun komputer.' });
+    return res.status(500).json({ success: false, message: 'Failed to register workstation.' });
   }
 });
 

@@ -1,10 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
-import { requireAuth } from '../middleware/auth';
+import { requireAdmin } from '../middleware/auth';
 
 const router = Router();
 
-router.use(requireAuth);
+router.use(requireAdmin);
 
 router.get('/stats', async (_req: Request, res: Response) => {
   try {
@@ -96,7 +96,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
     });
   } catch (error) {
     console.error('Dashboard stats error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal memuat statistik dashboard.' });
+    return res.status(500).json({ success: false, message: 'Failed to load dashboard statistics.' });
   }
 });
 

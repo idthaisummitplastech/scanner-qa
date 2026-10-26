@@ -18,10 +18,19 @@ import {
   AlertTriangle,
   Loader2,
   Info,
-  FileText
+  FileText,
+  Lock
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useStation } from '../context/StationContext';
 
 export const LogsPage: React.FC = () => {
+  const { user, isAdmin } = useAuth();
+  const { computerCode } = useStation();
+
+  // If user is not admin, default to their assigned station (or local station)
+  const defaultStation = !isAdmin ? (user?.assigned_computer_code || computerCode || 'PC-LINE-01') : 'ALL';
+
   const [logs, setLogs] = useState<ScanLog[]>([]);
   const [computers, setComputers] = useState<Computer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -32,7 +41,7 @@ export const LogsPage: React.FC = () => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [todayOnly, setTodayOnly] = useState(false);
-  const [selectedComputer, setSelectedComputer] = useState('ALL');
+  const [selectedComputer, setSelectedComputer] = useState(defaultStation);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [search, setSearch] = useState('');
 
@@ -109,6 +118,13 @@ export const LogsPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!isAdmin) {
+      const station = user?.assigned_computer_code || computerCode || 'PC-LINE-01';
+      setSelectedComputer(station);
+    }
+  }, [isAdmin, user?.assigned_computer_code, computerCode]);
+
+  useEffect(() => {
     fetchLogs(1);
   }, [fromDate, toDate, todayOnly, selectedComputer, statusFilter]);
 
@@ -116,7 +132,7 @@ export const LogsPage: React.FC = () => {
     setFromDate('');
     setToDate('');
     setTodayOnly(false);
-    setSelectedComputer('ALL');
+    setSelectedComputer(!isAdmin ? (user?.assigned_computer_code || computerCode || 'PC-LINE-01') : 'ALL');
     setStatusFilter('ALL');
     setSearch('');
   };
@@ -163,7 +179,7 @@ export const LogsPage: React.FC = () => {
       });
 
       if (!response.ok) {
-        throw new Error('Gagal mengekspor file excel.');
+        throw new Error('Failed to export Excel file.');
       }
 
       // Read Content-Disposition header to get generated filename
@@ -186,7 +202,7 @@ export const LogsPage: React.FC = () => {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch (err: any) {
-      alert(err.message || 'Gagal mengekspor log.');
+      alert(err.message || 'Failed to export logs.');
     } finally {
       setIsExporting(false);
     }
@@ -225,7 +241,7 @@ export const LogsPage: React.FC = () => {
       }>(`/logs?${params.toString()}`);
 
       if (!res.success || !res.data) {
-        throw new Error('Gagal mengambil data untuk ekspor PDF.');
+        throw new Error('Failed to fetch data for PDF export.');
       }
 
       const rowsData = res.data;
@@ -237,22 +253,22 @@ export const LogsPage: React.FC = () => {
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(14);
       doc.setFont('helvetica', 'bold');
-      doc.text('SYSTEM-QGATE - LOG QUALITY INSPECTION REPORT', 18, 20);
+      doc.text('SYSTEM-QGATE - QUALITY INSPECTION LOG REPORT', 18, 20);
 
       // Subtitle
       doc.setTextColor(51, 65, 85);
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
-      const filterInfo = selectedComputer === 'ALL' ? 'Semua Stasiun' : `Stasiun: ${selectedComputer}`;
-      doc.text(`Waktu Unduh: ${new Date().toLocaleString('id-ID')} | Filter: ${filterInfo} | Total: ${rowsData.length} Scan`, 14, 32);
+      const filterInfo = selectedComputer === 'ALL' ? 'All Workstations' : `Workstation: ${selectedComputer}`;
+      doc.text(`Exported At: ${new Date().toLocaleString('en-US')} | Filter: ${filterInfo} | Total: ${rowsData.length} Scans`, 14, 32);
 
       // AutoTable
       autoTable(doc, {
         startY: 36,
-        head: [['No', 'Waktu Scan', 'Kode Stasiun', 'Nama Stasiun / Komputer', 'Barcode Discan', 'Part / Komponen', 'Status', 'Jml Video']],
+        head: [['#', 'Scan Timestamp', 'Station Code', 'Workstation Name', 'Scanned Barcode', 'Part / Component', 'Status', 'Videos']],
         body: rowsData.map((row, idx) => [
           idx + 1,
-          new Date(row.created_at).toLocaleString('id-ID'),
+          new Date(row.created_at).toLocaleString('en-US'),
           row.computer_code || '-',
           row.computer_name || '-',
           row.barcode,
@@ -279,7 +295,7 @@ export const LogsPage: React.FC = () => {
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       doc.save(`log_quality_${timestamp}.pdf`);
     } catch (err: any) {
-      alert(err.message || 'Gagal mengekspor log ke PDF.');
+      alert(err.message || 'Failed to export logs to PDF.');
     } finally {
       setIsExportingPdf(false);
     }
@@ -291,11 +307,11 @@ export const LogsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-white tracking-tight">
-            Log Pemindaian Quality Gate & Ekspor Laporan
+            Quality Gate Scan Logs & Report Export
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Data riwayat pemindaian barcode dari seluruh stasiun komputer. 
-            Dapat diekspor ke format Excel (.xlsx) dengan multi-sheet dan dokumen PDF (.pdf).
+            Barcode scanning history from all workstations. 
+            Can be exported to multi-sheet Excel (.xlsx) and PDF (.pdf) formats.
           </p>
         </div>
 
@@ -306,14 +322,14 @@ export const LogsPage: React.FC = () => {
             onClick={handleExportExcel}
             disabled={isExporting || totalRecords === 0}
             className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-emerald-950"
-            title="Unduh log ke file Excel (.xlsx)"
+            title="Download logs as Excel file (.xlsx)"
           >
             {isExporting ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Download className="w-4 h-4" />
             )}
-            <span>Ekspor Excel (.xlsx)</span>
+            <span>Export Excel (.xlsx)</span>
           </button>
 
           {/* PDF Export Button */}
@@ -321,27 +337,44 @@ export const LogsPage: React.FC = () => {
             onClick={handleExportPdf}
             disabled={isExportingPdf || totalRecords === 0}
             className="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-rose-950"
-            title="Unduh log ke file PDF (.pdf)"
+            title="Download logs as PDF file (.pdf)"
           >
             {isExportingPdf ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <FileText className="w-4 h-4" />
             )}
-            <span>Ekspor PDF (.pdf)</span>
+            <span>Export PDF (.pdf)</span>
           </button>
         </div>
       </div>
 
-      {/* Notice on Multi-sheet Excel Generation */}
-      <div className="p-3.5 rounded-xl bg-teal-950/40 border border-teal-800/60 flex items-center gap-3 text-xs text-teal-200">
-        <Info className="w-4 h-4 text-teal-400 shrink-0" />
-        <span>
-          <strong>Fitur Multi-Sheet Excel:</strong>{' '}
-          {selectedComputer === 'ALL'
-            ? 'Anda memilih "Semua Komputer". Hasil ekspor Excel akan otomatis dibuatkan Sheet terpisah untuk masing-masing stasiun komputer (nama file: log_quality_{timestamp}.xlsx).'
-            : `Hasil ekspor Excel akan difokuskan khusus untuk stasiun ${selectedComputer}.`}
-        </span>
+      {/* Notice on Multi-sheet Excel Generation & Workstation Scope */}
+      <div className={`p-3.5 rounded-xl border flex items-center gap-3 text-xs ${
+        !isAdmin 
+          ? 'bg-slate-900/80 border-teal-800/60 text-slate-300' 
+          : 'bg-teal-950/40 border-teal-800/60 text-teal-200'
+      }`}>
+        {!isAdmin ? (
+          <>
+            <Lock className="w-4 h-4 text-teal-400 shrink-0" />
+            <span>
+              <strong>Station Scoped Access:</strong> You are logged in as an Operator assigned to Workstation{' '}
+              <strong className="text-teal-400 font-mono">{user?.assigned_computer_code || computerCode}</strong>.
+              Report viewing and export downloads are restricted to this line.
+            </span>
+          </>
+        ) : (
+          <>
+            <Info className="w-4 h-4 text-teal-400 shrink-0" />
+            <span>
+              <strong>Multi-Sheet Excel Feature:</strong>{' '}
+              {selectedComputer === 'ALL'
+                ? 'You selected "All Workstations". Excel export will automatically generate separate sheets for each workstation (filename: log_quality_{timestamp}.xlsx).'
+                : `Excel export will focus specifically on workstation ${selectedComputer}.`}
+            </span>
+          </>
+        )}
       </div>
 
       {/* Filter Control Card */}
@@ -350,7 +383,7 @@ export const LogsPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-teal-400" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Filter Log Inspeksi
+              Inspection Log Filters
             </h2>
           </div>
 
@@ -359,15 +392,15 @@ export const LogsPage: React.FC = () => {
             className="text-xs text-slate-400 hover:text-white flex items-center gap-1 transition"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Filter</span>
+            <span>Reset Filters</span>
           </button>
         </div>
 
         {/* Filter Inputs Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Quick Preset: Hari Ini */}
+          {/* Quick Preset: Today Only */}
           <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">Preset Cepat</label>
+            <label className="block text-xs font-semibold text-slate-400 mb-1">Quick Preset</label>
             <button
               onClick={handleToggleToday}
               className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 border ${
@@ -377,13 +410,13 @@ export const LogsPage: React.FC = () => {
               }`}
             >
               <Calendar className="w-3.5 h-3.5" />
-              <span>{todayOnly ? '✓ Filter: Hari Ini Saja' : '⚡ Hari Ini Saja'}</span>
+              <span>{todayOnly ? '✓ Filter: Today Only' : '⚡ Today Only'}</span>
             </button>
           </div>
 
           {/* Date Range: From */}
           <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">Dari Tanggal</label>
+            <label className="block text-xs font-semibold text-slate-400 mb-1">From Date</label>
             <input
               type="date"
               disabled={todayOnly}
@@ -395,7 +428,7 @@ export const LogsPage: React.FC = () => {
 
           {/* Date Range: To */}
           <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">Sampai Tanggal</label>
+            <label className="block text-xs font-semibold text-slate-400 mb-1">To Date</label>
             <input
               type="date"
               disabled={todayOnly}
@@ -407,20 +440,34 @@ export const LogsPage: React.FC = () => {
 
           {/* Computer / Workstation Filter */}
           <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">Stasiun Komputer</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-slate-400">Workstation</label>
+              {!isAdmin && (
+                <span className="flex items-center gap-1 text-[10px] text-teal-400 font-mono">
+                  <Lock className="w-3 h-3" /> Locked Line
+                </span>
+              )}
+            </div>
             <div className="relative">
-              <select
-                value={selectedComputer}
-                onChange={(e) => setSelectedComputer(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-teal-500"
-              >
-                <option value="ALL">Semua Komputer (Multi-Sheet)</option>
-                {computers.map((comp) => (
-                  <option key={comp.computer_code} value={comp.computer_code}>
-                    {comp.computer_code} - {comp.name}
-                  </option>
-                ))}
-              </select>
+              {!isAdmin ? (
+                <div className="w-full px-3 py-2 bg-slate-900/90 border border-teal-500/40 rounded-xl text-xs text-teal-300 font-mono font-bold flex items-center gap-2 cursor-not-allowed">
+                  <Lock className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                  <span className="truncate">{user?.assigned_computer_code || computerCode || 'PC-LINE-01'}</span>
+                </div>
+              ) : (
+                <select
+                  value={selectedComputer}
+                  onChange={(e) => setSelectedComputer(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-teal-500"
+                >
+                  <option value="ALL">All Workstations (Multi-Sheet)</option>
+                  {computers.map((comp) => (
+                    <option key={comp.computer_code} value={comp.computer_code}>
+                      {comp.computer_code} - {comp.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
         </div>
@@ -429,27 +476,27 @@ export const LogsPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
           {/* Status Filter */}
           <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">Status Hasil</label>
+            <label className="block text-xs font-semibold text-slate-400 mb-1">Inspection Status</label>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-teal-500"
             >
-              <option value="ALL">Semua Status (MATCH & NOT FOUND)</option>
-              <option value="MATCH">Hanya MATCH</option>
-              <option value="NOT_FOUND">Hanya NOT FOUND</option>
+              <option value="ALL">All Statuses (MATCH & NOT FOUND)</option>
+              <option value="MATCH">MATCH Only</option>
+              <option value="NOT_FOUND">NOT FOUND Only</option>
             </select>
           </div>
 
           {/* Search Query */}
           <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-slate-400 mb-1">Pencarian Barcode / Part</label>
+            <label className="block text-xs font-semibold text-slate-400 mb-1">Search Barcode / Part</label>
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-3" />
                 <input
                   type="text"
-                  placeholder="Ketik barcode atau nama komponen..."
+                  placeholder="Enter barcode or part name..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && fetchLogs(1)}
@@ -460,7 +507,7 @@ export const LogsPage: React.FC = () => {
                 onClick={() => fetchLogs(1)}
                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold border border-slate-700 transition"
               >
-                Cari
+                Search
               </button>
             </div>
           </div>
@@ -471,13 +518,13 @@ export const LogsPage: React.FC = () => {
       <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-4 shadow-xl">
         <div className="flex items-center justify-between">
           <div className="text-xs text-slate-400">
-            Ditemukan <strong className="text-white">{totalRecords}</strong> rekaman log inspeksi
+            Found <strong className="text-white">{totalRecords}</strong> inspection log records
           </div>
 
           {/* Pagination controls */}
           <div className="flex items-center gap-2 text-xs">
             <span className="text-slate-400">
-              Halaman {currentPage} dari {totalPages || 1}
+              Page {currentPage} of {totalPages || 1}
             </span>
             <button
               onClick={() => fetchLogs(currentPage - 1)}
@@ -500,13 +547,13 @@ export const LogsPage: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400 uppercase font-semibold">
-                <th className="pb-3 pl-2">No</th>
-                <th className="pb-3">Waktu Scan (Timestamp)</th>
-                <th className="pb-3">Stasiun Komputer</th>
-                <th className="pb-3">Barcode Discan</th>
-                <th className="pb-3">Part / Komponen</th>
+                <th className="pb-3 pl-2">#</th>
+                <th className="pb-3">Scan Timestamp</th>
+                <th className="pb-3">Workstation</th>
+                <th className="pb-3">Scanned Barcode</th>
+                <th className="pb-3">Part / Component</th>
                 <th className="pb-3">Status</th>
-                <th className="pb-3 text-right pr-2">Video</th>
+                <th className="pb-3 text-right pr-2">Videos</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
@@ -514,7 +561,7 @@ export const LogsPage: React.FC = () => {
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
                     <Loader2 className="w-6 h-6 text-teal-400 animate-spin mx-auto mb-2" />
-                    Memuat data log...
+                    Loading inspection logs...
                   </td>
                 </tr>
               ) : logs.length > 0 ? (
@@ -524,7 +571,7 @@ export const LogsPage: React.FC = () => {
                       {(currentPage - 1) * 20 + index + 1}
                     </td>
                     <td className="py-3 font-mono text-slate-300">
-                      {new Date(log.created_at).toLocaleString('id-ID')}
+                      {new Date(log.created_at).toLocaleString('en-US')}
                     </td>
                     <td className="py-3">
                       <div>
@@ -553,7 +600,7 @@ export const LogsPage: React.FC = () => {
                     </td>
                     <td className="py-3 pr-2 text-right font-mono text-slate-400">
                       {log.videos_count > 0 ? (
-                        <span className="text-teal-400 font-bold">{log.videos_count} Video</span>
+                        <span className="text-teal-400 font-bold">{log.videos_count} {log.videos_count === 1 ? 'Video' : 'Videos'}</span>
                       ) : (
                         '-'
                       )}
@@ -563,7 +610,7 @@ export const LogsPage: React.FC = () => {
               ) : (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-500">
-                    Tidak ada data log yang sesuai dengan kriteria filter.
+                    No scan log records match the filter criteria.
                   </td>
                 </tr>
               )}

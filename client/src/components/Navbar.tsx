@@ -2,16 +2,20 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
-import { QrCode, Monitor, Shield, LogOut, User as UserIcon, LayoutDashboard, Lock } from 'lucide-react';
+import { QrCode, Monitor, Shield, LogOut, User as UserIcon, LayoutDashboard, Lock, KeyRound } from 'lucide-react';
 import { StationModal } from './StationModal';
 import { MfaModal } from './MfaModal';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { ThemeToggle } from './ThemeToggle';
 
 export const Navbar: React.FC = () => {
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated, isAdmin, logout } = useAuth();
   const { computerCode, clientIp, isLockedByIp, setIsModalOpen: openStationModal } = useStation();
   const [isMfaModalOpen, setIsMfaModalOpen] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const navigate = useNavigate();
+
+  const assignedStationCode = user?.assigned_computer_code || computerCode;
 
   const handleLogout = () => {
     logout();
@@ -23,7 +27,7 @@ export const Navbar: React.FC = () => {
       <header className="sticky top-0 z-40 w-full bg-[#090d16]/90 backdrop-blur-md border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           {/* Logo & Brand */}
-          <Link to="/" className="flex items-center gap-3 group">
+          <Link to={isAdmin ? "/dashboard" : "/scan"} className="flex items-center gap-3 group">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center text-slate-950 shadow-lg shadow-teal-500/20 group-hover:scale-105 transition-transform">
               <QrCode className="w-6 h-6" />
             </div>
@@ -42,19 +46,28 @@ export const Navbar: React.FC = () => {
             </div>
           </Link>
 
-          {/* Active Station Indicator (Clickable to switch or view lock) */}
+          {/* Active Station Indicator (Clickable for Admin, Locked for Operators) */}
           <div className="flex items-center gap-3">
             <button
-              onClick={() => openStationModal(true)}
+              onClick={() => {
+                if (isAdmin) {
+                  openStationModal(true);
+                }
+              }}
+              disabled={!isAdmin}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border transition group ${
+                isAdmin ? 'cursor-pointer hover:border-teal-500/50' : 'cursor-default'
+              } ${
                 isLockedByIp
                   ? 'bg-slate-900/90 border-amber-500/40 hover:border-amber-400/60'
-                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700/80 hover:border-teal-500/50'
+                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700/80'
               }`}
               title={
-                isLockedByIp
-                  ? `Stasiun terkunci otomatis ke IP: ${clientIp}`
-                  : 'Stasiun dapat dipilih / diubah'
+                !isAdmin
+                  ? `Assigned Workstation Line: ${assignedStationCode} (Locked)`
+                  : isLockedByIp
+                    ? `Workstation automatically locked to IP: ${clientIp}`
+                    : 'Workstation can be selected / changed'
               }
             >
               <div
@@ -62,17 +75,19 @@ export const Navbar: React.FC = () => {
                   isLockedByIp ? 'bg-amber-400' : 'bg-teal-400 animate-pulse'
                 }`}
               ></div>
-              {isLockedByIp ? (
+              {!isAdmin ? (
+                <Lock className="w-3.5 h-3.5 text-teal-400" />
+              ) : isLockedByIp ? (
                 <Lock className="w-3.5 h-3.5 text-amber-400" />
               ) : (
                 <Monitor className="w-4 h-4 text-slate-400 group-hover:text-teal-400 transition-colors" />
               )}
               <div className="text-left hidden sm:block">
                 <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-none">
-                  {isLockedByIp ? 'Stasiun Terkunci' : 'Stasiun Komputer'}
+                  {!isAdmin ? 'Assigned Line' : isLockedByIp ? 'Locked Station' : 'Workstation'}
                 </span>
                 <span className="text-xs font-mono font-bold text-white group-hover:text-teal-300 transition-colors leading-tight">
-                  {computerCode}
+                  {isAdmin ? computerCode : assignedStationCode}
                 </span>
               </div>
             </button>
@@ -83,7 +98,7 @@ export const Navbar: React.FC = () => {
               className="px-3.5 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
             >
               <QrCode className="w-4 h-4" />
-              <span className="hidden md:inline">Mode Scan</span>
+              <span className="hidden md:inline">Scan Mode</span>
             </Link>
 
             {/* Dark/Light Mode Switcher */}
@@ -92,13 +107,24 @@ export const Navbar: React.FC = () => {
             {/* User or Login Section */}
             {isAuthenticated && user ? (
               <div className="flex items-center gap-2">
-                <Link
-                  to="/dashboard"
-                  className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition"
-                  title="Dashboard"
+                {isAdmin && (
+                  <Link
+                    to="/dashboard"
+                    className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition"
+                    title="Dashboard"
+                  >
+                    <LayoutDashboard className="w-4 h-4" />
+                  </Link>
+                )}
+
+                {/* Change Password Button */}
+                <button
+                  onClick={() => setIsPasswordModalOpen(true)}
+                  className="p-2 text-slate-400 hover:text-teal-300 rounded-xl hover:bg-slate-800 transition"
+                  title="Change Password"
                 >
-                  <LayoutDashboard className="w-4 h-4" />
-                </Link>
+                  <KeyRound className="w-4 h-4" />
+                </button>
 
                 <button
                   onClick={() => setIsMfaModalOpen(true)}
@@ -107,20 +133,22 @@ export const Navbar: React.FC = () => {
                       ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
                       : 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
                   }`}
-                  title={user.mfa_enabled ? 'MFA Aktif' : 'MFA Belum Aktif - Klik untuk Aktifkan'}
+                  title={user.mfa_enabled ? 'MFA Active' : 'MFA Inactive - Click to Enable'}
                 >
                   <Shield className="w-4 h-4" />
                 </button>
 
                 <div className="hidden lg:flex flex-col text-right pl-1">
                   <span className="text-xs font-bold text-white truncate max-w-[120px]">{user.name}</span>
-                  <span className="text-[10px] text-teal-400 uppercase font-mono">{user.role}</span>
+                  <span className="text-[10px] text-teal-400 uppercase font-mono">
+                    {user.employee_id ? `ID: ${user.employee_id}` : user.role}
+                  </span>
                 </div>
 
                 <button
                   onClick={handleLogout}
                   className="p-2 text-slate-400 hover:text-rose-400 rounded-xl hover:bg-rose-500/10 transition"
-                  title="Keluar / Logout"
+                  title="Sign Out"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -131,7 +159,7 @@ export const Navbar: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition"
               >
                 <UserIcon className="w-4 h-4" />
-                <span>Masuk (MFA)</span>
+                <span>Sign In (MFA)</span>
               </Link>
             )}
           </div>
@@ -141,6 +169,7 @@ export const Navbar: React.FC = () => {
       {/* Global Modals */}
       <StationModal />
       <MfaModal isOpen={isMfaModalOpen} onClose={() => setIsMfaModalOpen(false)} />
+      <ChangePasswordModal isOpen={isPasswordModalOpen} onClose={() => setIsPasswordModalOpen(false)} />
     </>
   );
 };

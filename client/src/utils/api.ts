@@ -36,7 +36,7 @@ export async function apiRequest<T = any>(
   });
 
   if (!response.ok) {
-    let errorMsg = 'Terjadi kesalahan pada permintaan ke server.';
+    let errorMsg = 'An error occurred while processing the server request.';
     try {
       const errData = await response.json();
       if (errData.message) errorMsg = errData.message;

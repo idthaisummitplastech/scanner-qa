@@ -140,7 +140,7 @@ export const PublicScanner: React.FC = () => {
         status: 'NOT_FOUND',
         barcode: clean,
         videos: [],
-        message: err.message || 'Gagal memproses pemindaian barcode.',
+        message: err.message || 'Failed to process barcode scan.',
         timestamp: new Date().toISOString(),
       });
     } finally {
@@ -358,7 +358,7 @@ export const PublicScanner: React.FC = () => {
                 isLockedByIp ? 'text-amber-400' : 'text-teal-400'
               }`}>
                 <span className={`w-2 h-2 rounded-full ${isLockedByIp ? 'bg-amber-400' : 'bg-teal-400 animate-pulse'}`}></span>
-                {isLockedByIp ? `Stasiun Terkunci Berdasarkan IP (${clientIp || '127.0.0.1'})` : 'Stasiun Quality Gate Aktif'}
+                {isLockedByIp ? `Station Locked by IP (${clientIp || '127.0.0.1'})` : 'Active Quality Gate Station'}
               </span>
               {isLockedByIp && (
                 <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold flex items-center gap-1">
@@ -386,12 +386,12 @@ export const PublicScanner: React.FC = () => {
           {isLockedByIp ? (
             <>
               <Lock className="w-3.5 h-3.5 text-amber-400" />
-              <span>Info Kunci Stasiun</span>
+              <span>Station Lock Info</span>
             </>
           ) : (
             <>
               <RefreshCw className="w-3.5 h-3.5 text-teal-400" />
-              <span>Ganti Stasiun / PC</span>
+              <span>Change Station / PC</span>
             </>
           )}
         </button>
@@ -413,7 +413,7 @@ export const PublicScanner: React.FC = () => {
                 }`}
               >
                 <Camera className="w-4 h-4" />
-                <span>Kamera</span>
+                <span>Camera</span>
               </button>
               <button
                 onClick={() => setScanMode('gun')}
@@ -444,7 +444,7 @@ export const PublicScanner: React.FC = () => {
               <div className="space-y-3">
                 {/* Target Barcode Type Selector */}
                 <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 bg-slate-900/90 rounded-xl border border-slate-800 text-xs">
-                  <span className="text-slate-400 font-medium pl-1 text-[11px]">Bentuk Barcode:</span>
+                  <span className="text-slate-400 font-medium pl-1 text-[11px]">Barcode Type:</span>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
@@ -467,7 +467,7 @@ export const PublicScanner: React.FC = () => {
                       }`}
                     >
                       <Barcode className="w-3.5 h-3.5" />
-                      <span>Garis (1D)</span>
+                      <span>Linear (1D)</span>
                     </button>
                     <button
                       type="button"
@@ -479,7 +479,7 @@ export const PublicScanner: React.FC = () => {
                       }`}
                     >
                       <QrCode className="w-3.5 h-3.5" />
-                      <span>Kotak (QR)</span>
+                      <span>2D (QR)</span>
                     </button>
                   </div>
                 </div>
@@ -494,10 +494,10 @@ export const PublicScanner: React.FC = () => {
                       <div className="w-full border-b-2 border-teal-400 shadow-[0_0_15px_#2dd4bf] animate-laser"></div>
                       <div className="flex justify-between text-teal-300 text-[11px] font-mono font-semibold bg-slate-900/80 px-2.5 py-1 rounded-lg border border-teal-500/30 backdrop-blur-sm self-center">
                         {targetFormat === '1d' 
-                          ? 'Fokus: Barcode Garis 1D' 
+                          ? 'Focus: 1D Linear Barcode' 
                           : targetFormat === '2d' 
-                            ? 'Fokus: QR Code 2D' 
-                            : 'Mendukung Barcode 1D & QR 2D'}
+                            ? 'Focus: 2D QR Code' 
+                            : 'Supports 1D & 2D Barcodes'}
                       </div>
                     </div>
                   )}
@@ -506,13 +506,13 @@ export const PublicScanner: React.FC = () => {
                     <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center space-y-3">
                       <CameraOff className="w-10 h-10 text-slate-500 mx-auto" />
                       <p className="text-xs text-slate-400">
-                        Kamera tidak aktif atau izin akses ditolak.
+                        Camera is inactive or access permission was denied.
                       </p>
                       <button
                         onClick={() => startCamera()}
                         className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl transition shadow-lg shadow-teal-900/40"
                       >
-                        Aktifkan Kamera
+                        Enable Camera
                       </button>
                     </div>
                   )}
@@ -521,7 +521,7 @@ export const PublicScanner: React.FC = () => {
                 {/* Camera device selection if multiple available */}
                 {availableCameras.length > 1 && (
                   <div className="flex items-center justify-between gap-2 px-1 text-xs">
-                    <span className="text-slate-400">Pilih Perangkat Kamera:</span>
+                    <span className="text-slate-400">Select Camera Device:</span>
                     <select
                       value={selectedCameraId}
                       onChange={(e) => setSelectedCameraId(e.target.value)}
@@ -529,7 +529,7 @@ export const PublicScanner: React.FC = () => {
                     >
                       {availableCameras.map((cam, idx) => (
                         <option key={cam.id} value={cam.id}>
-                          {cam.label || `Kamera ${idx + 1}`}
+                          {cam.label || `Camera ${idx + 1}`}
                         </option>
                       ))}
                     </select>
@@ -540,21 +540,21 @@ export const PublicScanner: React.FC = () => {
                 <div className="p-3 bg-teal-950/40 border border-teal-800/40 rounded-xl flex items-start gap-2.5 text-[11px] text-teal-300/90 leading-relaxed">
                   <HelpCircle className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold text-teal-200 block mb-0.5">💡 Tips Scan Barcode Garis dengan Kamera Laptop:</span>
-                    Kamera laptop memiliki lensa <span className="text-white font-medium">fixed focus</span>. Jaga jarak barcode <span className="text-white font-bold">±15 - 25 cm</span> dari lensa kamera agar garis tajam & tidak buram, dan posisikan garis <span className="text-white font-medium">lurus horizontal</span>.
+                    <span className="font-bold text-teal-200 block mb-0.5">💡 Tips for Scanning Linear Barcodes with Laptop Webcams:</span>
+                    Laptop webcams often have <span className="text-white font-medium">fixed focus</span> lenses. Keep the barcode approx. <span className="text-white font-bold">±15 - 25 cm</span> away from the lens for sharp lines and position it <span className="text-white font-medium">horizontally straight</span>.
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between text-xs text-slate-400 px-1 pt-1">
                   <span className="flex items-center gap-1.5">
-                    <Volume2 className="w-3.5 h-3.5 text-teal-400" /> Bunyi beep saat scan berhasil
+                    <Volume2 className="w-3.5 h-3.5 text-teal-400" /> Audio beep on successful scan
                   </span>
                   {isCameraActive && (
                     <button
                       onClick={stopCamera}
                       className="text-slate-400 hover:text-rose-400 transition"
                     >
-                      Matikan Kamera
+                      Turn Off Camera
                     </button>
                   )}
                 </div>
@@ -568,13 +568,13 @@ export const PublicScanner: React.FC = () => {
                   <Barcode className="w-8 h-8" />
                 </div>
                 <div>
-                  <h4 className="font-bold text-white text-sm">Mode Barcode Gun Siaga</h4>
+                  <h4 className="font-bold text-white text-sm">Barcode Gun Standby</h4>
                   <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-                    Arahkan scanner genggam (USB / Wireless) ke label barcode produk dan tekan pelatuk.
+                    Point handheld scanner (USB / Wireless) at the barcode label and pull trigger.
                   </p>
                 </div>
                 <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 text-[11px] font-mono text-teal-400">
-                  Status: Siap menerima input scan...
+                  Status: Ready for scan input...
                 </div>
               </div>
             )}
@@ -583,13 +583,13 @@ export const PublicScanner: React.FC = () => {
             {scanMode === 'manual' && (
               <form onSubmit={handleManualSubmit} className="space-y-3">
                 <label className="block text-xs font-semibold text-slate-300">
-                  Masukkan Kode Barcode / Part Number:
+                  Enter Barcode Code / Part Number:
                 </label>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     required
-                    placeholder="Contoh: PART-9942-X"
+                    placeholder="e.g. PART-9942-X"
                     value={manualInput}
                     onChange={(e) => setManualInput(e.target.value)}
                     className="flex-1 px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
@@ -599,7 +599,7 @@ export const PublicScanner: React.FC = () => {
                     disabled={isLoading || !manualInput.trim()}
                     className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5"
                   >
-                    <span>Cari</span>
+                    <span>Search</span>
                   </button>
                 </div>
               </form>
@@ -610,8 +610,7 @@ export const PublicScanner: React.FC = () => {
           <div className="p-4 rounded-2xl bg-[#0f172a]/60 border border-slate-800 flex items-start gap-3">
             <HelpCircle className="w-5 h-5 text-teal-400 shrink-0 mt-0.5" />
             <div className="text-xs text-slate-400 leading-relaxed">
-              Setiap pemindaian barcode tanpa login akan langsung disimpan ke dalam log audit quality gate. 
-              Video inspeksi SOP dapat diputar seketika tanpa perlu mengunduh file video ke komputer stasiun.
+              Every scan is automatically recorded into the quality gate audit logs. SOP inspection videos can be streamed directly without downloading files to the workstation.
             </div>
           </div>
         </div>
@@ -621,7 +620,7 @@ export const PublicScanner: React.FC = () => {
           {isLoading && (
             <div className="p-12 rounded-2xl bg-[#0f172a] border border-slate-800 flex flex-col items-center justify-center text-center space-y-3 shadow-xl">
               <RefreshCw className="w-8 h-8 text-teal-400 animate-spin" />
-              <p className="text-sm font-semibold text-slate-300">Memeriksa Database Folder Video...</p>
+              <p className="text-sm font-semibold text-slate-300">Querying Video Folders Database...</p>
             </div>
           )}
 
@@ -658,11 +657,11 @@ export const PublicScanner: React.FC = () => {
                             : 'bg-rose-500 text-white'
                         }`}
                       >
-                        {lastScanResult.status === 'MATCH' ? 'MATCH / DITEMUKAN' : 'NOT FOUND / TIDAK DITEMUKAN'}
+                        {lastScanResult.status === 'MATCH' ? 'MATCH / FOUND' : 'NOT FOUND'}
                       </span>
                       <span className="text-xs text-slate-400 flex items-center gap-1 font-mono">
                         <Clock className="w-3.5 h-3.5" />
-                        {new Date(lastScanResult.timestamp).toLocaleTimeString('id-ID')}
+                        {new Date(lastScanResult.timestamp).toLocaleTimeString('en-US')}
                       </span>
                     </div>
                     <h3 className="font-mono text-xl sm:text-2xl font-black text-white mt-1">
@@ -672,7 +671,7 @@ export const PublicScanner: React.FC = () => {
                 </div>
 
                 <div className="text-right">
-                  <span className="text-[10px] text-slate-400 block uppercase font-bold">Stasiun Scan</span>
+                  <span className="text-[10px] text-slate-400 block uppercase font-bold">Scan Station</span>
                   <span className="text-xs font-mono font-semibold text-teal-400">
                     {computerCode}
                   </span>
@@ -685,7 +684,7 @@ export const PublicScanner: React.FC = () => {
                   {lastScanResult.folder?.part_name && (
                     <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800">
                       <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                        Nama Komponen / Part:
+                        Component / Part Name:
                       </span>
                       <p className="text-sm font-bold text-teal-300 mt-0.5">
                         {lastScanResult.folder.part_name}
@@ -703,7 +702,7 @@ export const PublicScanner: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
                         <FileVideo className="w-4 h-4 text-teal-400" />
-                        Daftar Video Inspeksi SOP ({lastScanResult.videos.length})
+                        SOP Inspection Video List ({lastScanResult.videos.length})
                       </h4>
                       {lastScanResult.videos.length > 0 && (
                         <button
@@ -712,14 +711,14 @@ export const PublicScanner: React.FC = () => {
                           className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-teal-950"
                         >
                           <Play className="w-3.5 h-3.5 fill-current" />
-                          <span>Putar Layar Penuh (Looping)</span>
+                          <span>Play Fullscreen (Looping)</span>
                         </button>
                       )}
                     </div>
 
                     {lastScanResult.videos.length === 0 ? (
                       <div className="p-6 rounded-xl bg-slate-900/60 border border-slate-800 text-center text-xs text-slate-400">
-                        Folder barcode ini belum memiliki video inspeksi yang diunggah.
+                        This barcode folder does not have inspection videos uploaded yet.
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -738,7 +737,7 @@ export const PublicScanner: React.FC = () => {
                                 </h5>
                               </div>
                               <p className="text-[11px] text-slate-400 mt-1 pl-7">
-                                Ukuran: {formatBytes(vid.file_size)}
+                                Size: {formatBytes(vid.file_size)}
                               </p>
                             </div>
 
@@ -747,7 +746,7 @@ export const PublicScanner: React.FC = () => {
                               className="w-full py-2 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md shadow-teal-950"
                             >
                               <Play className="w-3.5 h-3.5 fill-current" />
-                              <span>Putar Layar Penuh (Looping)</span>
+                              <span>Play Fullscreen (Looping)</span>
                             </button>
                           </div>
                         ))}
@@ -761,11 +760,11 @@ export const PublicScanner: React.FC = () => {
               {lastScanResult.status === 'NOT_FOUND' && (
                 <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-800/60 space-y-2">
                   <p className="text-xs text-rose-200 leading-relaxed">
-                    Kode barcode <strong>{lastScanResult.barcode}</strong> tidak ditemukan pada folder sistem.
+                    Barcode code <strong>{lastScanResult.barcode}</strong> was not found in the system folders.
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    Insiden ini telah dicatat ke dalam log inspeksi untuk stasiun{' '}
-                    <strong className="text-white">{computerName}</strong>. Jika produk ini valid, silakan hubungi Quality Admin untuk mendaftarkan barcode dan mengunggah video inspeksi SOP.
+                    This incident has been recorded in the inspection logs for station{' '}
+                    <strong className="text-white">{computerName}</strong>. If this product is valid, please contact a Quality Admin to register the barcode and upload SOP inspection videos.
                   </p>
                 </div>
               )}
@@ -778,9 +777,9 @@ export const PublicScanner: React.FC = () => {
                 <Barcode className="w-8 h-8" />
               </div>
               <div className="max-w-sm">
-                <h3 className="text-base font-bold text-white">Menunggu Pemindaian Barcode</h3>
+                <h3 className="text-base font-bold text-white">Waiting for Barcode Scan</h3>
                 <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  Scan barcode kotak (QR Code) atau barcode garis (1D) menggunakan kamera atau Barcode Gun. Hasil verifikasi dan video inspeksi akan muncul di sini secara otomatis.
+                  Scan a 2D QR Code or 1D barcode using camera or Barcode Gun. Verification result and inspection video will appear here automatically.
                 </p>
               </div>
             </div>
@@ -791,7 +790,7 @@ export const PublicScanner: React.FC = () => {
             <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-3">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <History className="w-4 h-4 text-teal-400" />
-                Riwayat Pemindaian Terakhir di Stasiun Ini
+                Recent Scans History at This Station
               </h4>
 
               <div className="space-y-2">
@@ -815,7 +814,7 @@ export const PublicScanner: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-[11px] text-slate-400">
-                        {new Date(item.timestamp).toLocaleTimeString('id-ID')}
+                        {new Date(item.timestamp).toLocaleTimeString('en-US')}
                       </span>
                       <span
                         className={`font-semibold px-2 py-0.5 rounded text-[10px] ${

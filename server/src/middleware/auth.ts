@@ -7,6 +7,8 @@ export interface AuthUser {
   email: string;
   name: string;
   role: 'admin' | 'operator';
+  employee_id?: string;
+  assigned_computer_code?: string;
 }
 
 declare global {
@@ -22,7 +24,7 @@ const JWT_SECRET = process.env.JWT_SECRET || 'system-qgate-enterprise-super-secr
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ success: false, message: 'Autentikasi diperlukan. Silakan login terlebih dahulu.' });
+    return res.status(401).json({ success: false, message: 'Authentication required. Please sign in first.' });
   }
 
   const token = authHeader.split(' ')[1];
@@ -31,14 +33,14 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     req.user = decoded;
     next();
   } catch (error) {
-    return res.status(401).json({ success: false, message: 'Sesi kedaluwarsa atau token tidak valid. Silakan login kembali.' });
+    return res.status(401).json({ success: false, message: 'Session expired or invalid token. Please sign in again.' });
   }
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   requireAuth(req, res, () => {
     if (req.user?.role !== 'admin') {
-      return res.status(403).json({ success: false, message: 'Akses ditolak. Fitur ini hanya dapat diakses oleh Administrator.' });
+      return res.status(403).json({ success: false, message: 'Access denied. This feature is restricted to Administrators only.' });
     }
     next();
   });

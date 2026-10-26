@@ -9,6 +9,7 @@ import {
   UploadCloud, 
   Folder, 
   FileVideo, 
+  Image as ImageIcon,
   Play, 
   Trash2, 
   Edit3, 
@@ -23,7 +24,12 @@ import {
   Loader2,
   FolderDown,
   FileCheck,
-  ShieldAlert
+  ShieldAlert,
+  Timer,
+  Eye,
+  GripVertical,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 
 export const VideoManagement: React.FC = () => {
@@ -59,12 +65,28 @@ export const VideoManagement: React.FC = () => {
   const [editPartName, setEditPartName] = useState('');
   const [editDescription, setEditDescription] = useState('');
 
-  // Video upload state (supports bulk folder selection)
+  // Media upload state (supports both videos and photos)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  // Per-photo display duration (key = file.name + '_' + file.size)
+  const [photoDurations, setPhotoDurations] = useState<Record<string, number>>({});
   const [isUploading, setIsUploading] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  // Inline duration edit
+  const [editingDuration, setEditingDuration] = useState<{ id: number; duration: number } | null>(null);
+  const [isSavingDuration, setIsSavingDuration] = useState(false);
+
+  // Drag & drop media ordering state
+  const [draggedItemIndex, setDraggedItemIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [isReordering, setIsReordering] = useState(false);
+
+  // Upload modal drag & drop ordering state
+  const [draggedFileIndex, setDraggedFileIndex] = useState<number | null>(null);
+  const [dragOverFileIndex, setDragOverFileIndex] = useState<number | null>(null);
 
   // Feedback states
   const [errorMsg, setErrorMsg] = useState('');
@@ -82,7 +104,7 @@ export const VideoManagement: React.FC = () => {
         }
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal memuat daftar folder barcode.');
+      setErrorMsg(err.message || 'Failed to load barcode folders.');
     } finally {
       setIsLoading(false);
     }
@@ -95,7 +117,7 @@ export const VideoManagement: React.FC = () => {
         setFolderVideos(res.videos);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal memuat video folder.');
+      setErrorMsg(err.message || 'Failed to load folder media.');
     }
   };
 
@@ -110,7 +132,7 @@ export const VideoManagement: React.FC = () => {
     setSuccessMsg('');
   };
 
-  // Step 1: Masukkan nama folder barcode dahulu (dengan validasi)
+  // Step 1: Enter barcode folder name first (with validation)
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -118,12 +140,12 @@ export const VideoManagement: React.FC = () => {
 
     const cleanBarcode = newBarcode.trim();
     if (!cleanBarcode) {
-      setErrorMsg('Nama barcode folder wajib diisi.');
+      setErrorMsg('Barcode folder name is required.');
       return;
     }
 
     if (/[\/\\:\*\?"<>\|]/.test(cleanBarcode)) {
-      setErrorMsg('Nama barcode tidak boleh mengandung karakter terlarang (/ \\ : * ? " < > |).');
+      setErrorMsg('Barcode name cannot contain invalid characters (/ \\ : * ? " < > |).');
       return;
     }
 
@@ -147,7 +169,7 @@ export const VideoManagement: React.FC = () => {
         handleSelectFolder(res.folder);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal membuat folder barcode.');
+      setErrorMsg(err.message || 'Failed to create barcode folder.');
     }
   };
 
@@ -177,7 +199,7 @@ export const VideoManagement: React.FC = () => {
         handleSelectFolder(res.folder);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal memperbarui folder barcode.');
+      setErrorMsg(err.message || 'Failed to update barcode folder.');
     }
   };
 
@@ -189,13 +211,25 @@ export const VideoManagement: React.FC = () => {
     return file.type.startsWith('video/') || hasExt;
   };
 
+  // Helper to validate image file types
+  const isImageFile = (file: File): boolean => {
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
+    const name = file.name.toLowerCase();
+    const hasExt = allowedExts.some((ext) => name.endsWith(ext));
+    return file.type.startsWith('image/') || hasExt;
+  };
+
+  const isMediaFile = (file: File): boolean => isVideoFile(file) || isImageFile(file);
+
+  const getFileKey = (file: File) => `${file.name}_${file.size}`;
+
   // Helper to recursively extract files from Drag & Drop entries
   const scanEntry = async (entry: any): Promise<File[]> => {
     if (entry.isFile) {
       return new Promise((resolve) => {
         entry.file(
           (file: File) => {
-            if (isVideoFile(file)) resolve([file]);
+            if (isMediaFile(file)) resolve([file]);
             else resolve([]);
           },
           () => resolve([])
@@ -226,14 +260,24 @@ export const VideoManagement: React.FC = () => {
 
   const handleFileSelection = (fileList: FileList | null) => {
     if (!fileList) return;
-    const filtered = Array.from(fileList).filter(isVideoFile);
+    const filtered = Array.from(fileList).filter(isMediaFile);
     if (filtered.length === 0) {
-      setErrorMsg('Tidak ditemukan file video (.mp4, .webm, .mov, .mkv) pada pilihan Anda.');
+      setErrorMsg('No supported media files found in your selection. Accepted: MP4, WebM, MOV, MKV (video) or JPG, PNG, WebP, GIF (photo).');
       return;
     }
     setSelectedFiles((prev) => {
-      const existing = new Set(prev.map((f) => `${f.name}_${f.size}`));
-      const newOnes = filtered.filter((f) => !existing.has(`${f.name}_${f.size}`));
+      const existing = new Set(prev.map(getFileKey));
+      const newOnes = filtered.filter((f) => !existing.has(getFileKey(f)));
+      // Initialize default duration 10s for each new photo
+      const newDurations: Record<string, number> = {};
+      for (const f of newOnes) {
+        if (isImageFile(f)) {
+          newDurations[getFileKey(f)] = 10;
+        }
+      }
+      if (Object.keys(newDurations).length > 0) {
+        setPhotoDurations(prev => ({ ...prev, ...newDurations }));
+      }
       return [...prev, ...newOnes];
     });
     setErrorMsg('');
@@ -256,20 +300,30 @@ export const VideoManagement: React.FC = () => {
           }
         } else {
           const file = item.getAsFile();
-          if (file && isVideoFile(file)) {
+          if (file && isMediaFile(file)) {
             collectedFiles.push(file);
           }
         }
       }
 
       if (collectedFiles.length === 0) {
-        setErrorMsg('Tidak ditemukan file video (.mp4, .webm, .mov, .mkv) di dalam folder/file yang ditarik.');
+        setErrorMsg('No supported media files found in the dropped item(s). Accepted: MP4, WebM, MOV, MKV or JPG, PNG, WebP, GIF.');
         return;
       }
 
       setSelectedFiles((prev) => {
-        const existing = new Set(prev.map((f) => `${f.name}_${f.size}`));
-        const newOnes = collectedFiles.filter((f) => !existing.has(`${f.name}_${f.size}`));
+        const existing = new Set(prev.map(getFileKey));
+        const newOnes = collectedFiles.filter((f) => !existing.has(getFileKey(f)));
+        // Initialize default duration 10s for each new photo
+        const newDurations: Record<string, number> = {};
+        for (const f of newOnes) {
+          if (isImageFile(f)) {
+            newDurations[getFileKey(f)] = 10;
+          }
+        }
+        if (Object.keys(newDurations).length > 0) {
+          setPhotoDurations(prev => ({ ...prev, ...newDurations }));
+        }
         return [...prev, ...newOnes];
       });
       setErrorMsg('');
@@ -279,14 +333,27 @@ export const VideoManagement: React.FC = () => {
   };
 
   const handleRemoveSelectedFile = (index: number) => {
-    setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
+    setSelectedFiles((prev) => {
+      const removed = prev[index];
+      const key = getFileKey(removed);
+      setPhotoDurations(d => {
+        const copy = { ...d };
+        delete copy[key];
+        return copy;
+      });
+      return prev.filter((_, i) => i !== index);
+    });
   };
 
-  // Step 2: Masukkan video-videonya (tanpa batasan jumlah video, mendukung 1 folder bulk)
-  const handleUploadVideos = async (e: React.FormEvent) => {
+  const handleSetPhotoDuration = (fileKey: string, duration: number) => {
+    setPhotoDurations(prev => ({ ...prev, [fileKey]: Math.max(1, duration) }));
+  };
+
+  // Upload media files (videos and/or photos)
+  const handleUploadMedia = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFolder || selectedFiles.length === 0) {
-      setErrorMsg('Pilih minimal satu file video untuk diunggah.');
+      setErrorMsg('Please select at least one media file to upload.');
       return;
     }
 
@@ -297,9 +364,17 @@ export const VideoManagement: React.FC = () => {
     try {
       const formData = new FormData();
       formData.append('barcode', selectedFolder.barcode);
+      
+      // Build durations map for photos: { originalName -> duration }
+      const durationsMap: Record<string, number> = {};
       for (const file of selectedFiles) {
-        formData.append('videos', file);
+        formData.append('media', file);
+        if (isImageFile(file)) {
+          const key = getFileKey(file);
+          durationsMap[file.name] = photoDurations[key] || 10;
+        }
       }
+      formData.append('durations', JSON.stringify(durationsMap));
 
       const res = await apiRequest<{ success: boolean; message: string }>(
         `/videos/folders/${selectedFolder.id}/upload`,
@@ -313,20 +388,150 @@ export const VideoManagement: React.FC = () => {
         setSuccessMsg(res.message);
         setIsUploadModalOpen(false);
         setSelectedFiles([]);
+        setPhotoDurations({});
         await fetchFolderVideos(selectedFolder.id);
         await fetchFolders();
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal mengunggah video.');
+      setErrorMsg(err.message || 'Failed to upload media files.');
     } finally {
       setIsUploading(false);
     }
   };
 
+  // Inline edit duration for existing photo
+  const handleSaveDuration = async (itemId: number, duration: number) => {
+    setIsSavingDuration(true);
+    try {
+      const res = await apiRequest<{ success: boolean; message: string }>(
+        `/videos/videos/${itemId}/duration`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ display_duration_seconds: duration }),
+        }
+      );
+      if (res.success) {
+        setSuccessMsg(res.message);
+        setEditingDuration(null);
+        if (selectedFolder) await fetchFolderVideos(selectedFolder.id);
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update duration.');
+    } finally {
+      setIsSavingDuration(false);
+    }
+  };
+
+  // Drag & drop / reordering media in folder
+  const handleSaveReorder = async (newVideos: FolderVideo[]) => {
+    if (!selectedFolder) return;
+    setIsReordering(true);
+    try {
+      const order = newVideos.map(v => v.id);
+      const res = await apiRequest<{ success: boolean; message: string }>(
+        `/videos/folders/${selectedFolder.id}/reorder`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ order }),
+        }
+      );
+      if (res.success) {
+        setSuccessMsg('Media playback sequence updated successfully.');
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update media sequence.');
+      if (selectedFolder) await fetchFolderVideos(selectedFolder.id);
+    } finally {
+      setIsReordering(false);
+    }
+  };
+
+  const handleMoveMedia = async (fromIndex: number, toIndex: number) => {
+    if (toIndex < 0 || toIndex >= folderVideos.length || fromIndex === toIndex) return;
+    const updated = [...folderVideos];
+    const [moved] = updated.splice(fromIndex, 1);
+    updated.splice(toIndex, 0, moved);
+    setFolderVideos(updated);
+    await handleSaveReorder(updated);
+  };
+
+  const handleMediaDragStart = (e: React.DragEvent, index: number) => {
+    setDraggedItemIndex(index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(index));
+  };
+
+  const handleMediaDragOver = (e: React.DragEvent, index: number) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverIndex !== index) {
+      setDragOverIndex(index);
+    }
+  };
+
+  const handleMediaDrop = async (e: React.DragEvent, targetIndex: number) => {
+    e.preventDefault();
+    if (draggedItemIndex === null || draggedItemIndex === targetIndex) {
+      setDraggedItemIndex(null);
+      setDragOverIndex(null);
+      return;
+    }
+    const fromIndex = draggedItemIndex;
+    setDraggedItemIndex(null);
+    setDragOverIndex(null);
+    await handleMoveMedia(fromIndex, targetIndex);
+  };
+
+  const handleMediaDragEnd = () => {
+    setDraggedItemIndex(null);
+    setDragOverIndex(null);
+  };
+
+  // Reorder files in upload modal
+  const handleMoveSelectedFile = (fromIndex: number, toIndex: number) => {
+    if (toIndex < 0 || toIndex >= selectedFiles.length || fromIndex === toIndex) return;
+    const updated = [...selectedFiles];
+    const [moved] = updated.splice(fromIndex, 1);
+    updated.splice(toIndex, 0, moved);
+    setSelectedFiles(updated);
+  };
+
+  const handleFileDragStart = (e: React.DragEvent, index: number) => {
+    setDraggedFileIndex(index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(index));
+  };
+
+  const handleFileDragOver = (e: React.DragEvent, index: number) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverFileIndex !== index) {
+      setDragOverFileIndex(index);
+    }
+  };
+
+  const handleFileDrop = (e: React.DragEvent, targetIndex: number) => {
+    e.preventDefault();
+    if (draggedFileIndex === null || draggedFileIndex === targetIndex) {
+      setDraggedFileIndex(null);
+      setDragOverFileIndex(null);
+      return;
+    }
+    const fromIndex = draggedFileIndex;
+    setDraggedFileIndex(null);
+    setDragOverFileIndex(null);
+    handleMoveSelectedFile(fromIndex, targetIndex);
+  };
+
+  const handleFileDragEnd = () => {
+    setDraggedFileIndex(null);
+    setDragOverFileIndex(null);
+  };
+
   // Open delete confirmation modal
   const openDeleteConfirm = (type: 'video' | 'folder', id: number, name: string, subtitle?: string) => {
     if (!isAdmin) {
-      setErrorMsg('Hanya admin yang dapat menghapus. Hubungi administrator.');
+      setErrorMsg('Only administrators can perform deletions. Please contact an administrator.');
       return;
     }
     setDeleteConfirm({ isOpen: true, type, id, name, subtitle, isDeleting: false });
@@ -361,7 +566,7 @@ export const VideoManagement: React.FC = () => {
         }
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal menghapus.');
+      setErrorMsg(err.message || 'Failed to delete.');
     } finally {
       setDeleteConfirm({ isOpen: false, type: 'video', id: 0, name: '', isDeleting: false });
     }
@@ -373,17 +578,20 @@ export const VideoManagement: React.FC = () => {
       (f.part_name && f.part_name.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
+  const videoCount = selectedFiles.filter(isVideoFile).length;
+  const photoCount = selectedFiles.filter(isImageFile).length;
+
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       {/* Top Banner */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-white tracking-tight">
-            Manajemen Folder & Video Inspeksi SOP
+            Folder & SOP Inspection Media Management
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Video disimpan di server ke dalam folder yang diberi nama sesuai barcode produk. 
-            Mendukung upload tanpa batasan jumlah file dan pratinjau streaming instan.
+            Media (videos & photos) are organized into folders named after product barcodes. 
+            Videos loop continuously; photos display for a configurable duration before cycling.
           </p>
         </div>
 
@@ -396,7 +604,7 @@ export const VideoManagement: React.FC = () => {
           className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
         >
           <FolderPlus className="w-4 h-4" />
-          <span>Buat Folder Barcode Baru</span>
+          <span>Create New Barcode Folder</span>
         </button>
       </div>
 
@@ -424,13 +632,13 @@ export const VideoManagement: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Folder className="w-4 h-4 text-teal-400" />
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                  Daftar Folder Barcode ({folders.length})
+                  Barcode Folders ({folders.length})
                 </h2>
               </div>
               <button
                 onClick={fetchFolders}
                 className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
-                title="Refresh Folder"
+                title="Refresh Folders"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
               </button>
@@ -441,7 +649,7 @@ export const VideoManagement: React.FC = () => {
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-3" />
               <input
                 type="text"
-                placeholder="Cari barcode atau nama part..."
+                placeholder="Search barcode or part name..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
@@ -479,7 +687,7 @@ export const VideoManagement: React.FC = () => {
                               {f.barcode}
                             </span>
                             <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-teal-300 font-mono font-semibold border border-slate-700 shrink-0">
-                              {f.videos_count} Video
+                              {f.videos_count} {f.videos_count === 1 ? 'File' : 'Files'}
                             </span>
                           </div>
                           {f.part_name && (
@@ -504,7 +712,7 @@ export const VideoManagement: React.FC = () => {
                               openDeleteConfirm('folder', f.id, `Folder: ${f.barcode}`, f.part_name ? `Part: ${f.part_name}` : undefined);
                             }}
                             className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition"
-                            title="Hapus Folder & Seluruh Video"
+                            title="Delete Folder & All Media"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -516,15 +724,15 @@ export const VideoManagement: React.FC = () => {
               ) : (
                 <div className="p-8 text-center text-xs text-slate-500">
                   {folders.length === 0
-                    ? 'Belum ada folder barcode. Klik tombol "Buat Folder Barcode Baru" di atas.'
-                    : 'Tidak ada folder yang cocok dengan pencarian.'}
+                    ? 'No barcode folders yet. Click "Create New Barcode Folder" above.'
+                    : 'No folders match your search query.'}
                 </div>
               )}
             </div>
           </div>
         </div>
 
-        {/* Right Column: Folder Detail & Videos CRUD (7 cols) */}
+        {/* Right Column: Folder Detail & Media CRUD (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
           {selectedFolder ? (
             <div className="space-y-4">
@@ -541,11 +749,11 @@ export const VideoManagement: React.FC = () => {
                           {selectedFolder.barcode}
                         </span>
                         <span className="text-xs text-slate-400 font-medium">
-                          Folder Disk: <code className="text-slate-300">uploads/{selectedFolder.barcode}/</code>
+                          Disk Directory: <code className="text-slate-300">uploads/{selectedFolder.barcode}/</code>
                         </span>
                       </div>
                       <h3 className="text-base font-bold text-white mt-1">
-                        {selectedFolder.part_name || 'Tidak ada nama part'}
+                        {selectedFolder.part_name || 'No part name specified'}
                       </h3>
                     </div>
                   </div>
@@ -559,7 +767,7 @@ export const VideoManagement: React.FC = () => {
                         setIsEditFolderModalOpen(true);
                       }}
                       className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-medium border border-slate-700 transition"
-                      title="Edit Informasi Folder"
+                      title="Edit Folder Details"
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
@@ -567,10 +775,10 @@ export const VideoManagement: React.FC = () => {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          openDeleteConfirm('folder', selectedFolder.id, `Folder: ${selectedFolder.barcode}`, selectedFolder.part_name ? `Komponen: ${selectedFolder.part_name}` : undefined);
+                          openDeleteConfirm('folder', selectedFolder.id, `Folder: ${selectedFolder.barcode}`, selectedFolder.part_name ? `Component: ${selectedFolder.part_name}` : undefined);
                         }}
                         className="p-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-xl text-xs font-medium border border-rose-500/30 transition"
-                        title="Hapus Seluruh Folder & Video (Admin Only)"
+                        title="Delete Folder & All Media (Admin Only)"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -588,92 +796,249 @@ export const VideoManagement: React.FC = () => {
                 <div className="flex items-center justify-between pt-1">
                   <div className="text-xs text-slate-400 flex items-center gap-2">
                     <HardDrive className="w-3.5 h-3.5 text-teal-400" />
-                    <span>Total Ukuran: <strong>{formatBytes(selectedFolder.total_size_bytes)}</strong></span>
+                    <span>Total Storage: <strong>{formatBytes(selectedFolder.total_size_bytes)}</strong></span>
                   </div>
 
                   <button
                     onClick={() => {
                       setSelectedFiles([]);
+                      setPhotoDurations({});
                       setIsUploadModalOpen(true);
                     }}
                     className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-950"
                   >
                     <UploadCloud className="w-4 h-4" />
-                    <span>Upload Video ke Folder Ini</span>
+                    <span>Upload Videos / Photos</span>
                   </button>
                 </div>
               </div>
 
-              {/* Videos in Folder */}
+              {/* Media in Folder */}
               <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 shadow-xl space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
                     <FileVideo className="w-4 h-4 text-teal-400" />
-                    File Video Dalam Folder ({folderVideos.length})
+                    Media in Folder ({folderVideos.length})
                   </h3>
-                  <span className="text-[11px] text-teal-400 font-medium">
-                    Preview tanpa perlu mengunduh file
-                  </span>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="flex items-center gap-1 text-teal-400">
+                      <FileVideo className="w-3 h-3" /> {folderVideos.filter(v => v.media_type === 'video').length} Videos
+                    </span>
+                    <span className="flex items-center gap-1 text-violet-400">
+                      <ImageIcon className="w-3 h-3" /> {folderVideos.filter(v => v.media_type === 'image').length} Photos
+                    </span>
+                  </div>
                 </div>
+
+                {/* Playback order hint */}
+                {folderVideos.length > 0 && (
+                  <div className="p-2.5 bg-teal-950/40 border border-teal-800/40 rounded-xl text-[11px] text-teal-300/90 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <RefreshCw className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                      <span>
+                        Playback sequence (#1 &rarr; #{folderVideos.length}): {isAdmin ? 'Drag & drop or use arrows to change sequence.' : 'Media plays in this numbered order.'} Photos display for set duration, then videos play.
+                      </span>
+                    </div>
+                    {isReordering && (
+                      <span className="flex items-center gap-1.5 text-teal-400 text-[10px] font-semibold shrink-0">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving order...
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {folderVideos.length > 0 ? (
                   <div className="space-y-2.5">
-                    {folderVideos.map((vid, idx) => (
-                      <div
-                        key={vid.id}
-                        className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 transition flex items-center justify-between gap-3 group"
-                      >
-                        <div className="flex items-center gap-3 overflow-hidden">
-                          <div className="w-8 h-8 rounded-lg bg-teal-500/10 text-teal-400 border border-teal-500/20 flex items-center justify-center font-bold text-xs shrink-0">
-                            {idx + 1}
-                          </div>
-                          <div className="truncate">
-                            <h4 className="text-xs font-bold text-white truncate group-hover:text-teal-300 transition">
-                              {vid.original_name}
-                            </h4>
-                            <div className="flex items-center gap-3 text-[11px] text-slate-400 mt-0.5">
-                              <span>Ukuran: {formatBytes(vid.file_size)}</span>
-                              <span>&bull;</span>
-                              <span>Format: {vid.mime_type}</span>
+                    {folderVideos.map((vid, idx) => {
+                      const isDragged = draggedItemIndex === idx;
+                      const isOver = dragOverIndex === idx && !isDragged;
+
+                      return (
+                        <div
+                          key={vid.id}
+                          draggable={isAdmin && editingDuration?.id !== vid.id}
+                          onDragStart={(e) => handleMediaDragStart(e, idx)}
+                          onDragOver={(e) => handleMediaDragOver(e, idx)}
+                          onDragEnd={handleMediaDragEnd}
+                          onDrop={(e) => handleMediaDrop(e, idx)}
+                          className={`p-3.5 rounded-xl border transition-all duration-150 flex items-center justify-between gap-3 group relative select-none ${
+                            isDragged
+                              ? 'opacity-30 border-dashed border-teal-500 bg-teal-950/20 scale-[0.99]'
+                              : isOver
+                              ? 'border-teal-400 bg-teal-950/40 ring-2 ring-teal-500/50 shadow-lg shadow-teal-500/10'
+                              : 'bg-slate-900/80 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 overflow-hidden">
+                            {/* Drag handle & sequence number badge */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isAdmin && (
+                                <div
+                                  className="text-slate-500 group-hover:text-slate-300 cursor-grab active:cursor-grabbing p-1 -ml-1 rounded hover:bg-slate-800 transition"
+                                  title="Drag to rearrange playback order"
+                                >
+                                  <GripVertical className="w-4 h-4" />
+                                </div>
+                              )}
+                              <div
+                                className="w-6 h-6 rounded-md bg-slate-800 border border-slate-700/80 flex items-center justify-center text-[10px] font-bold font-mono text-slate-400 shrink-0"
+                                title={`Position #${idx + 1} in playback sequence`}
+                              >
+                                #{idx + 1}
+                              </div>
+                            </div>
+
+                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 border ${
+                              vid.media_type === 'image'
+                                ? 'bg-violet-500/10 text-violet-400 border-violet-500/20'
+                                : 'bg-teal-500/10 text-teal-400 border-teal-500/20'
+                            }`}>
+                              {vid.media_type === 'image' ? <ImageIcon className="w-4 h-4" /> : <FileVideo className="w-4 h-4" />}
+                            </div>
+                            <div className="truncate">
+                              <div className="flex items-center gap-2">
+                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                                  vid.media_type === 'image'
+                                    ? 'bg-violet-500/15 text-violet-300 border border-violet-500/30'
+                                    : 'bg-teal-500/15 text-teal-300 border border-teal-500/30'
+                                }`}>
+                                  {vid.media_type === 'image' ? 'Photo' : 'Video'}
+                                </span>
+                                <h4 className="text-xs font-bold text-white truncate group-hover:text-teal-300 transition">
+                                  {vid.original_name}
+                                </h4>
+                              </div>
+                              <div className="flex items-center gap-3 text-[11px] text-slate-400 mt-0.5">
+                                <span>Size: {formatBytes(vid.file_size)}</span>
+                                {vid.media_type === 'image' && (
+                                  <>
+                                    <span>&bull;</span>
+                                    {editingDuration?.id === vid.id ? (
+                                      <span className="flex items-center gap-1.5">
+                                        <Timer className="w-3 h-3 text-amber-400" />
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={300}
+                                          value={editingDuration.duration}
+                                          onChange={(e) => setEditingDuration({ id: vid.id, duration: parseInt(e.target.value) || 1 })}
+                                          className="w-16 px-1.5 py-0.5 bg-slate-800 border border-amber-500/50 rounded text-amber-300 text-[11px] font-mono outline-none"
+                                          autoFocus
+                                        />
+                                        <span className="text-slate-500">sec</span>
+                                        <button
+                                          onClick={() => handleSaveDuration(vid.id, editingDuration.duration)}
+                                          disabled={isSavingDuration}
+                                          className="text-emerald-400 hover:text-emerald-300 text-[10px] font-bold transition"
+                                        >
+                                          {isSavingDuration ? '...' : 'Save'}
+                                        </button>
+                                        <button
+                                          onClick={() => setEditingDuration(null)}
+                                          className="text-slate-500 hover:text-slate-300"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      </span>
+                                    ) : (
+                                      <button
+                                        onClick={() => setEditingDuration({ id: vid.id, duration: vid.display_duration_seconds || 10 })}
+                                        className="flex items-center gap-1 text-amber-400 hover:text-amber-300 transition"
+                                        title="Click to edit display duration"
+                                      >
+                                        <Timer className="w-3 h-3" />
+                                        <span>{vid.display_duration_seconds || 10}s display</span>
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                {vid.media_type === 'video' && (
+                                  <>
+                                    <span>&bull;</span>
+                                    <span className="text-teal-400/70">Looping</span>
+                                  </>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            onClick={() => {
-                              setActivePreviewVideo(vid);
-                              setIsPreviewOpen(true);
-                            }}
-                            className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
-                            title="Pratinjau Video Instan"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>Preview</span>
-                          </button>
-                          {isAdmin && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openDeleteConfirm('video', vid.id, `Video: ${vid.original_name}`, `Ukuran: ${formatBytes(vid.file_size)}`);
-                              }}
-                              className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition"
-                              title="Hapus Video (Admin Only)"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                          <div className="flex items-center gap-2 shrink-0">
+                            {/* Quick move Up / Down buttons for Admin */}
+                            {isAdmin && folderVideos.length > 1 && (
+                              <div className="flex items-center gap-0.5 border-r border-slate-800 pr-2 mr-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0 || isReordering}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleMoveMedia(idx, idx - 1);
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-teal-300 disabled:opacity-20 disabled:hover:text-slate-400 rounded hover:bg-slate-800 transition"
+                                  title={`Move Up (#${idx})`}
+                                >
+                                  <ChevronUp className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === folderVideos.length - 1 || isReordering}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleMoveMedia(idx, idx + 1);
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-teal-300 disabled:opacity-20 disabled:hover:text-slate-400 rounded hover:bg-slate-800 transition"
+                                  title={`Move Down (#${idx + 2})`}
+                                >
+                                  <ChevronDown className="w-4 h-4" />
+                                </button>
+                              </div>
+                            )}
+
+                            {vid.media_type === 'image' ? (
+                              <button
+                                onClick={() => window.open(`/api/videos/stream/${vid.id}`, '_blank')}
+                                className="px-3 py-1.5 bg-violet-600 hover:bg-violet-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+                                title="View Photo"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>View</span>
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => {
+                                  setActivePreviewVideo(vid);
+                                  setIsPreviewOpen(true);
+                                }}
+                                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+                                title="Instant Video Preview"
+                              >
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>Preview</span>
+                              </button>
+                            )}
+                            {isAdmin && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openDeleteConfirm('video', vid.id, `${vid.media_type === 'image' ? 'Photo' : 'Video'}: ${vid.original_name}`, `Size: ${formatBytes(vid.file_size)}`);
+                                }}
+                                className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition"
+                                title="Delete Media (Admin Only)"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="p-10 rounded-xl bg-slate-900/40 border border-dashed border-slate-800 text-center space-y-3">
                     <FileVideo className="w-10 h-10 text-slate-600 mx-auto" />
                     <div>
-                      <p className="text-xs font-semibold text-slate-300">Belum ada video di folder ini</p>
+                      <p className="text-xs font-semibold text-slate-300">No media in this folder yet</p>
                       <p className="text-[11px] text-slate-500 mt-1">
-                        Klik tombol "Upload Video ke Folder Ini" di atas untuk menambahkan video instruksi SOP.
+                        Click "Upload Videos / Photos" above to add SOP inspection media.
                       </p>
                     </div>
                   </div>
@@ -686,9 +1051,9 @@ export const VideoManagement: React.FC = () => {
                 <Folder className="w-8 h-8" />
               </div>
               <div className="max-w-sm">
-                <h3 className="text-base font-bold text-white">Pilih Folder Barcode</h3>
+                <h3 className="text-base font-bold text-white">Select a Barcode Folder</h3>
                 <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  Pilih salah satu folder di panel sebelah kiri untuk melihat daftar video SOP, mengunggah video baru, atau memperbarui informasi part.
+                  Select a folder from the left panel to view SOP media, upload new videos or photos, or update part details.
                 </p>
               </div>
             </div>
@@ -696,7 +1061,7 @@ export const VideoManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Modal 1: Buat Folder Barcode Baru */}
+      {/* Modal 1: Create New Barcode Folder */}
       {isCreateFolderModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
           <div className="bg-[#0f172a] border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden">
@@ -706,8 +1071,8 @@ export const VideoManagement: React.FC = () => {
                   <FolderPlus className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-white text-base">Buat Folder Barcode Baru</h3>
-                  <p className="text-xs text-slate-400">Folder fisik akan dibuat dengan nama barcode ini</p>
+                  <h3 className="font-bold text-white text-base">Create New Barcode Folder</h3>
+                  <p className="text-xs text-slate-400">A physical directory will be created using this barcode name</p>
                 </div>
               </div>
               <button
@@ -721,29 +1086,29 @@ export const VideoManagement: React.FC = () => {
             <form onSubmit={handleCreateFolder} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nama Barcode / Kode Part (Wajib & Unik) *
+                  Barcode Name / Part Code (Required & Unique) *
                 </label>
                 <input
                   type="text"
                   required
                   autoFocus
-                  placeholder="Misal: PART-9942-X"
+                  placeholder="e.g. PART-9942-X"
                   value={newBarcode}
                   onChange={(e) => setNewBarcode(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  Nama ini akan menjadi nama folder penyimpanan: <code>uploads/{newBarcode || '...'}/</code>
+                  This will be the storage directory name: <code>uploads/{newBarcode || '...'}/</code>
                 </span>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nama Komponen / Part Name (Opsional)
+                  Part Name / Component (Optional)
                 </label>
                 <input
                   type="text"
-                  placeholder="Misal: Bumper Front Bracket RH"
+                  placeholder="e.g. Bumper Front Bracket RH"
                   value={newPartName}
                   onChange={(e) => setNewPartName(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
@@ -752,11 +1117,11 @@ export const VideoManagement: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Instruksi Kualitas / Deskripsi SOP
+                  Quality Instructions / SOP Description
                 </label>
                 <textarea
                   rows={3}
-                  placeholder="Petunjuk inspeksi visual titik pengelasan dan celah gap..."
+                  placeholder="Visual inspection guidelines, weld spots, clearance gap checks..."
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500 resize-none"
@@ -769,13 +1134,13 @@ export const VideoManagement: React.FC = () => {
                   onClick={() => setIsCreateFolderModalOpen(false)}
                   className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-teal-900/40"
                 >
-                  Buat Folder
+                  Create Folder
                 </button>
               </div>
             </form>
@@ -783,7 +1148,7 @@ export const VideoManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Modal 2: Edit Folder Info */}
+      {/* Modal 2: Edit Folder Details */}
       {isEditFolderModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
           <div className="bg-[#0f172a] border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden">
@@ -793,8 +1158,8 @@ export const VideoManagement: React.FC = () => {
                   <Edit3 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-white text-base">Edit Informasi Folder</h3>
-                  <p className="text-xs text-slate-400">Ubah kode barcode atau rincian komponen</p>
+                  <h3 className="font-bold text-white text-base">Edit Folder Details</h3>
+                  <p className="text-xs text-slate-400">Modify barcode code or component details</p>
                 </div>
               </div>
               <button
@@ -808,7 +1173,7 @@ export const VideoManagement: React.FC = () => {
             <form onSubmit={handleEditFolder} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nama Barcode Folder *
+                  Barcode Folder Name *
                 </label>
                 <input
                   type="text"
@@ -821,7 +1186,7 @@ export const VideoManagement: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nama Komponen / Part Name
+                  Part / Component Name
                 </label>
                 <input
                   type="text"
@@ -833,7 +1198,7 @@ export const VideoManagement: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Deskripsi SOP
+                  SOP Description
                 </label>
                 <textarea
                   rows={3}
@@ -849,13 +1214,13 @@ export const VideoManagement: React.FC = () => {
                   onClick={() => setIsEditFolderModalOpen(false)}
                   className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition"
                 >
-                  Simpan Perubahan
+                  Save Changes
                 </button>
               </div>
             </form>
@@ -863,19 +1228,19 @@ export const VideoManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Modal 3: Upload Video (Tanpa batas jumlah file) */}
+      {/* Modal 3: Upload Videos & Photos */}
       {isUploadModalOpen && selectedFolder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#0f172a] border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35]">
+          <div className="bg-[#0f172a] border border-slate-700 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35] shrink-0">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-teal-500/10 text-teal-400 rounded-xl border border-teal-500/20">
                   <UploadCloud className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-white text-base">Unggah Video ke Folder</h3>
+                  <h3 className="font-bold text-white text-base">Upload Videos & Photos</h3>
                   <p className="text-xs text-slate-400">
-                    Folder Barcode: <strong className="text-teal-400 font-mono">{selectedFolder.barcode}</strong>
+                    Folder: <strong className="text-teal-400 font-mono">{selectedFolder.barcode}</strong>
                   </p>
                 </div>
               </div>
@@ -887,8 +1252,8 @@ export const VideoManagement: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleUploadVideos} className="p-6 space-y-4">
-              {/* Hidden file & folder inputs */}
+            <form onSubmit={handleUploadMedia} className="p-6 space-y-4 overflow-y-auto flex-1">
+              {/* Hidden file inputs */}
               <input
                 type="file"
                 ref={folderInputRef}
@@ -913,22 +1278,33 @@ export const VideoManagement: React.FC = () => {
                 }}
                 className="hidden"
               />
+              <input
+                type="file"
+                ref={photoInputRef}
+                multiple
+                accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+                onChange={(e) => {
+                  handleFileSelection(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
 
-              {/* Upload Selection Option Buttons */}
+              {/* Upload method buttons */}
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-slate-300">
-                  Metode Pemilihan Video:
+                  Select Files to Upload:
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <button
                     type="button"
                     onClick={() => folderInputRef.current?.click()}
                     className="p-3.5 rounded-xl border border-teal-500/40 bg-teal-950/30 hover:bg-teal-900/40 text-teal-300 transition flex flex-col items-center justify-center gap-1.5 text-center group"
                   >
                     <FolderDown className="w-6 h-6 text-teal-400 group-hover:scale-110 transition-transform" />
-                    <span className="text-xs font-bold">Pilih 1 Folder Bulk</span>
+                    <span className="text-xs font-bold">Directory (Bulk)</span>
                     <span className="text-[10px] text-teal-400/70 leading-tight">
-                      Otomatis ambil semua video di dalam folder
+                      Auto-extracts videos & photos
                     </span>
                   </button>
 
@@ -938,9 +1314,21 @@ export const VideoManagement: React.FC = () => {
                     className="p-3.5 rounded-xl border border-slate-700 bg-slate-900/60 hover:bg-slate-800 text-slate-300 hover:text-white transition flex flex-col items-center justify-center gap-1.5 text-center group"
                   >
                     <FileVideo className="w-6 h-6 text-slate-400 group-hover:text-teal-400 group-hover:scale-110 transition-transform" />
-                    <span className="text-xs font-bold">Pilih File Bebas</span>
+                    <span className="text-xs font-bold">Select Videos</span>
                     <span className="text-[10px] text-slate-400 leading-tight">
-                      Pilih beberapa file video individual
+                      MP4, WebM, MOV, MKV
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="p-3.5 rounded-xl border border-violet-500/40 bg-violet-950/30 hover:bg-violet-900/40 text-violet-300 transition flex flex-col items-center justify-center gap-1.5 text-center group"
+                  >
+                    <ImageIcon className="w-6 h-6 text-violet-400 group-hover:scale-110 transition-transform" />
+                    <span className="text-xs font-bold">Select Photos</span>
+                    <span className="text-[10px] text-violet-400/70 leading-tight">
+                      JPG, PNG, WebP, GIF
                     </span>
                   </button>
                 </div>
@@ -962,46 +1350,136 @@ export const VideoManagement: React.FC = () => {
               >
                 <UploadCloud className={`w-8 h-8 mx-auto mb-2 ${isDraggingOver ? 'text-teal-300 animate-bounce' : 'text-slate-500'}`} />
                 <p className="text-xs font-bold text-white">
-                  Atau Tarik & Lepaskan 1 Folder / File ke Sini
+                  Or Drag & Drop Folder / Files Here
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Mendukung tarikan seluruh folder dari File Explorer Windows. Format: MP4, WebM, MOV, MKV
+                  Supports videos (MP4, WebM, MOV, MKV) and photos (JPG, PNG, WebP, GIF)
                 </p>
               </div>
 
-              {/* Selected file summary list */}
+              {/* Selected file summary list with photo duration inputs */}
               {selectedFiles.length > 0 && (
                 <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-2">
                   <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                     <span className="text-[11px] font-bold text-teal-400 flex items-center gap-1.5">
                       <FileCheck className="w-3.5 h-3.5" />
-                      {selectedFiles.length} file video siap diunggah ({formatBytes(selectedFiles.reduce((acc, f) => acc + f.size, 0))}):
+                      {selectedFiles.length} files ready ({videoCount} video{videoCount !== 1 ? 's' : ''}, {photoCount} photo{photoCount !== 1 ? 's' : ''})
+                      &nbsp;— {formatBytes(selectedFiles.reduce((acc, f) => acc + f.size, 0))}
                     </span>
                     <button
                       type="button"
-                      onClick={() => setSelectedFiles([])}
+                      onClick={() => { setSelectedFiles([]); setPhotoDurations({}); }}
                       className="text-[10px] text-rose-400 hover:underline font-semibold"
                     >
-                      Hapus Semua
+                      Clear All
                     </button>
                   </div>
-                  <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
-                    {selectedFiles.map((file, idx) => (
-                      <div key={idx} className="text-xs text-slate-300 flex items-center justify-between gap-2 p-1 rounded hover:bg-slate-800/40">
-                        <span className="truncate pr-2">{idx + 1}. {file.name}</span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono text-[11px] text-slate-500">{formatBytes(file.size)}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSelectedFile(idx)}
-                            className="text-slate-500 hover:text-rose-400 p-0.5"
-                            title="Hapus file ini"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
+
+                  {/* Photos header reminder */}
+                  {photoCount > 0 && (
+                    <div className="flex items-center gap-1.5 py-1.5 px-2 bg-violet-950/40 border border-violet-500/20 rounded-lg text-[11px] text-violet-300">
+                      <Timer className="w-3 h-3 text-violet-400 shrink-0" />
+                      <span>Set how long each photo should display before moving to the next item</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                    {selectedFiles.map((file, idx) => {
+                      const isPhoto = isImageFile(file);
+                      const key = getFileKey(file);
+                      const isDragged = draggedFileIndex === idx;
+                      const isOver = dragOverFileIndex === idx && !isDragged;
+
+                      return (
+                        <div
+                          key={idx}
+                          draggable
+                          onDragStart={(e) => handleFileDragStart(e, idx)}
+                          onDragOver={(e) => handleFileDragOver(e, idx)}
+                          onDragEnd={handleFileDragEnd}
+                          onDrop={(e) => handleFileDrop(e, idx)}
+                          className={`text-xs flex items-center justify-between gap-2 p-2 rounded-lg transition-all select-none ${
+                            isDragged
+                              ? 'opacity-30 border border-dashed border-teal-500'
+                              : isOver
+                              ? 'bg-teal-950/40 border border-teal-500/50 ring-1 ring-teal-500/30'
+                              : isPhoto
+                              ? 'bg-violet-950/20 border border-violet-800/30 hover:bg-violet-950/30'
+                              : 'hover:bg-slate-800/40 border border-transparent'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 overflow-hidden">
+                            <div className="text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing p-0.5 rounded shrink-0" title="Drag to reorder">
+                              <GripVertical className="w-3.5 h-3.5" />
+                            </div>
+                            <span className="w-5 h-5 rounded bg-slate-800 border border-slate-700/80 flex items-center justify-center text-[10px] font-mono text-slate-400 font-bold shrink-0">
+                              {idx + 1}
+                            </span>
+                            {isPhoto
+                              ? <ImageIcon className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                              : <FileVideo className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                            }
+                            <span className="text-slate-300 truncate">{file.name}</span>
+                            <span className="font-mono text-[11px] text-slate-500 shrink-0">{formatBytes(file.size)}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {selectedFiles.length > 1 && (
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveSelectedFile(idx, idx - 1)}
+                                  className="text-slate-500 hover:text-teal-300 disabled:opacity-20 p-0.5 rounded transition"
+                                  title="Move Up"
+                                >
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === selectedFiles.length - 1}
+                                  onClick={() => handleMoveSelectedFile(idx, idx + 1)}
+                                  className="text-slate-500 hover:text-teal-300 disabled:opacity-20 p-0.5 rounded transition"
+                                  title="Move Down"
+                                >
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                            {isPhoto && (
+                              <div className="flex items-center gap-1 text-violet-300">
+                                <Timer className="w-3 h-3 text-violet-400" />
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={300}
+                                  value={photoDurations[key] ?? 10}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    const num = parseInt(val, 10);
+                                    handleSetPhotoDuration(key, isNaN(num) ? 10 : num);
+                                  }}
+                                  onBlur={() => {
+                                    const current = photoDurations[key];
+                                    if (!current || current < 1) handleSetPhotoDuration(key, 10);
+                                  }}
+                                  className="w-16 px-2 py-1 bg-slate-900 border border-violet-500/40 rounded text-violet-300 text-xs font-mono outline-none focus:border-violet-400 text-center"
+                                  title="Display duration in seconds"
+                                />
+                                <span className="text-[10px] text-slate-500">sec</span>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSelectedFile(idx)}
+                              className="text-slate-500 hover:text-rose-400 p-0.5"
+                              title="Remove this file"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1012,11 +1490,12 @@ export const VideoManagement: React.FC = () => {
                   onClick={() => {
                     setIsUploadModalOpen(false);
                     setSelectedFiles([]);
+                    setPhotoDurations({});
                   }}
                   disabled={isUploading}
                   className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
@@ -1026,12 +1505,12 @@ export const VideoManagement: React.FC = () => {
                   {isUploading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Mengunggah Video...</span>
+                      <span>Uploading...</span>
                     </>
                   ) : (
                     <>
                       <UploadCloud className="w-4 h-4" />
-                      <span>Mulai Unggah ({selectedFiles.length} Video)</span>
+                      <span>Upload {selectedFiles.length} {selectedFiles.length === 1 ? 'File' : 'Files'}</span>
                     </>
                   )}
                 </button>
@@ -1051,23 +1530,23 @@ export const VideoManagement: React.FC = () => {
         }}
       />
 
-      {/* Modal Konfirmasi Hapus Terpusat */}
+      {/* Centralized Delete Confirmation Modal */}
       <ConfirmModal
         isOpen={deleteConfirm.isOpen}
-        title={deleteConfirm.type === 'folder' ? 'Konfirmasi Hapus Folder Barcode' : 'Konfirmasi Hapus Video SOP'}
+        title={deleteConfirm.type === 'folder' ? 'Confirm Barcode Folder Deletion' : 'Confirm Media Deletion'}
         itemName={deleteConfirm.name}
         itemSubtitle={deleteConfirm.subtitle}
         description={
           deleteConfirm.type === 'folder'
-            ? 'Apakah Anda yakin ingin menghapus folder barcode ini beserta seluruh file video inspeksi di dalamnya?'
-            : 'Apakah Anda yakin ingin menghapus file video instruksi ini dari folder sistem?'
+            ? 'Are you sure you want to delete this barcode folder and all inspection media files contained inside?'
+            : 'Are you sure you want to delete this media file from the system?'
         }
         warningText={
           deleteConfirm.type === 'folder'
-            ? 'Tindakan ini permanen. Seluruh file video fisik pada folder server akan dihapus secara tuntas.'
-            : 'File video akan dihapus permanen dari server dan tidak akan dapat diputar saat pemindaian barcode.'
+            ? 'This action is permanent. All physical video/photo files in the server folder will be permanently deleted.'
+            : 'This file will be permanently removed from the server and will not play during barcode scans.'
         }
-        confirmText={deleteConfirm.type === 'folder' ? 'Ya, Hapus Folder & Video' : 'Ya, Hapus Video'}
+        confirmText={deleteConfirm.type === 'folder' ? 'Yes, Delete Folder & All Media' : 'Yes, Delete File'}
         variant="danger"
         isLoading={deleteConfirm.isDeleting}
         onClose={() => setDeleteConfirm({ isOpen: false, type: 'video', id: 0, name: '', isDeleting: false })}

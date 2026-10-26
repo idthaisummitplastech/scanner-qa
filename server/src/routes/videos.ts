@@ -17,7 +17,7 @@ const storage = multer.diskStorage({
   destination: (req, _file, cb) => {
     const folderBarcode = req.body.barcode || req.params.barcode;
     if (!folderBarcode) {
-      return cb(new Error('Barcode folder belum ditentukan.'), '');
+      return cb(new Error('Folder barcode has not been specified.'), '');
     }
     const safeName = sanitizeFolderName(folderBarcode);
     const targetDir = path.join(UPLOAD_DIR, safeName);
@@ -38,11 +38,11 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: {
-    // No hard file count limit; max 2GB per individual video chunk
+    // No hard file count limit; max 2GB per individual file
     fileSize: 2 * 1024 * 1024 * 1024,
   },
   fileFilter: (_req, file, cb) => {
-    const allowedMime = [
+    const allowedVideoMime = [
       'video/mp4',
       'video/webm',
       'video/ogg',
@@ -50,19 +50,39 @@ const upload = multer({
       'video/x-matroska',
       'video/x-msvideo',
     ];
-    const allowedExt = ['.mp4', '.webm', '.ogg', '.mov', '.mkv', '.avi'];
+    const allowedImageMime = [
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'image/bmp',
+    ];
+    const allowedVideoExt = ['.mp4', '.webm', '.ogg', '.mov', '.mkv', '.avi'];
+    const allowedImageExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
     const ext = path.extname(file.originalname).toLowerCase();
 
-    if (allowedMime.includes(file.mimetype) || allowedExt.includes(ext)) {
+    const isVideo = allowedVideoMime.includes(file.mimetype) || allowedVideoExt.includes(ext);
+    const isImage = allowedImageMime.includes(file.mimetype) || allowedImageExt.includes(ext);
+
+    if (isVideo || isImage) {
       cb(null, true);
     } else {
-      cb(new Error(`Tipe file ${file.originalname} tidak didukung. Harap upload file video (.mp4, .webm, .mov, .mkv).`));
+      cb(new Error(`File type "${file.originalname}" is not supported. Please upload video (.mp4, .webm, .mov, .mkv) or image (.jpg, .png, .webp, .gif) files.`));
     }
   },
 });
 
+// Helper to detect media type from mime or extension
+function detectMediaType(file: Express.Multer.File): 'video' | 'image' {
+  if (file.mimetype.startsWith('image/')) return 'image';
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'].includes(ext)) return 'image';
+  return 'video';
+}
+
 // 1. Get all barcode folders (with video count and total size)
-router.get('/folders', requireAuth, async (_req: Request, res: Response) => {
+router.get('/folders', requireAdmin, async (_req: Request, res: Response) => {
   try {
     const result = await pool.query(`
       SELECT 
@@ -82,12 +102,12 @@ router.get('/folders', requireAuth, async (_req: Request, res: Response) => {
     return res.json({ success: true, folders: result.rows });
   } catch (error) {
     console.error('Fetch folders error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mengambil daftar folder barcode.' });
+    return res.status(500).json({ success: false, message: 'Failed to retrieve barcode folders list.' });
   }
 });
 
-// 2. Get single folder with all its videos
-router.get('/folders/:id', requireAuth, async (req: Request, res: Response) => {
+// 2. Get single folder with all its videos/images
+router.get('/folders/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const folderId = parseInt(req.params.id, 10);
     const folderResult = await pool.query(
@@ -98,14 +118,14 @@ router.get('/folders/:id', requireAuth, async (req: Request, res: Response) => {
     );
 
     if (folderResult.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Folder barcode tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'Barcode folder not found.' });
     }
 
     const videosResult = await pool.query(
-      `SELECT id, folder_id, barcode, filename, original_name, file_size, mime_type, created_at
+      `SELECT id, folder_id, barcode, filename, original_name, file_size, mime_type, media_type, display_duration_seconds, sort_order, created_at
        FROM folder_videos 
        WHERE folder_id = $1 
-       ORDER BY id ASC`,
+       ORDER BY sort_order ASC, id ASC`,
       [folderId]
     );
 
@@ -120,16 +140,16 @@ router.get('/folders/:id', requireAuth, async (req: Request, res: Response) => {
       videos,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Gagal mengambil data folder.' });
+    return res.status(500).json({ success: false, message: 'Failed to retrieve folder data.' });
   }
 });
 
 // 3. Create new barcode folder (CRUD step 1: Masukkan nama folder barcode)
-router.post('/folders', requireAuth, async (req: Request, res: Response) => {
+router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { barcode, part_name, description } = req.body;
     if (!barcode || typeof barcode !== 'string' || barcode.trim().length === 0) {
-      return res.status(400).json({ success: false, message: 'Nama barcode folder wajib diisi.' });
+      return res.status(400).json({ success: false, message: 'Folder barcode name is required.' });
     }
 
     const cleanBarcode = barcode.trim();
@@ -137,7 +157,7 @@ router.post('/folders', requireAuth, async (req: Request, res: Response) => {
     if (/[\/\\:\*\?"<>\|]/.test(cleanBarcode)) {
       return res.status(400).json({
         success: false,
-        message: 'Nama barcode tidak boleh mengandung karakter terlarang (/ \\ : * ? " < > |).'
+        message: 'Barcode cannot contain prohibited characters (/ \\ : * ? " < > |).'
       });
     }
 
@@ -146,7 +166,7 @@ router.post('/folders', requireAuth, async (req: Request, res: Response) => {
     if (check.rows.length > 0) {
       return res.status(400).json({
         success: false,
-        message: `Folder dengan barcode '${cleanBarcode}' sudah ada. Silakan gunakan barcode lain atau tambahkan video ke folder yang sudah ada.`
+        message: `Folder with barcode '${cleanBarcode}' already exists. Please use another barcode or add videos to the existing folder.`
       });
     }
 
@@ -165,24 +185,24 @@ router.post('/folders', requireAuth, async (req: Request, res: Response) => {
 
     return res.status(201).json({
       success: true,
-      message: `Folder barcode '${cleanBarcode}' berhasil dibuat. Sekarang Anda dapat mengunggah video inspeksi.`,
+      message: `Barcode folder '${cleanBarcode}' successfully created. You can now upload inspection videos or photos.`,
       folder: insertResult.rows[0]
     });
   } catch (error) {
     console.error('Create folder error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal membuat folder barcode baru.' });
+    return res.status(500).json({ success: false, message: 'Failed to create new barcode folder.' });
   }
 });
 
 // 4. Update barcode folder details (or rename folder)
-router.put('/folders/:id', requireAuth, async (req: Request, res: Response) => {
+router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const folderId = parseInt(req.params.id, 10);
     const { barcode, part_name, description } = req.body;
 
     const existing = await pool.query(`SELECT id, barcode, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
     if (existing.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Folder tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'Folder not found.' });
     }
 
     const oldFolder = existing.rows[0];
@@ -192,7 +212,7 @@ router.put('/folders/:id', requireAuth, async (req: Request, res: Response) => {
     if (barcode && barcode.trim() !== oldFolder.barcode) {
       newBarcode = barcode.trim();
       if (/[\/\\:\*\?"<>\|]/.test(newBarcode)) {
-        return res.status(400).json({ success: false, message: 'Nama barcode mengandung karakter terlarang.' });
+        return res.status(400).json({ success: false, message: 'Barcode contains prohibited characters.' });
       }
 
       // Check collision
@@ -201,7 +221,7 @@ router.put('/folders/:id', requireAuth, async (req: Request, res: Response) => {
         [newBarcode, folderId]
       );
       if (checkCollision.rows.length > 0) {
-        return res.status(400).json({ success: false, message: `Barcode '${newBarcode}' sudah digunakan di folder lain.` });
+        return res.status(400).json({ success: false, message: `Barcode '${newBarcode}' is already in use by another folder.` });
       }
 
       const newSafeName = sanitizeFolderName(newBarcode);
@@ -230,12 +250,12 @@ router.put('/folders/:id', requireAuth, async (req: Request, res: Response) => {
 
     return res.json({
       success: true,
-      message: 'Informasi folder barcode berhasil diperbarui.',
+      message: 'Barcode folder information successfully updated.',
       folder: updateResult.rows[0]
     });
   } catch (error) {
     console.error('Update folder error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal memperbarui folder barcode.' });
+    return res.status(500).json({ success: false, message: 'Failed to update barcode folder.' });
   }
 });
 
@@ -245,7 +265,7 @@ router.delete('/folders/:id', requireAdmin, async (req: Request, res: Response) 
     const folderId = parseInt(req.params.id, 10);
     const existing = await pool.query(`SELECT id, barcode, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
     if (existing.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Folder tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'Folder not found.' });
     }
 
     const folder = existing.rows[0];
@@ -264,28 +284,28 @@ router.delete('/folders/:id', requireAdmin, async (req: Request, res: Response) 
 
     return res.json({
       success: true,
-      message: `Folder '${folder.barcode}' dan seluruh videonya berhasil dihapus.`
+      message: `Folder '${folder.barcode}' and all associated media files successfully deleted.`
     });
   } catch (error) {
     console.error('Delete folder error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal menghapus folder barcode.' });
+    return res.status(500).json({ success: false, message: 'Failed to delete barcode folder.' });
   }
 });
 
-// 6. Upload videos to a barcode folder (no limit on number of files)
-router.post('/folders/:id/upload', requireAuth, async (req: Request, res: Response) => {
+// 6. Upload videos/images to a barcode folder
+router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Response) => {
   try {
     const folderId = parseInt(req.params.id, 10);
     const folderResult = await pool.query(`SELECT id, barcode, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
     if (folderResult.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Folder barcode tujuan tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'Target barcode folder not found.' });
     }
 
     const folder = folderResult.rows[0];
     req.params.barcode = folder.barcode;
 
-    // Use multer upload middleware
-    const uploadMiddleware = upload.array('videos');
+    // Use multer upload middleware - field name 'media' for unified upload
+    const uploadMiddleware = upload.array('media');
 
     uploadMiddleware(req, res, async (err: any) => {
       if (err instanceof multer.MulterError) {
@@ -296,37 +316,92 @@ router.post('/folders/:id/upload', requireAuth, async (req: Request, res: Respon
 
       const files = (req.files as Express.Multer.File[]) || [];
       if (files.length === 0) {
-        return res.status(400).json({ success: false, message: 'Tidak ada file video yang diunggah.' });
+        return res.status(400).json({ success: false, message: 'No media files uploaded.' });
       }
 
-      const savedVideos = [];
+      // Parse display durations from body: durations is a JSON array or individual fields
+      // Client sends display_duration_<filename> for each photo
+      let durationsMap: Record<string, number> = {};
+      try {
+        if (req.body.durations) {
+          durationsMap = JSON.parse(req.body.durations);
+        }
+      } catch {
+        // ignore parse errors
+      }
+
+      const savedMedia = [];
+
+      const maxOrderRes = await pool.query(
+        `SELECT COALESCE(MAX(sort_order), -1) as max_order FROM folder_videos WHERE folder_id = $1`,
+        [folder.id]
+      );
+      let nextSortOrder = parseInt(maxOrderRes.rows[0].max_order, 10) + 1;
 
       for (const file of files) {
+        const mediaType = detectMediaType(file);
+        // For images, get custom duration or fallback to default 10s
+        const displayDuration = mediaType === 'image'
+          ? (parseInt(durationsMap[file.originalname] as any) || 10)
+          : null;
+
         const insertRes = await pool.query(
-          `INSERT INTO folder_videos (folder_id, barcode, filename, original_name, file_size, mime_type)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           RETURNING id, folder_id, barcode, filename, original_name, file_size, mime_type, created_at`,
-          [folder.id, folder.barcode, file.filename, file.originalname, file.size, file.mimetype]
+          `INSERT INTO folder_videos (folder_id, barcode, filename, original_name, file_size, mime_type, media_type, display_duration_seconds, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING id, folder_id, barcode, filename, original_name, file_size, mime_type, media_type, display_duration_seconds, sort_order, created_at`,
+          [folder.id, folder.barcode, file.filename, file.originalname, file.size, file.mimetype, mediaType, displayDuration, nextSortOrder++]
         );
-        savedVideos.push({
+        savedMedia.push({
           ...insertRes.rows[0],
           stream_url: `/api/videos/stream/${insertRes.rows[0].id}`
         });
       }
 
+      const videoCount = savedMedia.filter(m => m.media_type === 'video').length;
+      const imageCount = savedMedia.filter(m => m.media_type === 'image').length;
+      const parts = [];
+      if (videoCount > 0) parts.push(`${videoCount} video(s)`);
+      if (imageCount > 0) parts.push(`${imageCount} photo(s)`);
+
       return res.json({
         success: true,
-        message: `Berhasil mengunggah ${savedVideos.length} video ke folder '${folder.barcode}'.`,
-        videos: savedVideos
+        message: `Successfully uploaded ${parts.join(' and ')} to folder '${folder.barcode}'.`,
+        videos: savedMedia
       });
     });
   } catch (error) {
-    console.error('Upload videos error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mengunggah video ke folder.' });
+    console.error('Upload media error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to upload media to folder.' });
   }
 });
 
-// 7. Delete individual video - ADMIN ONLY
+// 7. Update display duration for a photo - ADMIN ONLY
+router.patch('/videos/:id/duration', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const videoId = parseInt(req.params.id, 10);
+    const { display_duration_seconds } = req.body;
+    const duration = parseInt(display_duration_seconds, 10);
+    if (isNaN(duration) || duration < 1) {
+      return res.status(400).json({ success: false, message: 'Invalid duration. Must be a positive integer (seconds).' });
+    }
+
+    const result = await pool.query(
+      `UPDATE folder_videos SET display_duration_seconds = $1 WHERE id = $2 AND media_type = 'image'
+       RETURNING id, display_duration_seconds`,
+      [duration, videoId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Photo not found or item is not a photo.' });
+    }
+
+    return res.json({ success: true, message: `Photo display duration updated to ${duration} seconds.`, item: result.rows[0] });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Failed to update display duration.' });
+  }
+});
+
+// 8. Delete individual video/photo - ADMIN ONLY
 router.delete('/videos/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const videoId = parseInt(req.params.id, 10);
@@ -339,7 +414,7 @@ router.delete('/videos/:id', requireAdmin, async (req: Request, res: Response) =
     );
 
     if (videoResult.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Video tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'Media file not found.' });
     }
 
     const video = videoResult.rows[0];
@@ -349,24 +424,65 @@ router.delete('/videos/:id', requireAdmin, async (req: Request, res: Response) =
       try {
         fs.unlinkSync(filePath);
       } catch (err) {
-        console.warn('Physical video removal warning:', err);
+        console.warn('Physical media removal warning:', err);
       }
     }
 
     await pool.query(`DELETE FROM folder_videos WHERE id = $1`, [videoId]);
 
-    return res.json({ success: true, message: 'Video berhasil dihapus.' });
+    return res.json({ success: true, message: 'Media file successfully deleted.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Gagal menghapus video.' });
+    return res.status(500).json({ success: false, message: 'Failed to delete media file.' });
   }
 });
 
-// 8. Stream video with HTTP 206 Range requests (Instant preview without download)
+// 9. Reorder media items in a folder - ADMIN ONLY
+router.put('/folders/:id/reorder', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const folderId = parseInt(req.params.id, 10);
+    const { order } = req.body; // Array of media IDs in new order
+
+    if (!Array.isArray(order) || order.length === 0) {
+      return res.status(400).json({ success: false, message: 'Order array is required.' });
+    }
+
+    // Verify folder exists
+    const folderCheck = await pool.query(`SELECT id FROM barcode_folders WHERE id = $1`, [folderId]);
+    if (folderCheck.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Folder not found.' });
+    }
+
+    // Update sort_order for each item
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (let i = 0; i < order.length; i++) {
+        await client.query(
+          `UPDATE folder_videos SET sort_order = $1 WHERE id = $2 AND folder_id = $3`,
+          [i, order[i], folderId]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    return res.json({ success: true, message: 'Media order updated successfully.' });
+  } catch (error) {
+    console.error('Reorder error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update media order.' });
+  }
+});
+
+// 9. Stream video with HTTP 206 Range requests (Instant preview without download)
 router.get('/stream/:id', async (req: Request, res: Response) => {
   try {
     const videoId = parseInt(req.params.id, 10);
     const result = await pool.query(
-      `SELECT v.filename, v.mime_type, v.file_size, f.folder_path
+      `SELECT v.filename, v.mime_type, v.file_size, v.media_type, f.folder_path
        FROM folder_videos v
        JOIN barcode_folders f ON v.folder_id = f.id
        WHERE v.id = $1`,
@@ -374,18 +490,28 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).send('Video not found in database');
+      return res.status(404).send('Media file not found in database');
     }
 
-    const { filename, mime_type, folder_path } = result.rows[0];
-    const videoPath = path.join(folder_path, filename);
+    const { filename, mime_type, folder_path, media_type } = result.rows[0];
+    const filePath = path.join(folder_path, filename);
 
-    if (!fs.existsSync(videoPath)) {
-      return res.status(404).send('Physical video file missing on server');
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).send('Physical media file missing on server');
     }
 
-    const stat = fs.statSync(videoPath);
+    const stat = fs.statSync(filePath);
     const fileSize = stat.size;
+
+    // For images: serve directly without range requests
+    if (media_type === 'image') {
+      res.setHeader('Content-Type', mime_type || 'image/jpeg');
+      res.setHeader('Content-Length', fileSize);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
+    // For videos: serve with HTTP 206 Range requests
     const range = req.headers.range;
 
     if (range) {
@@ -394,7 +520,7 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
       const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
       const chunkSize = end - start + 1;
 
-      const file = fs.createReadStream(videoPath, { start, end });
+      const file = fs.createReadStream(filePath, { start, end });
       const head = {
         'Content-Range': `bytes ${start}-${end}/${fileSize}`,
         'Accept-Ranges': 'bytes',
@@ -411,10 +537,10 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
         'Accept-Ranges': 'bytes',
       };
       res.writeHead(200, head);
-      fs.createReadStream(videoPath).pipe(res);
+      fs.createReadStream(filePath).pipe(res);
     }
   } catch (error) {
-    console.error('Video stream error:', error);
+    console.error('Media stream error:', error);
     return res.status(500).send('Internal server streaming error');
   }
 });

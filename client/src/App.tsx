@@ -34,7 +34,7 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode; requireAdmin?: bool
   }
 
   if (requireAdmin && !isAdmin) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/logs" replace />;
   }
 
   return (
@@ -68,7 +68,7 @@ export function App() {
                 <Route
                   path="/dashboard"
                   element={
-                    <ProtectedLayout>
+                    <ProtectedLayout requireAdmin={true}>
                       <Dashboard />
                     </ProtectedLayout>
                   }
@@ -76,7 +76,7 @@ export function App() {
                 <Route
                   path="/videos"
                   element={
-                    <ProtectedLayout>
+                    <ProtectedLayout requireAdmin={true}>
                       <VideoManagement />
                     </ProtectedLayout>
                   }
@@ -92,7 +92,7 @@ export function App() {
                 <Route
                   path="/computers"
                   element={
-                    <ProtectedLayout>
+                    <ProtectedLayout requireAdmin={true}>
                       <ComputerManagement />
                     </ProtectedLayout>
                   }

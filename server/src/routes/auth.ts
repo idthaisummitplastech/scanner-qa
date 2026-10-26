@@ -20,24 +20,24 @@ router.post('/login', async (req: Request, res: Response) => {
   try {
     const { username, password } = req.body;
     if (!username || !password) {
-      return res.status(400).json({ success: false, message: 'Username dan password wajib diisi.' });
+      return res.status(400).json({ success: false, message: 'Username and password are required.' });
     }
 
     const result = await pool.query(
-      `SELECT id, username, email, name, password_hash, role, mfa_enabled, mfa_secret 
+      `SELECT id, username, email, name, password_hash, role, employee_id, assigned_computer_code, mfa_enabled, mfa_secret 
        FROM users 
-       WHERE username = $1 OR email = $1 LIMIT 1`,
+       WHERE username = $1 OR email = $1 OR employee_id = $1 LIMIT 1`,
       [username.trim()]
     );
 
     if (result.rows.length === 0) {
-      return res.status(401).json({ success: false, message: 'Username atau password salah.' });
+      return res.status(401).json({ success: false, message: 'Invalid username, employee ID, or password.' });
     }
 
     const user = result.rows[0];
     const isPasswordValid = await bcrypt.compare(password, user.password_hash);
     if (!isPasswordValid) {
-      return res.status(401).json({ success: false, message: 'Username atau password salah.' });
+      return res.status(401).json({ success: false, message: 'Invalid username, employee ID, or password.' });
     }
 
     // If MFA is enabled, require MFA step
@@ -52,7 +52,7 @@ router.post('/login', async (req: Request, res: Response) => {
         success: true,
         mfa_required: true,
         temp_token: tempToken,
-        message: 'Masukkan 6 digit kode dari aplikasi Google Authenticator Anda.'
+        message: 'Enter the 6-digit code from your Google Authenticator app.'
       });
     }
 
@@ -63,7 +63,9 @@ router.post('/login', async (req: Request, res: Response) => {
         username: user.username,
         email: user.email,
         name: user.name,
-        role: user.role
+        role: user.role,
+        employee_id: user.employee_id,
+        assigned_computer_code: user.assigned_computer_code
       },
       JWT_SECRET,
       { expiresIn: '12h' }
@@ -79,12 +81,14 @@ router.post('/login', async (req: Request, res: Response) => {
         email: user.email,
         name: user.name,
         role: user.role,
+        employee_id: user.employee_id,
+        assigned_computer_code: user.assigned_computer_code,
         mfa_enabled: user.mfa_enabled
       }
     });
   } catch (error) {
     console.error('Login error:', error);
-    return res.status(500).json({ success: false, message: 'Terjadi kesalahan pada server saat login.' });
+    return res.status(500).json({ success: false, message: 'Server error occurred during login.' });
   }
 });
 
@@ -93,38 +97,38 @@ router.post('/verify-mfa', async (req: Request, res: Response) => {
   try {
     const { temp_token, code } = req.body;
     if (!temp_token || !code) {
-      return res.status(400).json({ success: false, message: 'Token sementara dan kode OTP 6-digit wajib disertakan.' });
+      return res.status(400).json({ success: false, message: 'Temporary token and 6-digit OTP code are required.' });
     }
 
     let decoded: any;
     try {
       decoded = jwt.verify(temp_token, JWT_SECRET);
       if (decoded.stage !== 'mfa_pending') {
-        return res.status(401).json({ success: false, message: 'Token autentikasi tidak valid.' });
+        return res.status(401).json({ success: false, message: 'Invalid authentication token.' });
       }
     } catch {
-      return res.status(401).json({ success: false, message: 'Sesi MFA telah kedaluwarsa. Silakan masukkan username dan password ulang.' });
+      return res.status(401).json({ success: false, message: 'MFA session has expired. Please sign in again.' });
     }
 
     const result = await pool.query(
-      `SELECT id, username, email, name, role, mfa_enabled, mfa_secret FROM users WHERE id = $1 LIMIT 1`,
+      `SELECT id, username, email, name, role, employee_id, assigned_computer_code, mfa_enabled, mfa_secret FROM users WHERE id = $1 LIMIT 1`,
       [decoded.id]
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
     const user = result.rows[0];
     if (!user.mfa_secret) {
-      return res.status(400).json({ success: false, message: 'MFA belum dikonfigurasi untuk pengguna ini.' });
+      return res.status(400).json({ success: false, message: 'MFA is not configured for this user.' });
     }
 
     const cleanedCode = code.toString().replace(/\s+/g, '');
     const isValid = authenticator.check(cleanedCode, user.mfa_secret);
 
     if (!isValid) {
-      return res.status(400).json({ success: false, message: 'Kode OTP 6-digit tidak tepat atau telah kedaluwarsa.' });
+      return res.status(400).json({ success: false, message: 'Invalid or expired 6-digit OTP code.' });
     }
 
     const token = jwt.sign(
@@ -133,7 +137,9 @@ router.post('/verify-mfa', async (req: Request, res: Response) => {
         username: user.username,
         email: user.email,
         name: user.name,
-        role: user.role
+        role: user.role,
+        employee_id: user.employee_id,
+        assigned_computer_code: user.assigned_computer_code
       },
       JWT_SECRET,
       { expiresIn: '12h' }
@@ -148,12 +154,14 @@ router.post('/verify-mfa', async (req: Request, res: Response) => {
         email: user.email,
         name: user.name,
         role: user.role,
+        employee_id: user.employee_id,
+        assigned_computer_code: user.assigned_computer_code,
         mfa_enabled: user.mfa_enabled
       }
     });
   } catch (error) {
     console.error('Verify MFA error:', error);
-    return res.status(500).json({ success: false, message: 'Terjadi kesalahan pada server saat verifikasi MFA.' });
+    return res.status(500).json({ success: false, message: 'Server error occurred during MFA verification.' });
   }
 });
 
@@ -176,7 +184,7 @@ router.get('/mfa-setup', requireAuth, async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.error('MFA setup error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal membuat konfigurasi MFA.' });
+    return res.status(500).json({ success: false, message: 'Failed to create MFA configuration.' });
   }
 });
 
@@ -185,12 +193,12 @@ router.post('/mfa-enable', requireAuth, async (req: Request, res: Response) => {
   try {
     const { secret, code } = req.body;
     if (!secret || !code) {
-      return res.status(400).json({ success: false, message: 'Secret dan kode OTP 6 digit wajib disertakan.' });
+      return res.status(400).json({ success: false, message: 'Secret and 6-digit OTP code are required.' });
     }
 
     const isValid = authenticator.check(code.toString().trim(), secret);
     if (!isValid) {
-      return res.status(400).json({ success: false, message: 'Kode OTP yang dimasukkan tidak valid. Pastikan scan QR code berhasil.' });
+      return res.status(400).json({ success: false, message: 'Invalid OTP code. Please ensure QR code was scanned properly.' });
     }
 
     await pool.query(
@@ -198,10 +206,10 @@ router.post('/mfa-enable', requireAuth, async (req: Request, res: Response) => {
       [secret, req.user!.id]
     );
 
-    return res.json({ success: true, message: 'MFA Google Authenticator berhasil diaktifkan untuk akun Anda.' });
+    return res.json({ success: true, message: 'Google Authenticator MFA successfully enabled for your account.' });
   } catch (error) {
     console.error('MFA enable error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mengaktifkan MFA.' });
+    return res.status(500).json({ success: false, message: 'Failed to enable MFA.' });
   }
 });
 
@@ -212,10 +220,10 @@ router.post('/mfa-disable', requireAuth, async (req: Request, res: Response) => 
       `UPDATE users SET mfa_enabled = false, mfa_secret = NULL, updated_at = NOW() WHERE id = $1`,
       [req.user!.id]
     );
-    return res.json({ success: true, message: 'MFA dinonaktifkan untuk akun ini.' });
+    return res.json({ success: true, message: 'MFA disabled for this account.' });
   } catch (error) {
     console.error('MFA disable error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal menonaktifkan MFA.' });
+    return res.status(500).json({ success: false, message: 'Failed to disable MFA.' });
   }
 });
 
@@ -223,15 +231,55 @@ router.post('/mfa-disable', requireAuth, async (req: Request, res: Response) => 
 router.get('/me', requireAuth, async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT id, username, email, name, role, mfa_enabled, created_at FROM users WHERE id = $1`,
+      `SELECT id, username, email, name, role, employee_id, assigned_computer_code, mfa_enabled, created_at FROM users WHERE id = $1`,
       [req.user!.id]
     );
     if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'User not found.' });
     }
     return res.json({ success: true, user: result.rows[0] });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Gagal mengambil informasi profil pengguna.' });
+    return res.status(500).json({ success: false, message: 'Failed to retrieve user profile information.' });
+  }
+});
+
+// 7. Change Password (Available to any logged-in user, min 8 chars)
+router.put('/change-password', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { current_password, new_password } = req.body;
+    if (!current_password || !new_password) {
+      return res.status(400).json({ success: false, message: 'Current password and new password are required.' });
+    }
+
+    if (new_password.length < 8) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 8 characters long.' });
+    }
+
+    const userResult = await pool.query(
+      `SELECT id, password_hash FROM users WHERE id = $1 LIMIT 1`,
+      [req.user!.id]
+    );
+
+    if (userResult.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const user = userResult.rows[0];
+    const isMatch = await bcrypt.compare(current_password, user.password_hash);
+    if (!isMatch) {
+      return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
+    }
+
+    const newHash = await bcrypt.hash(new_password, 10);
+    await pool.query(
+      `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+      [newHash, req.user!.id]
+    );
+
+    return res.json({ success: true, message: 'Password has been successfully updated.' });
+  } catch (error) {
+    console.error('Change password error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update password.' });
   }
 });
 

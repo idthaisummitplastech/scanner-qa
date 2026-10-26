@@ -60,7 +60,7 @@ export const Dashboard: React.FC = () => {
             Quality Gate Control Dashboard
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Ringkasan metrik inspeksi kualitas, stasiun aktif, dan rekaman pemindaian barcode.
+            Overview of quality inspection metrics, active workstations, and barcode scan records.
           </p>
         </div>
 
@@ -70,7 +70,7 @@ export const Dashboard: React.FC = () => {
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-semibold border border-slate-700 transition flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-teal-400' : ''}`} />
-            <span>Segarkan Data</span>
+            <span>Refresh Data</span>
           </button>
 
           <Link
@@ -78,7 +78,7 @@ export const Dashboard: React.FC = () => {
             className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
           >
             <QrCode className="w-4 h-4" />
-            <span>Buka Scanner</span>
+            <span>Open Scanner</span>
           </Link>
         </div>
       </div>
@@ -89,7 +89,7 @@ export const Dashboard: React.FC = () => {
         <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-2 shadow-lg">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Scan Hari Ini
+              Scans Today
             </span>
             <div className="p-2 rounded-xl bg-teal-500/10 text-teal-400 border border-teal-500/20">
               <Scan className="w-4 h-4" />
@@ -104,7 +104,7 @@ export const Dashboard: React.FC = () => {
             </span>
           </div>
           <p className="text-[11px] text-slate-500">
-            Total scan semua stasiun hari ini
+            Total scans across all stations today
           </p>
         </div>
 
@@ -112,7 +112,7 @@ export const Dashboard: React.FC = () => {
         <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-2 shadow-lg">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Tingkat Match
+              Match Rate
             </span>
             <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
               <TrendingUp className="w-4 h-4" />
@@ -127,7 +127,7 @@ export const Dashboard: React.FC = () => {
             </span>
           </div>
           <p className="text-[11px] text-slate-500">
-            Rasio barcode cocok dengan folder SOP
+            Ratio of barcodes matching SOP folders
           </p>
         </div>
 
@@ -135,7 +135,7 @@ export const Dashboard: React.FC = () => {
         <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-2 shadow-lg">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Folder & Video
+              Folders & Videos
             </span>
             <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
               <Folder className="w-4 h-4" />
@@ -146,7 +146,7 @@ export const Dashboard: React.FC = () => {
               {stats?.inventory.total_folders ?? 0}
             </span>
             <span className="text-xs text-cyan-400 font-semibold">
-              ({stats?.inventory.total_videos ?? 0} Video)
+              ({stats?.inventory.total_videos ?? 0} Videos)
             </span>
           </div>
           <p className="text-[11px] text-slate-500 flex items-center gap-1">
@@ -159,7 +159,7 @@ export const Dashboard: React.FC = () => {
         <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-2 shadow-lg">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Stasiun Aktif
+              Active Stations
             </span>
             <div className="p-2 rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20">
               <Monitor className="w-4 h-4" />
@@ -170,11 +170,11 @@ export const Dashboard: React.FC = () => {
               {stats?.stations.active_computers ?? 0}
             </span>
             <span className="text-xs text-slate-400">
-              dari {stats?.stations.total_computers ?? 0} Unit
+              of {stats?.stations.total_computers ?? 0} Units
             </span>
           </div>
           <p className="text-[11px] text-slate-500">
-            Workstation Primary Key terdaftar
+            Registered workstation Primary Keys
           </p>
         </div>
       </div>
@@ -185,17 +185,17 @@ export const Dashboard: React.FC = () => {
           <div>
             <h2 className="text-sm font-extrabold uppercase tracking-wider text-white flex items-center gap-2">
               <Monitor className="w-4 h-4 text-teal-400" />
-              Aktivitas Scan per Stasiun Komputer
+              Scan Activity by Workstation
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Distribusi beban kerja pemeriksaan di setiap workstation / line
+              Inspection workload distribution across workstations / lines
             </p>
           </div>
           <Link
             to="/logs"
             className="text-xs text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1"
           >
-            <span>Lihat Log Lengkap</span>
+            <span>View Full Logs</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </Link>
         </div>
@@ -212,13 +212,13 @@ export const Dashboard: React.FC = () => {
                     {comp.computer_code}
                   </span>
                   <span className="text-xs text-slate-400 font-mono">
-                    Hari ini: <strong className="text-white">{comp.today_count}</strong>
+                    Today: <strong className="text-white">{comp.today_count}</strong>
                   </span>
                 </div>
                 <div>
                   <h3 className="text-xs font-bold text-white truncate">{comp.computer_name}</h3>
                   <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
-                    <span>Total Scan: <strong className="text-slate-200">{comp.scan_count}</strong></span>
+                    <span>Total Scans: <strong className="text-slate-200">{comp.scan_count}</strong></span>
                     <span className="text-emerald-400 font-semibold">
                       Match: {comp.match_count}
                     </span>
@@ -228,7 +228,7 @@ export const Dashboard: React.FC = () => {
             ))
           ) : (
             <div className="col-span-full p-8 text-center text-xs text-slate-400">
-              Belum ada aktivitas scan yang tercatat.
+              No scan activity recorded yet.
             </div>
           )}
         </div>
@@ -239,14 +239,14 @@ export const Dashboard: React.FC = () => {
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-extrabold uppercase tracking-wider text-white flex items-center gap-2">
             <Clock className="w-4 h-4 text-teal-400" />
-            10 Aktivitas Scan Terakhir (Real-Time)
+            Recent 10 Scan Records (Real-Time)
           </h2>
           <Link
             to="/logs"
             className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 transition flex items-center gap-1.5"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-teal-400" />
-            <span>Ekspor Log ke Excel</span>
+            <span>Export Logs to Excel</span>
           </Link>
         </div>
 
@@ -254,12 +254,12 @@ export const Dashboard: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400 uppercase font-semibold">
-                <th className="pb-3 pl-2">Waktu</th>
-                <th className="pb-3">Stasiun Komputer</th>
+                <th className="pb-3 pl-2">Timestamp</th>
+                <th className="pb-3">Workstation</th>
                 <th className="pb-3">Barcode</th>
-                <th className="pb-3">Part / Komponen</th>
+                <th className="pb-3">Part / Component</th>
                 <th className="pb-3">Status</th>
-                <th className="pb-3 text-right pr-2">Video</th>
+                <th className="pb-3 text-right pr-2">Videos</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -267,7 +267,7 @@ export const Dashboard: React.FC = () => {
                 stats.recent_scans.map((log) => (
                   <tr key={log.id} className="hover:bg-slate-800/30 transition">
                     <td className="py-3 pl-2 text-slate-400 font-mono">
-                      {new Date(log.created_at).toLocaleString('id-ID')}
+                      {new Date(log.created_at).toLocaleString('en-US')}
                     </td>
                     <td className="py-3">
                       <div className="flex items-center gap-2">
@@ -296,7 +296,7 @@ export const Dashboard: React.FC = () => {
                     </td>
                     <td className="py-3 pr-2 text-right font-mono text-slate-400">
                       {log.videos_count > 0 ? (
-                        <span className="text-teal-400 font-bold">{log.videos_count} Video</span>
+                        <span className="text-teal-400 font-bold">{log.videos_count} Video{log.videos_count > 1 ? 's' : ''}</span>
                       ) : (
                         '-'
                       )}
@@ -306,7 +306,7 @@ export const Dashboard: React.FC = () => {
               ) : (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500">
-                    Belum ada riwayat pemindaian scan.
+                    No scan history recorded yet.
                   </td>
                 </tr>
               )}

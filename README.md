@@ -36,22 +36,28 @@
 ## 📦 Panduan Instalasi & Menjalankan
 
 ### 1. Prasyarat
+
 - Node.js (v18 ke atas)
 - PostgreSQL Server
 
 ### 2. Konfigurasi Database
+
 Buat database PostgreSQL baru dengan nama `system_qgate`:
+
 ```sql
 CREATE DATABASE system_qgate;
 ```
 
 Salin file lingkungan:
+
 ```bash
 cp server/.env.example server/.env
 ```
+
 Sesuaikan konfigurasi koneksi `DATABASE_URL` di dalam `server/.env`.
 
 ### 3. Instalasi Dependensi
+
 ```bash
 # Root & Concurrently
 npm install
@@ -64,19 +70,24 @@ cd client && npm install && cd ..
 ```
 
 ### 4. Menjalankan Aplikasi (Development)
+
 Cukup jalankan file batch:
+
 ```bash
 start.bat
 ```
+
 Atau melalui terminal:
+
 ```bash
 npm run dev
 ```
 
 - **Frontend Client:** `http://localhost:5173`
-- **Backend API:** `http://localhost:5000`
+- **Backend API:** `http://localhost:5001`
 
 ---
 
 ## 📄 Lisensi & Pemilik
+
 Dikembangkan untuk sistem kontrol kualitas produksi.

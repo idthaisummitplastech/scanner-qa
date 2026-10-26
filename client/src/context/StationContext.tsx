@@ -85,7 +85,7 @@ export const StationProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const setStation = (code: string, name: string) => {
     if (isLockedByIp) {
-      alert(`Stasiun ini terkunci otomatis ke IP '${clientIp}'. Hanya Administrator yang dapat memindahkan konfigurasi stasiun.`);
+      alert(`This workstation is locked to IP '${clientIp}'. Only an Administrator can reassign workstation configuration.`);
       return;
     }
 

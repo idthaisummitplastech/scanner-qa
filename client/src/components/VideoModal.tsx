@@ -99,7 +99,7 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, isOpen, onClose }
                 </h3>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Pratinjau Langsung Tanpa Download &bull; Ukuran: {formatBytes(video.file_size)}
+                Direct Stream Preview &bull; Size: {formatBytes(video.file_size)}
               </p>
             </div>
           </div>
@@ -177,7 +177,7 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, isOpen, onClose }
                   }
                 }}
                 className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-                title="Restart ke awal"
+                title="Restart to beginning"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>

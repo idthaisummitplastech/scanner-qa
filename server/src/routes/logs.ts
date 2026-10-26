@@ -68,9 +68,25 @@ function buildLogFilter(query: any) {
 // 1. Get filtered logs for web UI
 router.get('/', requireAuth, async (req: Request, res: Response) => {
   try {
-    const { whereClause, params } = buildLogFilter(req.query);
-    const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
-    const limit = Math.min(100, Math.max(10, parseInt(req.query.limit as string, 10) || 25));
+    const effectiveQuery = { ...req.query };
+
+    // Enforce PC line restriction for non-admin users
+    if (req.user?.role !== 'admin') {
+      const userCheck = await pool.query(`SELECT assigned_computer_code FROM users WHERE id = $1`, [req.user!.id]);
+      const assigned = userCheck.rows[0]?.assigned_computer_code;
+      if (assigned) {
+        effectiveQuery.computer_code = assigned;
+      } else if (!effectiveQuery.computer_code || effectiveQuery.computer_code === 'ALL') {
+        return res.status(403).json({ 
+          success: false, 
+          message: 'Access restricted: No workstation line assigned to your account. Please contact an Administrator.' 
+        });
+      }
+    }
+
+    const { whereClause, params } = buildLogFilter(effectiveQuery);
+    const page = Math.max(1, parseInt(effectiveQuery.page as string, 10) || 1);
+    const limit = Math.min(100, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 25));
     const offset = (page - 1) * limit;
 
     const countQuery = `
@@ -102,7 +118,14 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
     `;
     const dataResult = await pool.query(dataQuery, params);
 
-    // Summary stats for quick cards
+    // Summary stats for quick cards (scoped to workstation if filtered)
+    let statsWhere = '';
+    const statsParams: any[] = [];
+    if (effectiveQuery.computer_code && effectiveQuery.computer_code !== 'ALL') {
+      statsWhere = `WHERE computer_code = $1`;
+      statsParams.push(effectiveQuery.computer_code);
+    }
+
     const statsQuery = `
       SELECT 
         COUNT(*) AS total_all,
@@ -110,8 +133,9 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
         COUNT(*) FILTER (WHERE status = 'MATCH') AS match_scans,
         COUNT(*) FILTER (WHERE status = 'NOT_FOUND') AS not_found_scans
       FROM scan_logs
+      ${statsWhere}
     `;
-    const statsResult = await pool.query(statsQuery);
+    const statsResult = await pool.query(statsQuery, statsParams);
 
     return res.json({
       success: true,
@@ -126,14 +150,30 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.error('Fetch logs error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mengambil data log scan.' });
+    return res.status(500).json({ success: false, message: 'Failed to retrieve scan log data.' });
   }
 });
 
 // 2. Export logs to Excel (.xlsx) with multi-sheet per computer name
 router.get('/export', requireAuth, async (req: Request, res: Response) => {
   try {
-    const { whereClause, params } = buildLogFilter(req.query);
+    const effectiveQuery = { ...req.query };
+
+    // Enforce PC line restriction for non-admin users
+    if (req.user?.role !== 'admin') {
+      const userCheck = await pool.query(`SELECT assigned_computer_code FROM users WHERE id = $1`, [req.user!.id]);
+      const assigned = userCheck.rows[0]?.assigned_computer_code;
+      if (assigned) {
+        effectiveQuery.computer_code = assigned;
+      } else if (!effectiveQuery.computer_code || effectiveQuery.computer_code === 'ALL') {
+        return res.status(403).json({ 
+          success: false, 
+          message: 'Access restricted: No workstation line assigned to your account.' 
+        });
+      }
+    }
+
+    const { whereClause, params } = buildLogFilter(effectiveQuery);
 
     // Fetch all logs matching the filter, ordered DESC by created_at
     const exportQuery = `
@@ -169,7 +209,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
       // Title Block
       worksheet.mergeCells('A1:H1');
       const titleCell = worksheet.getCell('A1');
-      titleCell.value = `SYSTEM-QGATE - LOG QUALITY INSPECTION [${title}]`;
+      titleCell.value = `SYSTEM-QGATE - QUALITY INSPECTION LOG [${title}]`;
       titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
       titleCell.fill = {
         type: 'pattern',
@@ -182,7 +222,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
       // Subtitle info
       worksheet.mergeCells('A2:H2');
       const infoCell = worksheet.getCell('A2');
-      infoCell.value = `Waktu Ekspor: ${new Date().toLocaleString('id-ID')} | Total Data: ${dataRows.length} Scan`;
+      infoCell.value = `Export Time: ${new Date().toLocaleString('en-US')} | Total Records: ${dataRows.length} Scan(s)`;
       infoCell.font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FF334155' } };
       infoCell.alignment = { horizontal: 'left', vertical: 'middle' };
       worksheet.getRow(2).height = 20;
@@ -190,13 +230,13 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
       // Header row definition
       const headers = [
         'No',
-        'Waktu Scan (Timestamp)',
-        'Kode Komputer (PK)',
-        'Nama Komputer / Stasiun',
-        'Barcode Discan',
-        'Part / Komponen',
-        'Status Hasil',
-        'Jumlah Video',
+        'Scan Timestamp',
+        'Computer Code (PK)',
+        'Computer / Station Name',
+        'Scanned Barcode',
+        'Part / Component',
+        'Inspection Status',
+        'Video Count',
       ];
 
       const headerRow = worksheet.getRow(4);
@@ -224,7 +264,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
         const rowNumber = index + 5;
         const excelRow = worksheet.getRow(rowNumber);
         const scanDate = new Date(row.created_at);
-        const formattedDate = scanDate.toLocaleString('id-ID', {
+        const formattedDate = scanDate.toLocaleString('en-US', {
           year: 'numeric',
           month: '2-digit',
           day: '2-digit',
@@ -285,18 +325,16 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
       // Set Column Widths
       worksheet.columns = [
         { width: 6 },  // No
-        { width: 22 }, // Waktu Scan
-        { width: 20 }, // Kode Komputer
-        { width: 30 }, // Nama Komputer
+        { width: 22 }, // Scan Timestamp
+        { width: 20 }, // Computer Code
+        { width: 30 }, // Computer Name
         { width: 22 }, // Barcode
         { width: 25 }, // Part Name
         { width: 15 }, // Status
-        { width: 14 }, // Jumlah Video
+        { width: 14 }, // Video Count
       ];
     };
 
-    // User requirement logic:
-    // "jika tidak memilih filter maka export semua tapi jangan di jadikan 1 sheet diexcel, tapi sheet diexcel itu di buat pernama komputer"
     const isSpecificComputer = req.query.computer_code && req.query.computer_code !== 'ALL';
 
     if (isSpecificComputer) {
@@ -305,8 +343,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
       const ws = workbook.addWorksheet(sheetName);
       applyTableStyles(ws, req.query.computer_code as string, rows);
     } else {
-      // All computers -> Create separate sheets per computer name!
-      // First, group rows by computer name (or computer_code)
+      // All computers -> Create separate sheets per computer name
       const computerGroups = new Map<string, any[]>();
 
       for (const row of rows) {
@@ -319,16 +356,16 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
 
       if (computerGroups.size === 0) {
         // Empty data case: create at least one sheet
-        const ws = workbook.addWorksheet('Semua Komputer');
-        applyTableStyles(ws, 'Semua Komputer', []);
+        const ws = workbook.addWorksheet('All Workstations');
+        applyTableStyles(ws, 'All Workstations', []);
       } else {
         // Also create a Summary Overview sheet first
-        const overviewWs = workbook.addWorksheet('Ringkasan_Semua');
-        applyTableStyles(overviewWs, 'SEMUA KOMPUTER (OVERVIEW)', rows);
+        const overviewWs = workbook.addWorksheet('Summary_All');
+        applyTableStyles(overviewWs, 'ALL WORKSTATIONS (OVERVIEW)', rows);
 
         // Now create a dedicated sheet for each computer name!
         const existingNames = new Set<string>();
-        existingNames.add('Ringkasan_Semua');
+        existingNames.add('Summary_All');
 
         for (const [computerName, compRows] of computerGroups.entries()) {
           // Excel sheet names cannot exceed 31 chars and cannot contain: \ / ? * : [ ]
@@ -357,7 +394,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
     res.end();
   } catch (error) {
     console.error('Export logs error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mengekspor data log ke Excel.' });
+    return res.status(500).json({ success: false, message: 'Failed to export log data to Excel.' });
   }
 });
 

@@ -42,10 +42,10 @@ export const Login: React.FC = () => {
         setStep('mfa');
       } else if (res.token && res.user) {
         login(res.token, res.user);
-        navigate('/dashboard');
+        navigate(res.user.role === 'admin' ? '/dashboard' : '/logs');
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Username atau password salah.');
+      setErrorMsg(err.message || 'Invalid username or password.');
     } finally {
       setIsLoading(false);
     }
@@ -74,10 +74,10 @@ export const Login: React.FC = () => {
 
       if (res.token && res.user) {
         login(res.token, res.user);
-        navigate('/dashboard');
+        navigate(res.user.role === 'admin' ? '/dashboard' : '/logs');
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Kode verifikasi MFA tidak tepat.');
+      setErrorMsg(err.message || 'Invalid MFA verification code.');
     } finally {
       setIsLoading(false);
     }
@@ -97,8 +97,8 @@ export const Login: React.FC = () => {
           <h1 className="text-2xl font-extrabold text-white tracking-tight">System-QGate</h1>
           <p className="text-xs text-slate-400">
             {step === 'credentials'
-              ? 'Autentikasi Petugas & Quality Inspector'
-              : 'Verifikasi Keamanan Multi-Factor (MFA)'}
+              ? 'Staff & Quality Inspector Authentication'
+              : 'Multi-Factor Security Verification (MFA)'}
           </p>
         </div>
 
@@ -114,7 +114,7 @@ export const Login: React.FC = () => {
           <form onSubmit={handleCredentialsSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Username atau Email
+                Employee ID or Username / Email
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
@@ -124,12 +124,15 @@ export const Login: React.FC = () => {
                   type="text"
                   required
                   autoFocus
-                  placeholder="admin"
+                  placeholder="e.g. 1530.09.26 or admin"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                  className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500 font-mono"
                 />
               </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Operators: Enter your Employee ID (e.g. <code>1530.09.26</code>).
+              </p>
             </div>
 
             <div>
@@ -158,16 +161,19 @@ export const Login: React.FC = () => {
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <>
-                  <span>Lanjutkan Masuk</span>
+                  <span>Sign In</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
 
-            <div className="pt-2 text-center">
-              <span className="text-[11px] text-slate-500">
-                Akun default admin: <code className="text-teal-400">admin</code> / <code className="text-teal-400">Admin123!</code>
-              </span>
+            <div className="pt-2 text-center space-y-1">
+              <p className="text-[11px] text-slate-400">
+                Default operator login: <code className="text-teal-400">1530.09.26</code> / <code className="text-teal-400">Itsp@2026</code>
+              </p>
+              <p className="text-[10px] text-slate-500">
+                Admin login: <code className="text-teal-400">admin</code> / <code className="text-teal-400">Admin123!</code>
+              </p>
             </div>
           </form>
         ) : (
@@ -175,13 +181,13 @@ export const Login: React.FC = () => {
             <div className="p-4 rounded-2xl bg-teal-950/40 border border-teal-800/60 text-center space-y-2">
               <ShieldCheck className="w-8 h-8 text-teal-400 mx-auto" />
               <p className="text-xs text-slate-300">
-                Buka aplikasi <strong>Google Authenticator</strong> pada ponsel Anda dan masukkan 6-digit kode verifikasi:
+                Open <strong>Google Authenticator</strong> on your mobile device and enter the 6-digit code:
               </p>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5 text-center">
-                6-Digit Kode Authenticator
+                6-Digit Authenticator Code
               </label>
               <div className="relative">
                 <input
@@ -207,7 +213,7 @@ export const Login: React.FC = () => {
               ) : (
                 <>
                   <KeyRound className="w-4 h-4" />
-                  <span>Verifikasi & Masuk</span>
+                  <span>Verify & Sign In</span>
                 </>
               )}
             </button>
@@ -221,7 +227,7 @@ export const Login: React.FC = () => {
               }}
               className="w-full py-2 text-xs text-slate-400 hover:text-white transition"
             >
-              Kembali ke Login Password
+              Back to Password Sign In
             </button>
           </form>
         )}

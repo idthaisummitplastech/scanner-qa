@@ -4,6 +4,8 @@ export interface User {
   email: string;
   name: string;
   role: 'admin' | 'operator';
+  employee_id?: string;
+  assigned_computer_code?: string;
   mfa_enabled: boolean;
   created_at: string;
 }
@@ -39,6 +41,9 @@ export interface FolderVideo {
   original_name: string;
   file_size: number;
   mime_type: string;
+  media_type: 'video' | 'image';
+  display_duration_seconds: number;
+  sort_order: number;
   stream_url: string;
   created_at: string;
 }

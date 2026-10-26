@@ -71,7 +71,7 @@ export const ComputerManagement: React.FC = () => {
         }
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal memuat stasiun komputer.');
+      setErrorMsg(err.message || 'Failed to load computer workstations.');
     } finally {
       setIsLoading(false);
     }
@@ -108,7 +108,7 @@ export const ComputerManagement: React.FC = () => {
         await detectStationByIp();
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal menambahkan stasiun komputer.');
+      setErrorMsg(err.message || 'Failed to add workstation.');
     }
   };
 
@@ -137,7 +137,7 @@ export const ComputerManagement: React.FC = () => {
         await detectStationByIp();
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal memperbarui stasiun.');
+      setErrorMsg(err.message || 'Failed to update workstation.');
     }
   };
 
@@ -165,7 +165,7 @@ export const ComputerManagement: React.FC = () => {
       }
       setDeleteConfirm({ isOpen: false, comp: null, isLoading: false });
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal menghapus stasiun.');
+      setErrorMsg(err.message || 'Failed to delete workstation.');
       setDeleteConfirm((prev) => ({ ...prev, isLoading: false }));
     }
   };
@@ -176,10 +176,10 @@ export const ComputerManagement: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-white tracking-tight">
-            Manajemen Stasiun Komputer & Penguncian IP
+            Workstation Management & IP Locking
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Penamaan Primary Key dan pengikatan alamat IP otomatis. Jika IP komputer terdaftar, stasiun akan otomatis dikunci agar tidak dapat dipindahkan oleh operator di lapangan.
+            Primary Key identifier and automatic IP address binding. When a client IP is registered, the workstation automatically locks so operators on the line cannot change it.
           </p>
         </div>
 
@@ -192,7 +192,7 @@ export const ComputerManagement: React.FC = () => {
           className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
         >
           <Plus className="w-4 h-4" />
-          <span>Tambah Stasiun Komputer</span>
+          <span>Add Workstation</span>
         </button>
       </div>
 
@@ -204,14 +204,14 @@ export const ComputerManagement: React.FC = () => {
           </div>
           <div>
             <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">
-              Alamat IP Anda Saat Ini:
+              Your Current IP Address:
             </span>
             <div className="flex items-center gap-2 mt-0.5">
               <span className="font-mono text-sm font-bold text-white bg-slate-900 px-2.5 py-0.5 rounded border border-slate-700">
                 {currentClientIp || '127.0.0.1'}
               </span>
               <span className="text-xs text-slate-400">
-                (Gunakan IP ini untuk mengunci stasiun komputer yang sedang Anda gunakan saat ini)
+                (Use this IP to bind and lock the workstation you are currently using)
               </span>
             </div>
           </div>
@@ -239,7 +239,7 @@ export const ComputerManagement: React.FC = () => {
           <div className="flex items-center gap-2">
             <Monitor className="w-4 h-4 text-teal-400" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Daftar Stasiun Komputer Terdaftar ({computers.length})
+              Registered Workstations ({computers.length})
             </h2>
           </div>
 
@@ -255,14 +255,14 @@ export const ComputerManagement: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400 uppercase font-semibold">
-                <th className="pb-3 pl-2">Kode Komputer (PK)</th>
-                <th className="pb-3">Nama Stasiun</th>
-                <th className="pb-3">Alamat IP Terikat (Kunci Otomatis)</th>
-                <th className="pb-3">Lokasi / Line</th>
-                <th className="pb-3">Total Scan</th>
-                <th className="pb-3">Terakhir Aktif</th>
+                <th className="pb-3 pl-2">Station Code (PK)</th>
+                <th className="pb-3">Station Name</th>
+                <th className="pb-3">Bound IP Address (Auto-Lock)</th>
+                <th className="pb-3">Location / Line</th>
+                <th className="pb-3">Total Scans</th>
+                <th className="pb-3">Last Active</th>
                 <th className="pb-3">Status</th>
-                <th className="pb-3 text-right pr-2">Aksi</th>
+                <th className="pb-3 text-right pr-2">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
@@ -278,7 +278,7 @@ export const ComputerManagement: React.FC = () => {
                         </span>
                         {isActiveThisStation && (
                           <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-950 text-teal-300 border border-teal-800 font-bold">
-                            Digunakan PC Ini
+                            Used by this PC
                           </span>
                         )}
                       </div>
@@ -297,7 +297,7 @@ export const ComputerManagement: React.FC = () => {
                       ) : (
                         <div className="flex items-center gap-1.5 text-slate-500 text-[11px]">
                           <Unlock className="w-3.5 h-3.5" />
-                          <span>Tidak di-lock (Bebas)</span>
+                          <span>Unlocked (Floating)</span>
                         </div>
                       )}
                     </td>
@@ -316,12 +316,12 @@ export const ComputerManagement: React.FC = () => {
                         <Scan className="w-3.5 h-3.5 text-teal-400" />
                         <span>{c.total_scans ?? 0}</span>
                         <span className="text-slate-500 text-[10px]">
-                          ({c.today_scans ?? 0} hari ini)
+                          ({c.today_scans ?? 0} today)
                         </span>
                       </div>
                     </td>
                     <td className="py-3.5 font-mono text-slate-400 text-[11px]">
-                      {c.last_seen_at ? new Date(c.last_seen_at).toLocaleString('id-ID') : '-'}
+                      {c.last_seen_at ? new Date(c.last_seen_at).toLocaleString('en-US') : '-'}
                     </td>
                     <td className="py-3.5">
                       <span
@@ -331,7 +331,7 @@ export const ComputerManagement: React.FC = () => {
                             : 'bg-slate-800 text-slate-400 border border-slate-700'
                         }`}
                       >
-                        {c.is_active ? 'Aktif' : 'Non-Aktif'}
+                        {c.is_active ? 'Active' : 'Inactive'}
                       </span>
                     </td>
                     <td className="py-3.5 pr-2 text-right">
@@ -340,9 +340,9 @@ export const ComputerManagement: React.FC = () => {
                           onClick={() => setStation(c.computer_code, c.name)}
                           disabled={isActiveThisStation}
                           className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-[11px] font-semibold transition"
-                          title="Jadikan stasiun aktif untuk browser ini"
+                          title="Set as active workstation for this browser"
                         >
-                          Pilih
+                          Select
                         </button>
                         <button
                           onClick={() => {
@@ -354,14 +354,14 @@ export const ComputerManagement: React.FC = () => {
                             setIsEditModalOpen(true);
                           }}
                           className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
-                          title="Edit Stasiun & Atur IP"
+                          title="Edit Workstation & Set IP"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => promptDeleteComputer(c)}
                           className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition"
-                          title="Hapus / Nonaktifkan Stasiun"
+                          title="Delete / Deactivate Workstation"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -375,14 +375,14 @@ export const ComputerManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Modal: Tambah Stasiun Komputer */}
+      {/* Modal: Add Workstation */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
           <div className="bg-[#0f172a] border border-slate-700 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35]">
               <div className="flex items-center gap-3">
                 <Monitor className="w-5 h-5 text-teal-400" />
-                <h3 className="font-bold text-white text-base">Tambah Stasiun Baru</h3>
+                <h3 className="font-bold text-white text-base">Add New Workstation</h3>
               </div>
               <button
                 onClick={() => setIsAddModalOpen(false)}
@@ -395,12 +395,12 @@ export const ComputerManagement: React.FC = () => {
             <form onSubmit={handleAddComputer} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Kode Komputer / Primary Key (Wajib & Unik) *
+                  Workstation Code / Primary Key (Required & Unique) *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Misal: PC-LINE-04"
+                  placeholder="e.g. PC-LINE-04"
                   value={code}
                   onChange={(e) => setCode(e.target.value.toUpperCase())}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
@@ -409,12 +409,12 @@ export const ComputerManagement: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nama Stasiun / Workstation *
+                  Workstation Name *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Misal: QGate Station - Line 4 Painting"
+                  placeholder="e.g. QGate Station - Line 4 Painting"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
@@ -425,7 +425,7 @@ export const ComputerManagement: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-slate-300">
-                    Alamat IP Terikat (Kunci Otomatis)
+                    Bound IP Address (Auto-Lock)
                   </label>
                   {currentClientIp && (
                     <button
@@ -433,29 +433,29 @@ export const ComputerManagement: React.FC = () => {
                       onClick={() => setIpAddress(currentClientIp)}
                       className="text-[11px] text-teal-400 hover:text-teal-300 underline font-medium"
                     >
-                      Gunakan IP PC Ini ({currentClientIp})
+                      Use this PC's IP ({currentClientIp})
                     </button>
                   )}
                 </div>
                 <input
                   type="text"
-                  placeholder="Contoh: 192.168.1.104 atau 127.0.0.1"
+                  placeholder="e.g. 192.168.1.104 or 127.0.0.1"
                   value={ipAddress}
                   onChange={(e) => setIpAddress(e.target.value.trim())}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  Jika diisi, browser dengan IP ini akan otomatis terkunci ke stasiun ini dan tidak dapat dipindahkan oleh operator.
+                  If specified, any browser connecting from this IP will automatically lock to this workstation and cannot be reassigned by operators.
                 </span>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Lokasi / Line Pabrik
+                  Plant Location / Line
                 </label>
                 <input
                   type="text"
-                  placeholder="Misal: Plant B - Area Quality Gate"
+                  placeholder="e.g. Plant B - Quality Gate Area"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
@@ -468,13 +468,13 @@ export const ComputerManagement: React.FC = () => {
                   onClick={() => setIsAddModalOpen(false)}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold"
                 >
-                  Simpan Stasiun
+                  Save Workstation
                 </button>
               </div>
             </form>
@@ -482,14 +482,14 @@ export const ComputerManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Edit Stasiun */}
+      {/* Modal: Edit Workstation */}
       {isEditModalOpen && selectedComp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
           <div className="bg-[#0f172a] border border-slate-700 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35]">
               <div className="flex items-center gap-3">
                 <Edit3 className="w-5 h-5 text-teal-400" />
-                <h3 className="font-bold text-white text-base">Edit Stasiun & Konfigurasi IP</h3>
+                <h3 className="font-bold text-white text-base">Edit Workstation & IP Configuration</h3>
               </div>
               <button
                 onClick={() => setIsEditModalOpen(false)}
@@ -502,7 +502,7 @@ export const ComputerManagement: React.FC = () => {
             <form onSubmit={handleEditComputer} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Kode Komputer (Primary Key)
+                  Workstation Code (Primary Key)
                 </label>
                 <input
                   type="text"
@@ -514,7 +514,7 @@ export const ComputerManagement: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nama Stasiun / Workstation *
+                  Workstation Name *
                 </label>
                 <input
                   type="text"
@@ -529,7 +529,7 @@ export const ComputerManagement: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-slate-300">
-                    Alamat IP Terikat (Kunci Otomatis)
+                    Bound IP Address (Auto-Lock)
                   </label>
                   {currentClientIp && (
                     <button
@@ -537,25 +537,25 @@ export const ComputerManagement: React.FC = () => {
                       onClick={() => setEditIpAddress(currentClientIp)}
                       className="text-[11px] text-teal-400 hover:text-teal-300 underline font-medium"
                     >
-                      Gunakan IP PC Ini ({currentClientIp})
+                      Use this PC's IP ({currentClientIp})
                     </button>
                   )}
                 </div>
                 <input
                   type="text"
-                  placeholder="Contoh: 192.168.1.101 atau kosongkan jika bebas"
+                  placeholder="e.g. 192.168.1.101 or leave empty if floating"
                   value={editIpAddress}
                   onChange={(e) => setEditIpAddress(e.target.value.trim())}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  Kosongkan field ini jika ingin membebaskan stasiun (tidak dikunci ke IP mana pun).
+                  Leave this field empty to unlock the workstation (floating across any IP).
                 </span>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Lokasi / Line Pabrik
+                  Plant Location / Line
                 </label>
                 <input
                   type="text"
@@ -574,7 +574,7 @@ export const ComputerManagement: React.FC = () => {
                   className="w-4 h-4 rounded border-slate-700 text-teal-600 focus:ring-0"
                 />
                 <label htmlFor="activeCheck" className="text-xs text-slate-300 cursor-pointer font-medium">
-                  Stasiun Aktif
+                  Active Workstation
                 </label>
               </div>
 
@@ -584,13 +584,13 @@ export const ComputerManagement: React.FC = () => {
                   onClick={() => setIsEditModalOpen(false)}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold"
                 >
-                  Perbarui
+                  Update
                 </button>
               </div>
             </form>
@@ -598,15 +598,15 @@ export const ComputerManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Modal Konfirmasi Hapus/Arsip Stasiun */}
+      {/* Centralized Delete/Archive Confirmation Modal */}
       <ConfirmModal
         isOpen={deleteConfirm.isOpen}
-        title="Konfirmasi Hapus / Nonaktifkan Stasiun"
+        title="Confirm Delete / Archive Workstation"
         itemName={deleteConfirm.comp ? `${deleteConfirm.comp.computer_code} - ${deleteConfirm.comp.name}` : undefined}
-        itemSubtitle={deleteConfirm.comp ? `IP: ${deleteConfirm.comp.ip_address || 'Bebas / Tidak dikunci'} • Lokasi: ${deleteConfirm.comp.location || '-'}` : undefined}
-        description="Apakah Anda yakin ingin menghapus atau menonaktifkan stasiun komputer ini?"
-        warningText="Jika stasiun memiliki riwayat scan audit, sistem akan secara aman menonaktifkannya (arsip) tanpa merusak integritas riwayat log."
-        confirmText="Ya, Hapus / Arsip"
+        itemSubtitle={deleteConfirm.comp ? `IP: ${deleteConfirm.comp.ip_address || 'Unlocked / Floating'} • Location: ${deleteConfirm.comp.location || '-'}` : undefined}
+        description="Are you sure you want to delete or deactivate this workstation?"
+        warningText="If this workstation has audit scan records, the system will safely deactivate (archive) it without compromising log integrity."
+        confirmText="Yes, Delete / Archive"
         variant="danger"
         isLoading={deleteConfirm.isLoading}
         onClose={() => setDeleteConfirm({ isOpen: false, comp: null, isLoading: false })}

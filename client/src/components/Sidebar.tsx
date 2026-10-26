@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { 
   LayoutDashboard, 
   QrCode, 
@@ -11,12 +12,14 @@ import {
   Users, 
   LogOut,
   ShieldCheck,
-  ChevronRight
+  ChevronRight,
+  KeyRound
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const { user, isAdmin, logout } = useAuth();
   const { computerCode, computerName, setIsModalOpen } = useStation();
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const navigate = useNavigate();
 
   const handleLogout = () => {
@@ -24,34 +27,54 @@ export const Sidebar: React.FC = () => {
     navigate('/login');
   };
 
-  const navItems = [
-    { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/scan', label: 'Mode Scanner', icon: QrCode },
-    { to: '/videos', label: 'Folder & Video', icon: FileVideo },
-    { to: '/logs', label: 'Log & Ekspor Excel', icon: FileSpreadsheet },
-    { to: '/computers', label: 'Stasiun Komputer', icon: Monitor },
-  ];
+  const navItems = isAdmin
+    ? [
+        { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+        { to: '/scan', label: 'Scanner Mode', icon: QrCode },
+        { to: '/videos', label: 'Folders & Videos', icon: FileVideo },
+        { to: '/logs', label: 'Export & Logs', icon: FileSpreadsheet },
+        { to: '/computers', label: 'Workstations', icon: Monitor },
+        { to: '/users', label: 'User Management', icon: Users },
+      ]
+    : [
+        { to: '/scan', label: 'Scanner Mode', icon: QrCode },
+        { to: '/logs', label: 'Export & Logs', icon: FileSpreadsheet },
+      ];
 
-  if (isAdmin) {
-    navItems.push({ to: '/users', label: 'Manajemen User', icon: Users });
-  }
+  const assignedStationCode = user?.assigned_computer_code || computerCode;
 
   return (
     <aside className="w-64 bg-[#0c1427] border-r border-slate-800 flex flex-col shrink-0 min-h-[calc(100vh-4rem)]">
       {/* Station info card */}
       <div className="p-4 border-b border-slate-800/80">
         <button
-          onClick={() => setIsModalOpen(true)}
-          className="w-full text-left p-3 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-teal-500/50 transition group"
+          onClick={() => {
+            if (isAdmin) {
+              setIsModalOpen(true);
+            }
+          }}
+          disabled={!isAdmin}
+          className={`w-full text-left p-3 rounded-xl bg-slate-900/80 border border-slate-800 transition group ${
+            isAdmin ? 'hover:border-teal-500/50 cursor-pointer' : 'cursor-default opacity-90'
+          }`}
+          title={isAdmin ? 'Click to change active workstation' : `Assigned Line: ${assignedStationCode}`}
         >
           <div className="flex items-center justify-between mb-1">
             <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse"></span>
-              Stasiun Aktif
+              {isAdmin ? 'Active Station' : 'Assigned Line'}
             </span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-teal-400 group-hover:translate-x-0.5 transition" />
+            {isAdmin ? (
+              <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-teal-400 group-hover:translate-x-0.5 transition" />
+            ) : (
+              <span className="text-[10px] font-mono text-teal-400 bg-teal-950/60 px-1.5 py-0.5 rounded border border-teal-800">
+                Locked
+              </span>
+            )}
           </div>
-          <p className="font-mono text-xs font-bold text-teal-400 truncate">{computerCode}</p>
+          <p className="font-mono text-xs font-bold text-teal-400 truncate">
+            {isAdmin ? computerCode : assignedStationCode}
+          </p>
           <p className="text-[11px] text-slate-300 truncate mt-0.5">{computerName}</p>
         </button>
       </div>
@@ -90,7 +113,7 @@ export const Sidebar: React.FC = () => {
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-bold text-white truncate block">{user?.name}</span>
                 {user?.mfa_enabled && (
-                  <span title="MFA Aktif">
+                  <span title="MFA Active">
                     <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                   </span>
                 )}
@@ -100,15 +123,29 @@ export const Sidebar: React.FC = () => {
               </span>
             </div>
           </div>
-          <button
-            onClick={handleLogout}
-            className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition shrink-0"
-            title="Keluar"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => setIsPasswordModalOpen(true)}
+              className="p-1.5 text-slate-400 hover:text-teal-300 rounded-lg hover:bg-slate-800 transition"
+              title="Change Password"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+            <button
+              onClick={handleLogout}
+              className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition"
+              title="Sign Out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
+
+      <ChangePasswordModal 
+        isOpen={isPasswordModalOpen} 
+        onClose={() => setIsPasswordModalOpen(false)} 
+      />
     </aside>
   );
 };

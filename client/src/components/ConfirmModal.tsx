@@ -18,13 +18,13 @@ export interface ConfirmModalProps {
 
 export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   isOpen,
-  title = 'Konfirmasi Tindakan',
+  title = 'Confirm Action',
   itemName,
   itemSubtitle,
-  description = 'Apakah Anda yakin ingin melanjutkan tindakan ini?',
-  warningText = 'Tindakan ini tidak dapat dibatalkan. Data akan dihapus secara permanen dari sistem.',
+  description = 'Are you sure you want to proceed with this action?',
+  warningText = 'This action cannot be undone. Data will be permanently removed from the system.',
   confirmText,
-  cancelText = 'Batal',
+  cancelText = 'Cancel',
   variant = 'danger',
   isLoading = false,
   onClose,
@@ -44,7 +44,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   if (!isOpen) return null;
 
   const isDanger = variant === 'danger';
-  const defaultConfirmText = isDanger ? 'Ya, Hapus Sekarang' : 'Ya, Lanjutkan';
+  const defaultConfirmText = isDanger ? 'Yes, Delete Now' : 'Yes, Proceed';
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
@@ -82,7 +82,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                 {title}
               </h3>
               <p className="text-[11px] text-slate-400">
-                Verifikasi keamanan sistem
+                System security verification
               </p>
             </div>
           </div>
@@ -92,7 +92,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             onClick={onClose}
             disabled={isLoading}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition disabled:opacity-50"
-            title="Tutup (ESC)"
+            title="Close (ESC)"
           >
             <X className="w-4 h-4" />
           </button>
@@ -160,7 +160,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               {isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Memproses...</span>
+                  <span>Processing...</span>
                 </>
               ) : (
                 <>

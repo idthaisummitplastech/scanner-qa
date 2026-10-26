@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiRequest } from '../utils/api';
-import { User } from '../types';
+import { User, Computer } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { 
@@ -17,16 +17,20 @@ import {
   RefreshCw,
   Lock,
   Mail,
-  Shield
+  Shield,
+  Monitor,
+  BadgeCheck
 } from 'lucide-react';
 
 export const UserManagement: React.FC = () => {
   const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
+  const [computers, setComputers] = useState<Computer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
 
@@ -43,13 +47,26 @@ export const UserManagement: React.FC = () => {
     isLoading: false,
   });
 
-  // Form states
+  // Create Form states
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState('Itsp@2026');
   const [role, setRole] = useState<'operator' | 'admin'>('operator');
-  const [newPassword, setNewPassword] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
+  const [assignedComputerCode, setAssignedComputerCode] = useState('');
+
+  // Edit Form states
+  const [editUserId, setEditUserId] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editUsername, setEditUsername] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editRole, setEditRole] = useState<'operator' | 'admin'>('operator');
+  const [editEmployeeId, setEditEmployeeId] = useState('');
+  const [editAssignedComputerCode, setEditAssignedComputerCode] = useState('');
+
+  // Reset Password state
+  const [newPassword, setNewPassword] = useState('Itsp@2026');
 
   // Alerts
   const [errorMsg, setErrorMsg] = useState('');
@@ -63,63 +80,157 @@ export const UserManagement: React.FC = () => {
         setUsers(res.users);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal memuat daftar pengguna.');
+      setErrorMsg(err.message || 'Failed to load user list.');
     } finally {
       setIsLoading(false);
     }
   };
 
+  const fetchComputers = async () => {
+    try {
+      const res = await apiRequest<{ success: boolean; computers: Computer[] }>('/scan/computers');
+      if (res.success) {
+        setComputers(res.computers);
+        if (!assignedComputerCode && res.computers.length > 0) {
+          setAssignedComputerCode(res.computers[0].computer_code);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to load computers list:', err);
+    }
+  };
+
   useEffect(() => {
     fetchUsers();
+    fetchComputers();
   }, []);
+
+  const openAddModal = () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    setName('');
+    setUsername('');
+    setEmail('');
+    setPassword('Itsp@2026');
+    setRole('operator');
+    setEmployeeId('');
+    setAssignedComputerCode(computers.length > 0 ? computers[0].computer_code : '');
+    setIsAddModalOpen(true);
+  };
+
+  const openEditModal = (u: User) => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    setEditUserId(u.id);
+    setEditName(u.name);
+    setEditUsername(u.username);
+    setEditEmail(u.email);
+    setEditRole(u.role);
+    setEditEmployeeId(u.employee_id || '');
+    setEditAssignedComputerCode(u.assigned_computer_code || '');
+    setIsEditModalOpen(true);
+  };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
 
+    if (role === 'operator' && !employeeId.trim()) {
+      setErrorMsg('Employee ID is required for operator accounts (e.g. 1530.09.26).');
+      return;
+    }
+
+    const effectivePassword = password.trim() || 'Itsp@2026';
+    if (effectivePassword.length < 8) {
+      setErrorMsg('Password must be at least 8 characters long.');
+      return;
+    }
+
     try {
       const res = await apiRequest<{ success: boolean; message: string }>('/users', {
         method: 'POST',
-        body: JSON.stringify({ username, email, name, password, role }),
+        body: JSON.stringify({
+          username: username.trim() || employeeId.trim(),
+          email: email.trim(),
+          name: name.trim(),
+          password: effectivePassword,
+          role,
+          employee_id: employeeId.trim() || undefined,
+          assigned_computer_code: assignedComputerCode.trim() || undefined,
+        }),
       });
 
       if (res.success) {
         setSuccessMsg(res.message);
         setIsAddModalOpen(false);
-        setUsername('');
-        setEmail('');
-        setName('');
-        setPassword('');
-        setRole('operator');
         fetchUsers();
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal menambahkan pengguna baru.');
+      setErrorMsg(err.message || 'Failed to add new user.');
+    }
+  };
+
+  const handleUpdateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editUserId) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    if (editRole === 'operator' && !editEmployeeId.trim()) {
+      setErrorMsg('Employee ID is required for operator accounts (e.g. 1530.09.26).');
+      return;
+    }
+
+    try {
+      const res = await apiRequest<{ success: boolean; message: string }>(`/users/${editUserId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: editName.trim(),
+          email: editEmail.trim(),
+          role: editRole,
+          employee_id: editEmployeeId.trim() || null,
+          assigned_computer_code: editAssignedComputerCode.trim() || null,
+        }),
+      });
+
+      if (res.success) {
+        setSuccessMsg(res.message);
+        setIsEditModalOpen(false);
+        fetchUsers();
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update user.');
     }
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedUser || !newPassword) return;
+    if (!selectedUser) return;
+
+    const effectivePassword = newPassword.trim() || 'Itsp@2026';
+    if (effectivePassword.length < 8) {
+      setErrorMsg('New password must be at least 8 characters long.');
+      return;
+    }
 
     try {
       const res = await apiRequest<{ success: boolean; message: string }>(
         `/users/${selectedUser.id}/reset-password`,
         {
           method: 'PUT',
-          body: JSON.stringify({ new_password: newPassword }),
+          body: JSON.stringify({ new_password: effectivePassword }),
         }
       );
 
       if (res.success) {
         setSuccessMsg(res.message);
         setIsPasswordModalOpen(false);
-        setNewPassword('');
+        setNewPassword('Itsp@2026');
         setSelectedUser(null);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal mereset password.');
+      setErrorMsg(err.message || 'Failed to reset password.');
     }
   };
 
@@ -134,7 +245,7 @@ export const UserManagement: React.FC = () => {
 
   const promptDeleteUser = (user: User) => {
     if (user.id === currentUser?.id) {
-      setErrorMsg('Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif.');
+      setErrorMsg('You cannot delete your own active account.');
       return;
     }
 
@@ -170,7 +281,7 @@ export const UserManagement: React.FC = () => {
       }
       setConfirmAction({ isOpen: false, type: 'delete', user: null, isLoading: false });
     } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal memproses tindakan pengguna.');
+      setErrorMsg(err.message || 'Failed to process user action.');
       setConfirmAction((prev) => ({ ...prev, isLoading: false }));
     }
   };
@@ -181,23 +292,19 @@ export const UserManagement: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-white tracking-tight">
-            Manajemen Pengguna (Khusus Administrator)
+            User Management (Administrator Only)
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Kelola hak akses petugas Quality Gate, reset kata sandi, dan atur status autentikasi 2-faktor (MFA).
+            Manage Quality Gate operator permissions, Employee IDs, assigned PC line workstations, and passwords.
           </p>
         </div>
 
         <button
-          onClick={() => {
-            setErrorMsg('');
-            setSuccessMsg('');
-            setIsAddModalOpen(true);
-          }}
+          onClick={openAddModal}
           className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
         >
           <UserPlus className="w-4 h-4" />
-          <span>Tambah Pengguna Baru</span>
+          <span>Add New User</span>
         </button>
       </div>
 
@@ -222,13 +329,14 @@ export const UserManagement: React.FC = () => {
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-teal-400" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Daftar Pengguna Terdaftar ({users.length})
+              Registered Users ({users.length})
             </h2>
           </div>
 
           <button
             onClick={fetchUsers}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+            title="Refresh List"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -238,12 +346,14 @@ export const UserManagement: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400 uppercase font-semibold">
-                <th className="pb-3 pl-2">Nama & Username</th>
+                <th className="pb-3 pl-2">Name & Username</th>
+                <th className="pb-3">Employee ID</th>
+                <th className="pb-3">Assigned PC Line</th>
                 <th className="pb-3">Email</th>
-                <th className="pb-3">Peran / Role</th>
-                <th className="pb-3">Status MFA</th>
-                <th className="pb-3">Terdaftar</th>
-                <th className="pb-3 text-right pr-2">Aksi</th>
+                <th className="pb-3">Role</th>
+                <th className="pb-3">MFA Status</th>
+                <th className="pb-3">Registered</th>
+                <th className="pb-3 text-right pr-2">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
@@ -261,7 +371,7 @@ export const UserManagement: React.FC = () => {
                             <span>{u.name}</span>
                             {isCurrent && (
                               <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-950 text-teal-300 border border-teal-800 font-semibold">
-                                Anda
+                                You
                               </span>
                             )}
                           </div>
@@ -269,8 +379,29 @@ export const UserManagement: React.FC = () => {
                         </div>
                       </div>
                     </td>
+                    <td className="py-3">
+                      {u.employee_id ? (
+                        <span className="font-mono text-xs font-bold text-white bg-slate-800/90 px-2 py-1 rounded border border-slate-700">
+                          {u.employee_id}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500 italic text-[11px]">-</span>
+                      )}
+                    </td>
+                    <td className="py-3">
+                      {u.assigned_computer_code ? (
+                        <div className="flex items-center gap-1.5">
+                          <Monitor className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                          <span className="font-mono text-xs font-bold text-teal-300 bg-teal-950/70 px-2 py-0.5 rounded border border-teal-800">
+                            {u.assigned_computer_code}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-slate-500 text-[11px] italic">All Workstations</span>
+                      )}
+                    </td>
                     <td className="py-3 text-slate-300 font-mono text-[11px]">
-                      {u.email}
+                      {u.email || '-'}
                     </td>
                     <td className="py-3">
                       <span
@@ -288,19 +419,19 @@ export const UserManagement: React.FC = () => {
                         {u.mfa_enabled ? (
                           <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
                             <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>Aktif</span>
+                            <span>Enabled</span>
                           </span>
                         ) : (
                           <span className="flex items-center gap-1 text-[11px] text-slate-500">
                             <ShieldAlert className="w-3.5 h-3.5" />
-                            <span>Belum Aktif</span>
+                            <span>Disabled</span>
                           </span>
                         )}
                         {u.mfa_enabled && (
                           <button
                             onClick={() => promptResetMfa(u)}
                             className="text-[10px] text-amber-400 hover:text-amber-300 underline font-medium ml-1"
-                            title="Reset MFA jika pengguna kehilangan HP"
+                            title="Reset MFA if user lost authenticator device"
                           >
                             Reset MFA
                           </button>
@@ -308,17 +439,24 @@ export const UserManagement: React.FC = () => {
                       </div>
                     </td>
                     <td className="py-3 text-slate-400 font-mono text-[11px]">
-                      {new Date(u.created_at).toLocaleDateString('id-ID')}
+                      {new Date(u.created_at).toLocaleDateString('en-US')}
                     </td>
                     <td className="py-3 pr-2 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
+                          onClick={() => openEditModal(u)}
+                          className="p-1.5 text-slate-400 hover:text-teal-400 rounded-lg hover:bg-slate-800 transition"
+                          title="Edit User Details & Assigned Line"
+                        >
+                          <Edit className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => {
                             setSelectedUser(u);
-                            setNewPassword('');
+                            setNewPassword('Itsp@2026');
                             setIsPasswordModalOpen(true);
                           }}
-                          className="p-1.5 text-slate-400 hover:text-teal-400 rounded-lg hover:bg-slate-800 transition"
+                          className="p-1.5 text-slate-400 hover:text-amber-400 rounded-lg hover:bg-slate-800 transition"
                           title="Reset Password"
                         >
                           <KeyRound className="w-4 h-4" />
@@ -327,7 +465,7 @@ export const UserManagement: React.FC = () => {
                           <button
                             onClick={() => promptDeleteUser(u)}
                             className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition"
-                            title="Hapus Pengguna"
+                            title="Delete User"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -342,18 +480,18 @@ export const UserManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Modal: Tambah User Baru */}
+      {/* Modal: Add New User */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#0f172a] border border-slate-700 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in overflow-y-auto">
+          <div className="bg-[#0f172a] border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden my-8">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35]">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-teal-500/10 text-teal-400 rounded-xl border border-teal-500/20">
                   <UserPlus className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-white text-base">Tambah Pengguna Baru</h3>
-                  <p className="text-xs text-slate-400">Buat akun untuk petugas inspeksi / admin</p>
+                  <h3 className="font-bold text-white text-base">Add New User</h3>
+                  <p className="text-xs text-slate-400">Create an operator or administrator account</p>
                 </div>
               </div>
               <button
@@ -366,35 +504,100 @@ export const UserManagement: React.FC = () => {
 
             <form onSubmit={handleCreateUser} className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Nama Lengkap *</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Account Role *</label>
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as any)}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                >
+                  <option value="operator">Operator (Line Inspection - Scoped to Assigned PC)</option>
+                  <option value="admin">Administrator (Full Access & User Management)</option>
+                </select>
+              </div>
+
+              {role === 'operator' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Employee ID * <span className="text-teal-400 font-normal font-mono">(Login ID, e.g. 1530.09.26)</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="1530.09.26"
+                    value={employeeId}
+                    onChange={(e) => {
+                      const val = e.target.value.trim();
+                      setEmployeeId(val);
+                      if (!username || username === employeeId) {
+                        setUsername(val);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Operators log in directly using this Employee ID.
+                  </p>
+                </div>
+              )}
+
+              {role === 'operator' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Assigned PC Line / Workstation *
+                  </label>
+                  <select
+                    value={assignedComputerCode}
+                    onChange={(e) => setAssignedComputerCode(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                  >
+                    <option value="">-- Select Workstation / PC Line --</option>
+                    {computers.map((comp) => (
+                      <option key={comp.computer_code} value={comp.computer_code}>
+                        {comp.computer_code} - {comp.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Operator will only be able to view and export inspection logs from this workstation.
+                  </p>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Full Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="Misal: John Doe"
+                  placeholder="e.g. John Doe / Line 1 Inspector"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Username *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="johndoe"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/\s+/g, ''))}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
-                />
-              </div>
+              {role === 'admin' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Username *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="admin_john"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/\s+/g, ''))}
+                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
+                  />
+                </div>
+              )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Email Perusahaan *</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Company Email {role === 'operator' ? '(Optional)' : '*'}
+                </label>
                 <input
                   type="email"
-                  required
-                  placeholder="john.doe@itsp.co.id"
+                  required={role === 'admin'}
+                  placeholder={role === 'operator' ? 'operator@itsp.co.id (optional)' : 'admin@itsp.co.id'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
@@ -402,42 +605,150 @@ export const UserManagement: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Password Sementara *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-300">Initial Password *</label>
+                  <button
+                    type="button"
+                    onClick={() => setPassword('Itsp@2026')}
+                    className="text-[11px] text-teal-400 hover:text-teal-300 underline"
+                  >
+                    Reset to Default: Itsp@2026
+                  </button>
+                </div>
                 <input
-                  type="password"
+                  type="text"
                   required
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Default: Itsp@2026 (min 8 characters)"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Default operator password is <code className="text-teal-300 bg-slate-800 px-1 py-0.5 rounded">Itsp@2026</code> (minimum 8 characters). Users can change their password anytime via profile menu.
+                </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Peran Akun (Role) *</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
-                >
-                  <option value="operator">Operator (Inspeksi & Scan)</option>
-                  <option value="admin">Administrator (Hak Akses Penuh)</option>
-                </select>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
                   className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition"
+                  className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-teal-900/40"
                 >
-                  Simpan Pengguna
+                  Save User
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit User */}
+      {isEditModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in overflow-y-auto">
+          <div className="bg-[#0f172a] border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden my-8">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35]">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-teal-500/10 text-teal-400 rounded-xl border border-teal-500/20">
+                  <Edit className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-white text-base">Edit User Details</h3>
+                  <p className="text-xs text-slate-400">Modify role, Employee ID, and assigned PC workstation</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsEditModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateUser} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Account Role *</label>
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as any)}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                >
+                  <option value="operator">Operator (Line Inspection - Scoped to Assigned PC)</option>
+                  <option value="admin">Administrator (Full Access & User Management)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Employee ID {editRole === 'operator' ? '*' : '(Optional for Admin)'}
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. 1530.09.26"
+                  required={editRole === 'operator'}
+                  value={editEmployeeId}
+                  onChange={(e) => setEditEmployeeId(e.target.value.trim())}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Assigned PC Line / Workstation
+                </label>
+                <select
+                  value={editAssignedComputerCode}
+                  onChange={(e) => setEditAssignedComputerCode(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                >
+                  <option value="">-- All Workstations / None --</option>
+                  {computers.map((comp) => (
+                    <option key={comp.computer_code} value={comp.computer_code}>
+                      {comp.computer_code} - {comp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Company Email</label>
+                <input
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsEditModalOpen(false)}
+                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-teal-900/40"
+                >
+                  Update User
                 </button>
               </div>
             </form>
@@ -451,7 +762,7 @@ export const UserManagement: React.FC = () => {
           <div className="bg-[#0f172a] border border-slate-700 w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35]">
               <div className="flex items-center gap-3">
-                <KeyRound className="w-5 h-5 text-teal-400" />
+                <KeyRound className="w-5 h-5 text-amber-400" />
                 <h3 className="font-bold text-white text-base">Reset Password</h3>
               </div>
               <button
@@ -464,22 +775,35 @@ export const UserManagement: React.FC = () => {
 
             <form onSubmit={handleResetPassword} className="p-6 space-y-4">
               <p className="text-xs text-slate-300">
-                Mereset kata sandi untuk akun <strong className="text-teal-400 font-mono">@{selectedUser.username}</strong> ({selectedUser.name}):
+                Resetting password for account <strong className="text-teal-400 font-mono">@{selectedUser.username}</strong> ({selectedUser.name})
+                {selectedUser.employee_id && (
+                  <span> • Employee ID: <strong className="text-white font-mono">{selectedUser.employee_id}</strong></span>
+                )}:
               </p>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Password Baru (Min 6 Karakter) *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-300">New Password (Min 8 Chars) *</label>
+                  <button
+                    type="button"
+                    onClick={() => setNewPassword('Itsp@2026')}
+                    className="text-[11px] text-teal-400 hover:text-teal-300 underline"
+                  >
+                    Use Default: Itsp@2026
+                  </button>
+                </div>
                 <input
-                  type="password"
+                  type="text"
                   required
                   autoFocus
-                  placeholder="••••••••"
+                  placeholder="Itsp@2026"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Standard default password is <code className="text-teal-300 bg-slate-800 px-1 py-0.5 rounded">Itsp@2026</code>.
+                </p>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">
@@ -488,13 +812,13 @@ export const UserManagement: React.FC = () => {
                   onClick={() => setIsPasswordModalOpen(false)}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold"
                 >
-                  Perbarui Password
+                  Reset Password
                 </button>
               </div>
             </form>
@@ -502,23 +826,23 @@ export const UserManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Modal Konfirmasi Terpusat */}
+      {/* Centralized Confirmation Modal */}
       <ConfirmModal
         isOpen={confirmAction.isOpen}
-        title={confirmAction.type === 'delete' ? 'Konfirmasi Hapus Pengguna' : 'Konfirmasi Reset MFA'}
+        title={confirmAction.type === 'delete' ? 'Confirm User Deletion' : 'Confirm MFA Reset'}
         itemName={confirmAction.user ? `${confirmAction.user.name} (@${confirmAction.user.username})` : undefined}
-        itemSubtitle={confirmAction.user ? `Peran: ${confirmAction.user.role.toUpperCase()} • Email: ${confirmAction.user.email}` : undefined}
+        itemSubtitle={confirmAction.user ? `Role: ${confirmAction.user.role.toUpperCase()} • ${confirmAction.user.employee_id ? `ID: ${confirmAction.user.employee_id}` : confirmAction.user.email}` : undefined}
         description={
           confirmAction.type === 'delete'
-            ? 'Apakah Anda yakin ingin menghapus akun pengguna ini secara permanen dari database?'
-            : 'Apakah Anda yakin ingin menonaktifkan dan mereset Google Authenticator MFA untuk pengguna ini?'
+            ? 'Are you sure you want to permanently delete this user account from the database?'
+            : 'Are you sure you want to disable and reset Google Authenticator MFA for this user?'
         }
         warningText={
           confirmAction.type === 'delete'
-            ? 'Tindakan ini permanen. Pengguna tidak akan dapat login lagi ke portal stasiun atau admin.'
-            : 'Pengguna harus mengonfigurasi ulang aplikasi Google Authenticator saat login berikutnya.'
+            ? 'This action is permanent. The user will no longer be able to log in to the workstation or admin portal.'
+            : 'The user will be required to reconfigure Google Authenticator during their next login.'
         }
-        confirmText={confirmAction.type === 'delete' ? 'Ya, Hapus Pengguna' : 'Ya, Reset MFA'}
+        confirmText={confirmAction.type === 'delete' ? 'Yes, Delete User' : 'Yes, Reset MFA'}
         variant={confirmAction.type === 'delete' ? 'danger' : 'warning'}
         isLoading={confirmAction.isLoading}
         onClose={() => setConfirmAction({ isOpen: false, type: 'delete', user: null, isLoading: false })}

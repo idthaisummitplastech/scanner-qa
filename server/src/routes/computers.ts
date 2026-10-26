@@ -1,11 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
-import { requireAuth } from '../middleware/auth';
+import { requireAdmin } from '../middleware/auth';
 import { getClientIp } from './scan';
 
 const router = Router();
 
-router.use(requireAuth);
+router.use(requireAdmin);
 
 // 1. Get all workstations with scan count and client's detected IP
 router.get('/', async (req: Request, res: Response) => {
@@ -34,7 +34,7 @@ router.get('/', async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.error('Fetch computers error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal mengambil data stasiun komputer.' });
+    return res.status(500).json({ success: false, message: 'Failed to retrieve workstation data.' });
   }
 });
 
@@ -43,7 +43,7 @@ router.post('/', async (req: Request, res: Response) => {
   try {
     const { computer_code, name, location, ip_address } = req.body;
     if (!computer_code || !name) {
-      return res.status(400).json({ success: false, message: 'Kode komputer (Primary Key) dan Nama Stasiun wajib diisi.' });
+      return res.status(400).json({ success: false, message: 'Workstation code (Primary Key) and Station Name are required.' });
     }
 
     const cleanCode = computer_code.trim().toUpperCase();
@@ -53,7 +53,7 @@ router.post('/', async (req: Request, res: Response) => {
     // Check duplicate
     const check = await pool.query(`SELECT computer_code FROM computers WHERE computer_code = $1`, [cleanCode]);
     if (check.rows.length > 0) {
-      return res.status(400).json({ success: false, message: `Kode komputer '${cleanCode}' sudah terdaftar.` });
+      return res.status(400).json({ success: false, message: `Workstation code '${cleanCode}' is already registered.` });
     }
 
     const result = await pool.query(
@@ -65,12 +65,12 @@ router.post('/', async (req: Request, res: Response) => {
 
     return res.status(201).json({
       success: true,
-      message: `Stasiun komputer '${cleanCode}' berhasil ditambahkan.`,
+      message: `Workstation '${cleanCode}' successfully added.`,
       computer: result.rows[0]
     });
   } catch (error) {
     console.error('Create computer error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal menambahkan stasiun komputer.' });
+    return res.status(500).json({ success: false, message: 'Failed to add workstation.' });
   }
 });
 
@@ -102,17 +102,17 @@ router.put('/:code', async (req: Request, res: Response) => {
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Stasiun komputer tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'Workstation not found.' });
     }
 
     return res.json({
       success: true,
-      message: 'Informasi stasiun komputer berhasil diperbarui.',
+      message: 'Workstation information successfully updated.',
       computer: result.rows[0]
     });
   } catch (error) {
     console.error('Update computer error:', error);
-    return res.status(500).json({ success: false, message: 'Gagal memperbarui stasiun komputer.' });
+    return res.status(500).json({ success: false, message: 'Failed to update workstation.' });
   }
 });
 
@@ -130,14 +130,14 @@ router.delete('/:code', async (req: Request, res: Response) => {
       await pool.query(`UPDATE computers SET is_active = false WHERE computer_code = $1`, [code]);
       return res.json({
         success: true,
-        message: `Stasiun komputer '${code}' memiliki riwayat ${scanCount} scan dan telah dinonaktifkan (arsip).`
+        message: `Workstation '${code}' has ${scanCount} scan history records and has been deactivated (archived).`
       });
     }
 
     await pool.query(`DELETE FROM computers WHERE computer_code = $1`, [code]);
-    return res.json({ success: true, message: `Stasiun komputer '${code}' berhasil dihapus.` });
+    return res.json({ success: true, message: `Workstation '${code}' successfully deleted.` });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Gagal menghapus stasiun komputer.' });
+    return res.status(500).json({ success: false, message: 'Failed to delete workstation.' });
   }
 });
 

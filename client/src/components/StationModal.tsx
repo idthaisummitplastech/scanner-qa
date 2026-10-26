@@ -45,11 +45,11 @@ export const StationModal: React.FC = () => {
               {isLockedByIp ? <Lock className="w-5 h-5" /> : <Monitor className="w-5 h-5" />}
             </div>
             <div>
-              <h3 className="font-bold text-white text-base">Identitas Komputer / Stasiun</h3>
+              <h3 className="font-bold text-white text-base">Computer / Workstation Identity</h3>
               <p className="text-xs text-slate-400">
                 {isLockedByIp 
-                  ? 'Stasiun terkunci otomatis berdasarkan Alamat IP' 
-                  : 'Pilih atau daftarkan Primary Key stasiun komputer ini'}
+                  ? 'Station automatically locked based on IP Address' 
+                  : 'Select or register this computer workstation Primary Key'}
               </p>
             </div>
           </div>
@@ -66,21 +66,21 @@ export const StationModal: React.FC = () => {
           {/* Active Station Banner */}
           <div className={`p-4 rounded-xl border flex items-center justify-between ${
             isLockedByIp 
-              ? 'bg-amber-950/20 border-amber-500/40 text-amber-200' 
-              : 'bg-slate-900/70 border-slate-800'
+               ? 'bg-amber-950/20 border-amber-500/40 text-amber-200' 
+               : 'bg-slate-900/70 border-slate-800'
           }`}>
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Stasiun Aktif:
+                  Active Station:
                 </span>
                 {isLockedByIp ? (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold flex items-center gap-1">
-                    <Lock className="w-3 h-3" /> Terkunci Berdasarkan IP
+                    <Lock className="w-3 h-3" /> Locked by IP Address
                   </span>
                 ) : (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/30 font-bold flex items-center gap-1">
-                    <Unlock className="w-3 h-3" /> IP Belum Terdaftar (Bebas)
+                    <Unlock className="w-3 h-3" /> IP Unregistered (Selectable)
                   </span>
                 )}
               </div>
@@ -91,7 +91,7 @@ export const StationModal: React.FC = () => {
                 <span className="text-white">{computerName}</span>
               </p>
               <p className="text-[11px] text-slate-400 mt-1 font-mono">
-                Alamat IP Terdeteksi: <strong className="text-slate-200">{clientIp || '127.0.0.1'}</strong>
+                Detected Client IP: <strong className="text-slate-200">{clientIp || '127.0.0.1'}</strong>
               </p>
             </div>
             <span className="flex h-3 w-3 relative">
@@ -106,11 +106,11 @@ export const StationModal: React.FC = () => {
               <div className="flex items-start gap-2.5 text-xs text-slate-300 leading-relaxed">
                 <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-white block mb-1">Proteksi Keamanan Stasiun Aktif:</strong>
-                  Komputer ini terikat secara resmi dengan stasiun <strong className="text-teal-400">{computerCode}</strong> melalui IP <code>{clientIp}</code>. 
-                  Operator di lapangan tidak dapat memindahkan stasiun secara sembarangan untuk mencegah kesalahan pencatatan log quality.
+                  <strong className="text-white block mb-1">Workstation Security Policy Active:</strong>
+                  This workstation is officially bound to station <strong className="text-teal-400">{computerCode}</strong> via IP <code>{clientIp}</code>. 
+                  Operators cannot arbitrarily change stations to maintain quality inspection log integrity.
                   <p className="text-slate-400 mt-2 text-[11px]">
-                    Jika ingin memindahkan stasiun komputer ini, silakan hubungi <strong>Administrator</strong> untuk mengubah pemetaan IP di menu <strong>Stasiun Komputer</strong>.
+                    To reassign this machine, please contact an <strong>Administrator</strong> to update the IP mapping under <strong>Workstations</strong> management.
                   </p>
                 </div>
               </div>
@@ -121,7 +121,7 @@ export const StationModal: React.FC = () => {
                   onClick={() => setIsModalOpen(false)}
                   className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold transition"
                 >
-                  Tutup
+                  Close
                 </button>
               </div>
             </div>
@@ -131,12 +131,12 @@ export const StationModal: React.FC = () => {
               {!isAddingNew ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-300">Pilih Dari Daftar Stasiun:</span>
+                    <span className="text-xs font-semibold text-slate-300">Select from Station List:</span>
                     <button
                       onClick={() => setIsAddingNew(true)}
                       className="text-xs text-teal-400 hover:text-teal-300 flex items-center gap-1 font-medium transition"
                     >
-                      <Plus className="w-3.5 h-3.5" /> Daftarkan Komputer Baru
+                      <Plus className="w-3.5 h-3.5" /> Register New Station
                     </button>
                   </div>
 
@@ -161,7 +161,7 @@ export const StationModal: React.FC = () => {
                               <span className="font-medium text-sm text-white">{station.name}</span>
                             </div>
                             {station.location && (
-                              <p className="text-xs text-slate-400 mt-1">Lokasi: {station.location}</p>
+                              <p className="text-xs text-slate-400 mt-1">Location: {station.location}</p>
                             )}
                           </div>
                           {isSelected && (
@@ -176,13 +176,13 @@ export const StationModal: React.FC = () => {
                 </div>
               ) : (
                 <form onSubmit={handleAddNew} className="space-y-4">
-                  <div className="text-xs font-semibold text-slate-300">Daftarkan Kode Komputer Baru:</div>
+                  <div className="text-xs font-semibold text-slate-300">Register New Workstation:</div>
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">Kode Komputer / Primary Key</label>
+                    <label className="block text-xs text-slate-400 mb-1">Workstation Code / Primary Key</label>
                     <input
                       type="text"
                       required
-                      placeholder="Misal: PC-LINE-03"
+                      placeholder="e.g. PC-LINE-03"
                       value={customCode}
                       onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
                       className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
@@ -190,11 +190,11 @@ export const StationModal: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">Nama Stasiun / Deskripsi Line</label>
+                    <label className="block text-xs text-slate-400 mb-1">Station Name / Line Description</label>
                     <input
                       type="text"
                       required
-                      placeholder="Misal: QGate Station - Line 3 Stamping"
+                      placeholder="e.g. QGate Station - Line 3 Stamping"
                       value={customName}
                       onChange={(e) => setCustomName(e.target.value)}
                       className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
@@ -207,13 +207,13 @@ export const StationModal: React.FC = () => {
                       onClick={() => setIsAddingNew(false)}
                       className="flex-1 py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
                     >
-                      Batal
+                      Cancel
                     </button>
                     <button
                       type="submit"
                       className="flex-1 py-2.5 px-4 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-semibold transition"
                     >
-                      Simpan & Gunakan
+                      Save & Apply
                     </button>
                   </div>
                 </form>
