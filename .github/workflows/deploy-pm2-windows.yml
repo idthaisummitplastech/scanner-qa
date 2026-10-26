@@ -1,0 +1,281 @@
+name: Deploy System-QGate to D PM2 - ZERO DOWNTIME
+
+# Server TETAP ON selama git fetch + npm ci + build.
+# Downtime hanya 1-2 detik saat swap dist + pm2 reload di akhir.
+# .env di D:\itsp-scanner-qa\server AMAN (di-ignore git).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-system-qgate
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Pull + isolated build + atomic reload :3010
+    runs-on: self-hosted
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Zero-downtime deploy D:\itsp-scanner-qa
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $liveDir   = "D:\itsp-scanner-qa"
+          $buildDir  = "D:\itsp-scanner-qa-build-tmp"
+          $pm2Name   = "system-qgate"
+          $port      = 3010
+          $repoUrl   = "https://github.com/idthaisummitplastech/scanner-qa.git"
+
+          # --- Prasyarat ---
+          if (!(Test-Path "$liveDir\.git")) {
+            throw "$liveDir belum git clone. Clone dulu: git clone $repoUrl $liveDir"
+          }
+
+          Set-Location $liveDir
+          try { Remove-Item -Path "$env:USERPROFILE\.gitconfig.lock" -Force -ErrorAction SilentlyContinue } catch {}
+          try { git config --global --add safe.directory '*' 2>$null } catch {}
+
+          Write-Host "--- VERSIONS ---"
+          node -v; npm.cmd -v; whoami
+          Write-Host "USERPROFILE=$env:USERPROFILE APPDATA=$env:APPDATA"
+
+          # --- Cari PM2 ---
+          $extraPaths = @(
+            (Join-Path $env:APPDATA "npm"),
+            "C:\Users\IT-PLASTECH\AppData\Roaming\npm",
+            "C:\Users\Administrator\AppData\Roaming\npm",
+            "C:\Program Files\nodejs"
+          )
+          foreach ($p in $extraPaths) {
+            if ((Test-Path $p) -and ($env:Path -notlike "*$p*")) { $env:Path = "$env:Path;$p" }
+          }
+          if (-not $env:PM2_HOME) {
+            if (Test-Path "C:\Users\IT-PLASTECH\.pm2") { $env:PM2_HOME = "C:\Users\IT-PLASTECH\.pm2" }
+          }
+
+          $pm2Cmd = (Get-Command pm2.cmd -ErrorAction SilentlyContinue).Source
+          if (-not $pm2Cmd) {
+            foreach ($p in $extraPaths) {
+              $cand = Join-Path $p "pm2.cmd"
+              if (Test-Path $cand) { $pm2Cmd = $cand; break }
+            }
+          }
+          if (-not $pm2Cmd) {
+            npm.cmd i -g pm2
+            $pm2Cmd = (Get-Command pm2.cmd -ErrorAction SilentlyContinue).Source
+            if (-not $pm2Cmd) {
+              $maybe = Join-Path (Join-Path $env:APPDATA "npm") "pm2.cmd"
+              if (Test-Path $maybe) { $pm2Cmd = $maybe }
+            }
+          }
+          if (-not $pm2Cmd) { throw "pm2.cmd tetap tidak ditemukan" }
+          Write-Host "pm2 at: $pm2Cmd"; & $pm2Cmd -v
+
+          # --- GIT FETCH (web TETAP ON) ---
+          Write-Host "--- GIT FETCH (server TETAP ON) ---"
+          try { Remove-Item -Path .git\FETCH_HEAD -Force -ErrorAction SilentlyContinue } catch {}
+          git fetch origin main
+          if ($LASTEXITCODE -ne 0) {
+            try { Remove-Item -Path .git\FETCH_HEAD -Force -ErrorAction SilentlyContinue } catch {}
+            Start-Sleep -Seconds 2
+            git fetch origin main
+          }
+          if ($LASTEXITCODE -ne 0) { throw "git fetch gagal - cek permission/network" }
+
+          $newCommit  = (git rev-parse origin/main).Trim()
+          $liveCommit = (git rev-parse HEAD).Trim()
+          Write-Host "live=$liveCommit new=$newCommit"
+
+          # --- ISOLATED BUILD (server TETAP MELAYANI TRAFFIC) ---
+          Write-Host "--- ISOLATED BUILD (server TETAP MELAYANI TRAFFIC) ---"
+
+          if (Test-Path $buildDir) {
+            Remove-Item -Recurse -Force $buildDir -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+
+          git clone --depth 1 --branch main $repoUrl $buildDir
+          if ($LASTEXITCODE -ne 0) { throw "git clone ke buildDir gagal" }
+
+          # Copy .env files dari live ke build
+          Copy-Item "$liveDir\server\.env" "$buildDir\server\.env" -Force -ErrorAction SilentlyContinue
+
+          # Install root dependencies
+          Set-Location $buildDir
+          Write-Host "npm ci (root)..."
+          npm.cmd ci --legacy-peer-deps 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "npm ci root gagal - fallback npm install"
+            npm.cmd install --legacy-peer-deps
+            if ($LASTEXITCODE -ne 0) { throw "npm install root gagal" }
+          }
+
+          # Install + build server
+          Set-Location "$buildDir\server"
+          Write-Host "npm ci (server)..."
+          npm.cmd ci --legacy-peer-deps 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "npm ci server gagal - fallback npm install"
+            npm.cmd install --legacy-peer-deps
+            if ($LASTEXITCODE -ne 0) { throw "npm install server gagal" }
+          }
+          Write-Host "tsc build server..."
+          npm.cmd run build
+          if ($LASTEXITCODE -ne 0) { throw "Server build (tsc) gagal" }
+          if (!(Test-Path "$buildDir\server\dist\index.js")) { throw "server/dist/index.js tidak ditemukan" }
+
+          # Install + build client
+          Set-Location "$buildDir\client"
+          Write-Host "npm ci (client)..."
+          npm.cmd ci --legacy-peer-deps 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "npm ci client gagal - fallback npm install"
+            npm.cmd install --legacy-peer-deps
+            if ($LASTEXITCODE -ne 0) { throw "npm install client gagal" }
+          }
+          Write-Host "vite build client..."
+          npm.cmd run build
+          if ($LASTEXITCODE -ne 0) { throw "Client build (vite) gagal" }
+          if (!(Test-Path "$buildDir\client\dist\index.html")) { throw "client/dist/index.html tidak ditemukan" }
+
+          Write-Host "Build sukses - siap swap."
+
+          # --- ATOMIC SWAP + RELOAD (downtime 1-2 detik) ---
+          Write-Host "--- ATOMIC SWAP + RELOAD (downtime 1-2 detik) ---"
+          Set-Location $liveDir
+
+          # Stop PM2 process
+          try { & $pm2Cmd stop $pm2Name 2>&1 | Out-String | Write-Host } catch {}
+          Start-Sleep -Seconds 2
+
+          # Reset git ke commit terbaru
+          git reset --hard $newCommit
+          if ($LASTEXITCODE -ne 0) { throw "git reset gagal - file terkunci" }
+
+          # Swap server dist
+          if (Test-Path "server\dist") {
+            Remove-Item -Recurse -Force "server\dist" -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+          Copy-Item "$buildDir\server\dist" "server\dist" -Recurse -Force
+
+          # Swap client dist
+          if (Test-Path "client\dist") {
+            Remove-Item -Recurse -Force "client\dist" -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+          Copy-Item "$buildDir\client\dist" "client\dist" -Recurse -Force
+
+          # Sync node_modules jika package-lock berubah
+          # Root
+          $liveLockRoot  = Get-FileHash ".\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $buildLockRoot = Get-FileHash "$buildDir\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          if ($liveLockRoot.Hash -ne $buildLockRoot.Hash) {
+            Write-Host "root package-lock berbeda - sync node_modules..."
+            if (Test-Path "node_modules") { Remove-Item -Recurse -Force "node_modules" -ErrorAction SilentlyContinue; Start-Sleep 1 }
+            Copy-Item "$buildDir\node_modules" ".\node_modules" -Recurse -Force
+          } else { Write-Host "root package-lock sama - skip." }
+
+          # Server
+          $liveLockSrv  = Get-FileHash "server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $buildLockSrv = Get-FileHash "$buildDir\server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          if ($liveLockSrv.Hash -ne $buildLockSrv.Hash) {
+            Write-Host "server package-lock berbeda - sync node_modules..."
+            if (Test-Path "server\node_modules") { Remove-Item -Recurse -Force "server\node_modules" -ErrorAction SilentlyContinue; Start-Sleep 1 }
+            Copy-Item "$buildDir\server\node_modules" "server\node_modules" -Recurse -Force
+          } else { Write-Host "server package-lock sama - skip." }
+
+          # Client (only needed if node_modules needed at runtime, normally not for Vite builds)
+          # Skip client node_modules - not needed at runtime
+
+          # Copy package files
+          Copy-Item "$buildDir\package.json" ".\package.json" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$buildDir\package-lock.json" ".\package-lock.json" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$buildDir\server\package.json" "server\package.json" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$buildDir\server\package-lock.json" "server\package-lock.json" -Force -ErrorAction SilentlyContinue
+
+          # Start/restart PM2
+          & $pm2Cmd restart $pm2Name 2>&1 | Out-String | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "PM2 restart gagal - start baru..."
+            Set-Location $liveDir
+            & $pm2Cmd start "node server/dist/index.js" --name $pm2Name --cwd $liveDir
+          }
+
+          & $pm2Cmd save
+          & $pm2Cmd list
+
+          # Cleanup build directory
+          try { Remove-Item -Recurse -Force $buildDir -ErrorAction SilentlyContinue } catch {}
+
+          Write-Host "=== ZERO-DOWNTIME DEPLOY SELESAI ==="
+
+      - name: Health check :3010
+        run: |
+          $extraPaths = @(
+            (Join-Path $env:APPDATA "npm"),
+            "C:\Users\IT-PLASTECH\AppData\Roaming\npm",
+            "C:\Users\Administrator\AppData\Roaming\npm",
+            "C:\Program Files\nodejs"
+          )
+          foreach ($p in $extraPaths) {
+            if ((Test-Path $p) -and ($env:Path -notlike "*$p*")) { $env:Path = "$env:Path;$p" }
+          }
+          if (-not $env:PM2_HOME) {
+            if (Test-Path "C:\Users\IT-PLASTECH\.pm2") { $env:PM2_HOME = "C:\Users\IT-PLASTECH\.pm2" }
+          }
+          $pm2Cmd = (Get-Command pm2.cmd -ErrorAction SilentlyContinue).Source
+          if (-not $pm2Cmd) {
+            foreach ($p in $extraPaths) {
+              $cand = Join-Path $p "pm2.cmd"
+              if (Test-Path $cand) { $pm2Cmd = $cand; break }
+            }
+          }
+
+          Write-Host "Menunggu :3010 (polling 60s)..."
+          $maxAttempts = 20; $attempt = 0; $healthy = $false
+
+          while ($attempt -lt $maxAttempts) {
+            Start-Sleep -Seconds 3
+            $attempt++
+            Write-Host "Percobaan $attempt/$maxAttempts..."
+            try {
+              $res = Invoke-WebRequest -Uri "http://127.0.0.1:3010/api/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+              if ($res.StatusCode -eq 200) {
+                Write-Host ">>> API Health OK $($res.StatusCode)"
+                $healthy = $true
+                break
+              }
+            } catch {
+              try {
+                $res = Invoke-WebRequest -Uri "http://localhost:3010/api/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+                if ($res.StatusCode -eq 200) {
+                  Write-Host ">>> API Health OK (localhost) $($res.StatusCode)"
+                  $healthy = $true
+                  break
+                }
+              } catch {}
+              Write-Host "warmup..."
+            }
+          }
+
+          if (-not $healthy) {
+            Write-Host "=== DIAG ==="
+            netstat -ano | findstr 3010
+            if ($pm2Cmd) { & $pm2Cmd logs system-qgate --lines 50 --nostream }
+            throw "Health check :3010 gagal setelah 60s"
+          }
+
+          # Cek client juga bisa diakses
+          Write-Host "Cek client..."
+          try {
+            $client = Invoke-WebRequest -Uri "http://127.0.0.1:3010/" -UseBasicParsing -TimeoutSec 10
+            Write-Host "Client OK: $($client.StatusCode)"
+          } catch {
+            Write-Host "Warning: client response issue, tapi API health OK"
+          }

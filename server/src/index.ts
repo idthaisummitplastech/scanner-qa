@@ -46,6 +46,22 @@ app.use("/api/users", usersRouter);
 app.use("/api/computers", computersRouter);
 app.use("/api/dashboard", dashboardRouter);
 
+// Serve uploaded files
+app.use("/uploads", express.static(path.resolve(UPLOAD_DIR)));
+
+// Serve client static files in production
+const clientDistPath = path.resolve(__dirname, "../../client/dist");
+app.use(express.static(clientDistPath));
+
+// SPA fallback: serve index.html for all non-API routes
+app.get("*", (_req: Request, res: Response, next: NextFunction) => {
+  // Skip API routes
+  if (_req.path.startsWith("/api/")) {
+    return next();
+  }
+  res.sendFile(path.join(clientDistPath, "index.html"));
+});
+
 // Global error handler
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error("Unhandled server error:", err);
