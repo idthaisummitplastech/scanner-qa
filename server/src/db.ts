@@ -152,40 +152,6 @@ export async function initDb() {
       console.log("Seeded default admin user: admin / Admin123!");
     }
 
-    // Seed sample operator user with Employee ID 1530.09.26 if none exists
-    const operatorCheck = await client.query(
-      `SELECT id FROM users WHERE employee_id = '1530.09.26' OR username = '1530.09.26' LIMIT 1`,
-    );
-    if (operatorCheck.rows.length === 0) {
-      const defaultOpPassword = await bcrypt.hash("Itsp@2026", 10);
-      await client.query(
-        `
-        INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, mfa_enabled)
-        VALUES ('1530.09.26', 'operator@qgate.local', 'Line Operator 1530.09.26', $1, 'operator', '1530.09.26', 'PC-LINE-01', false)
-      `,
-        [defaultOpPassword],
-      );
-      console.log(
-        "Seeded sample operator user: 1530.09.26 / Itsp@2026 (Assigned to PC-LINE-01)",
-      );
-    }
-
-    // Seed default workstations if none exist
-    const compCheck = await client.query(
-      `SELECT computer_code FROM computers LIMIT 1`,
-    );
-    if (compCheck.rows.length === 0) {
-      await client.query(`
-        INSERT INTO computers (computer_code, name, location, is_active)
-        VALUES 
-          ('PC-LINE-01', 'QGate Station - Line 1 Finishing', 'Line 1 Plant A', true),
-          ('PC-LINE-02', 'QGate Station - Line 2 Assembly', 'Line 2 Plant A', true),
-          ('PC-PACKING-01', 'QGate Station - Final Packing', 'Warehouse Gate', true)
-      `);
-      console.log(
-        "Seeded default workstations: PC-LINE-01, PC-LINE-02, PC-PACKING-01",
-      );
-    }
 
     await client.query("COMMIT");
     console.log("PostgreSQL schema initialized successfully for System-QGate.");
