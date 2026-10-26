@@ -61,6 +61,7 @@ export async function initDb() {
         role VARCHAR(20) DEFAULT 'operator',
         employee_id VARCHAR(50),
         assigned_computer_code VARCHAR(50) REFERENCES computers(computer_code) ON UPDATE CASCADE ON DELETE SET NULL,
+        plant VARCHAR(20) DEFAULT 'KIIC',
         mfa_enabled BOOLEAN DEFAULT false,
         mfa_secret VARCHAR(100),
         created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -72,6 +73,7 @@ export async function initDb() {
     await client.query(`
       ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_id VARCHAR(50);
       ALTER TABLE users ADD COLUMN IF NOT EXISTS assigned_computer_code VARCHAR(50) REFERENCES computers(computer_code) ON UPDATE CASCADE ON DELETE SET NULL;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS plant VARCHAR(20) DEFAULT 'KIIC';
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_employee_id ON users(employee_id) WHERE employee_id IS NOT NULL;
     `);
 

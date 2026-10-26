@@ -24,7 +24,7 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     const result = await pool.query(
-      `SELECT id, username, email, name, password_hash, role, employee_id, assigned_computer_code, mfa_enabled, mfa_secret 
+      `SELECT id, username, email, name, password_hash, role, employee_id, plant, assigned_computer_code, mfa_enabled, mfa_secret 
        FROM users 
        WHERE username = $1 OR email = $1 OR employee_id = $1 LIMIT 1`,
       [username.trim()]
@@ -65,6 +65,7 @@ router.post('/login', async (req: Request, res: Response) => {
         name: user.name,
         role: user.role,
         employee_id: user.employee_id,
+        plant: user.plant,
         assigned_computer_code: user.assigned_computer_code
       },
       JWT_SECRET,
@@ -82,6 +83,7 @@ router.post('/login', async (req: Request, res: Response) => {
         name: user.name,
         role: user.role,
         employee_id: user.employee_id,
+        plant: user.plant,
         assigned_computer_code: user.assigned_computer_code,
         mfa_enabled: user.mfa_enabled
       }
@@ -155,6 +157,7 @@ router.post('/verify-mfa', async (req: Request, res: Response) => {
         name: user.name,
         role: user.role,
         employee_id: user.employee_id,
+        plant: user.plant,
         assigned_computer_code: user.assigned_computer_code,
         mfa_enabled: user.mfa_enabled
       }
@@ -231,7 +234,7 @@ router.post('/mfa-disable', requireAuth, async (req: Request, res: Response) => 
 router.get('/me', requireAuth, async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT id, username, email, name, role, employee_id, assigned_computer_code, mfa_enabled, created_at FROM users WHERE id = $1`,
+      `SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, created_at FROM users WHERE id = $1`,
       [req.user!.id]
     );
     if (result.rows.length === 0) {

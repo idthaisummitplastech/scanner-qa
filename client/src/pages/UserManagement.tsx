@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { apiRequest } from '../utils/api';
+import { apiRequest, getToken } from '../utils/api';
 import { User, Computer } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -19,7 +19,11 @@ import {
   Mail,
   Shield,
   Monitor,
-  BadgeCheck
+  BadgeCheck,
+  FileDown,
+  FileUp,
+  FileSpreadsheet,
+  UploadCloud
 } from 'lucide-react';
 
 export const UserManagement: React.FC = () => {
@@ -32,7 +36,19 @@ export const UserManagement: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
+
+  // Bulk Import state
+  const [bulkFile, setBulkFile] = useState<File | null>(null);
+  const [isUploadingBulk, setIsUploadingBulk] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+  const [bulkResult, setBulkResult] = useState<{
+    inserted: number;
+    skipped: number;
+    errors: string[];
+    message: string;
+  } | null>(null);
 
   // Confirm modal state
   const [confirmAction, setConfirmAction] = useState<{
@@ -53,6 +69,7 @@ export const UserManagement: React.FC = () => {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('Itsp@2026');
   const [role, setRole] = useState<'operator' | 'admin'>('operator');
+  const [plant, setPlant] = useState<'KIIC' | 'GIIC'>('KIIC');
   const [employeeId, setEmployeeId] = useState('');
   const [assignedComputerCode, setAssignedComputerCode] = useState('');
 
@@ -62,6 +79,7 @@ export const UserManagement: React.FC = () => {
   const [editUsername, setEditUsername] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editRole, setEditRole] = useState<'operator' | 'admin'>('operator');
+  const [editPlant, setEditPlant] = useState<'KIIC' | 'GIIC'>('KIIC');
   const [editEmployeeId, setEditEmployeeId] = useState('');
   const [editAssignedComputerCode, setEditAssignedComputerCode] = useState('');
 
@@ -105,6 +123,75 @@ export const UserManagement: React.FC = () => {
     fetchComputers();
   }, []);
 
+  const handleDownloadTemplate = async () => {
+    try {
+      setIsDownloadingTemplate(true);
+      setErrorMsg('');
+      const token = getToken();
+      const res = await fetch('/api/users/template', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh template Excel.');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Template_Bulk_User_QGate.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Gagal mengunduh template.');
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
+  };
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkFile) {
+      setErrorMsg('Silakan pilih file Excel (.xlsx) terlebih dahulu.');
+      return;
+    }
+
+    try {
+      setIsUploadingBulk(true);
+      setErrorMsg('');
+      setBulkResult(null);
+
+      const formData = new FormData();
+      formData.append('file', bulkFile);
+
+      const res = await apiRequest<{
+        success: boolean;
+        message: string;
+        inserted: number;
+        skipped: number;
+        errors: string[];
+      }>('/users/bulk-import', {
+        method: 'POST',
+        body: formData,
+      });
+
+      setBulkResult({
+        inserted: res.inserted,
+        skipped: res.skipped,
+        errors: res.errors || [],
+        message: res.message,
+      });
+
+      if (res.inserted > 0) {
+        setSuccessMsg(res.message);
+        fetchUsers();
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Gagal mengimpor file Excel.');
+    } finally {
+      setIsUploadingBulk(false);
+    }
+  };
+
   const openAddModal = () => {
     setErrorMsg('');
     setSuccessMsg('');
@@ -126,6 +213,7 @@ export const UserManagement: React.FC = () => {
     setEditUsername(u.username);
     setEditEmail(u.email);
     setEditRole(u.role);
+    setEditPlant((u.plant as 'KIIC' | 'GIIC') || 'KIIC');
     setEditEmployeeId(u.employee_id || '');
     setEditAssignedComputerCode(u.assigned_computer_code || '');
     setIsEditModalOpen(true);
@@ -156,6 +244,7 @@ export const UserManagement: React.FC = () => {
           name: name.trim(),
           password: effectivePassword,
           role,
+          plant,
           employee_id: employeeId.trim() || undefined,
           assigned_computer_code: assignedComputerCode.trim() || undefined,
         }),
@@ -182,13 +271,20 @@ export const UserManagement: React.FC = () => {
       return;
     }
 
+    if (!editUsername.trim()) {
+      setErrorMsg('Username is required.');
+      return;
+    }
+
     try {
       const res = await apiRequest<{ success: boolean; message: string }>(`/users/${editUserId}`, {
         method: 'PUT',
         body: JSON.stringify({
+          username: editUsername.trim(),
           name: editName.trim(),
           email: editEmail.trim(),
           role: editRole,
+          plant: editPlant,
           employee_id: editEmployeeId.trim() || null,
           assigned_computer_code: editAssignedComputerCode.trim() || null,
         }),
@@ -299,13 +395,37 @@ export const UserManagement: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={openAddModal}
-          className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Add New User</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={handleDownloadTemplate}
+            disabled={isDownloadingTemplate}
+            className="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-slate-200 rounded-xl text-xs font-semibold transition flex items-center gap-2 border border-slate-700 shadow-sm"
+            title="Download Template Excel (.xlsx) dengan petunjuk pengisian"
+          >
+            <FileDown className="w-4 h-4 text-teal-400" />
+            <span>{isDownloadingTemplate ? 'Mengunduh...' : 'Template Excel'}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setBulkFile(null);
+              setBulkResult(null);
+              setIsBulkModalOpen(true);
+            }}
+            className="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 text-teal-300 rounded-xl text-xs font-semibold transition flex items-center gap-2 border border-teal-500/40 shadow-sm"
+          >
+            <FileUp className="w-4 h-4 text-teal-400" />
+            <span>Import Excel</span>
+          </button>
+
+          <button
+            onClick={openAddModal}
+            className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Add New User</span>
+          </button>
+        </div>
       </div>
 
       {/* Global Alerts */}
@@ -351,6 +471,7 @@ export const UserManagement: React.FC = () => {
                 <th className="pb-3">Assigned PC Line</th>
                 <th className="pb-3">Email</th>
                 <th className="pb-3">Role</th>
+                <th className="pb-3">Plant</th>
                 <th className="pb-3">MFA Status</th>
                 <th className="pb-3">Registered</th>
                 <th className="pb-3 text-right pr-2">Actions</th>
@@ -412,6 +533,17 @@ export const UserManagement: React.FC = () => {
                         }`}
                       >
                         {u.role}
+                      </span>
+                    </td>
+                    <td className="py-3">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono tracking-wider ${
+                          u.plant === 'GIIC'
+                            ? 'bg-amber-950/80 text-amber-300 border border-amber-800'
+                            : 'bg-cyan-950/80 text-cyan-300 border border-cyan-800'
+                        }`}
+                      >
+                        {u.plant || 'KIIC'}
                       </span>
                     </td>
                     <td className="py-3">
@@ -513,6 +645,21 @@ export const UserManagement: React.FC = () => {
                   <option value="operator">Operator (Line Inspection - Scoped to Assigned PC)</option>
                   <option value="admin">Administrator (Full Access & User Management)</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Plant Location *</label>
+                <select
+                  value={plant}
+                  onChange={(e) => setPlant(e.target.value as 'KIIC' | 'GIIC')}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500 font-semibold"
+                >
+                  <option value="KIIC">KIIC (Karawang)</option>
+                  <option value="GIIC">GIIC (Cikarang)</option>
+                </select>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Lokasi plant operasional user (terstandarisasi: KIIC atau GIIC).
+                </p>
               </div>
 
               {role === 'operator' && (
@@ -684,6 +831,18 @@ export const UserManagement: React.FC = () => {
               </div>
 
               <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Plant Location *</label>
+                <select
+                  value={editPlant}
+                  onChange={(e) => setEditPlant(e.target.value as 'KIIC' | 'GIIC')}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500 font-semibold"
+                >
+                  <option value="KIIC">KIIC (Karawang)</option>
+                  <option value="GIIC">GIIC (Cikarang)</option>
+                </select>
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Employee ID {editRole === 'operator' ? '*' : '(Optional for Admin)'}
                 </label>
@@ -724,6 +883,23 @@ export const UserManagement: React.FC = () => {
                   onChange={(e) => setEditName(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Username * <span className="text-teal-400 font-normal font-mono">(Login ID)</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. admin_zehan"
+                  value={editUsername}
+                  onChange={(e) => setEditUsername(e.target.value.toLowerCase().replace(/\s+/g, ''))}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Digunakan untuk login ke sistem.
+                </p>
               </div>
 
               <div>
@@ -819,6 +995,132 @@ export const UserManagement: React.FC = () => {
                   className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold"
                 >
                   Reset Password
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Bulk Import Users (Excel) */}
+      {isBulkModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in overflow-y-auto">
+          <div className="bg-[#0f172a] border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden my-8">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#131d35]">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-teal-500/10 text-teal-400 rounded-xl border border-teal-500/20">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-white text-base">Bulk Import Users</h3>
+                  <p className="text-xs text-slate-400">Upload data user sekaligus melalui file Excel (.xlsx)</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsBulkModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkImport} className="p-6 space-y-4">
+              <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2 text-xs text-slate-300">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-teal-300 flex items-center gap-1.5">
+                    <FileDown className="w-3.5 h-3.5" />
+                    Belum punya format Excel-nya?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleDownloadTemplate}
+                    disabled={isDownloadingTemplate}
+                    className="text-xs text-teal-400 hover:text-teal-300 underline font-semibold"
+                  >
+                    Download Template
+                  </button>
+                </div>
+                <ul className="list-disc pl-4 space-y-1 text-slate-400 text-[11px]">
+                  <li><strong>Role:</strong> Isi <code>operator</code> atau <code>admin</code>.</li>
+                  <li><strong>Plant:</strong> Wajib diisi <code>KIIC</code> atau <code>GIIC</code>.</li>
+                  <li><strong>Assigned PC Line:</strong> Opsional. Boleh dikosongkan jika operator tidak dibatasi ke workstation tertentu.</li>
+                  <li><strong>Password:</strong> Opsional. Jika kosong otomatis default: <code>Itsp@2026</code>.</li>
+                </ul>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-2">Pilih File Excel (.xlsx)</label>
+                <label className="border-2 border-dashed border-slate-700 hover:border-teal-500 rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer bg-slate-900/50 hover:bg-slate-900 transition">
+                  <UploadCloud className="w-8 h-8 text-teal-400 mb-2" />
+                  <span className="text-xs font-semibold text-white">
+                    {bulkFile ? bulkFile.name : 'Klik untuk memilih file Excel (.xlsx)'}
+                  </span>
+                  <span className="text-[11px] text-slate-500 mt-1">
+                    {bulkFile ? `${(bulkFile.size / 1024).toFixed(1)} KB` : 'Format file Excel .xlsx atau .xls'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".xlsx, .xls"
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files[0]) {
+                        setBulkFile(e.target.files[0]);
+                        setBulkResult(null);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+
+              {/* Import Results Summary */}
+              {bulkResult && (
+                <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span className="text-xs font-bold text-white">{bulkResult.message}</span>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs pt-1">
+                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
+                      Ditambahkan: {bulkResult.inserted}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                      Dilewati: {bulkResult.skipped}
+                    </span>
+                  </div>
+                  {bulkResult.errors.length > 0 && (
+                    <div className="mt-2 max-h-32 overflow-y-auto space-y-1 text-[11px] text-amber-300/90 bg-amber-950/20 p-2.5 rounded-lg border border-amber-900/30">
+                      {bulkResult.errors.map((err, idx) => (
+                        <div key={idx}>• {err}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsBulkModalOpen(false)}
+                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="submit"
+                  disabled={!bulkFile || isUploadingBulk}
+                  className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
+                >
+                  {isUploadingBulk ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Mengimpor...</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileUp className="w-4 h-4" />
+                      <span>Upload & Import Users</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>

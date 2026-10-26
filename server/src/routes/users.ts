@@ -1,18 +1,260 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import ExcelJS from 'exceljs';
+import multer from 'multer';
 import { pool } from '../db';
 import { requireAdmin } from '../middleware/auth';
 
 const router = Router();
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 } // 15MB limit
+});
 
 // All user management routes require ADMIN role
 router.use(requireAdmin);
 
-// 1. List all users
+// 1. Download Excel Template for Bulk User Import
+router.get('/template', async (_req: Request, res: Response) => {
+  try {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'System-QGate';
+    workbook.created = new Date();
+
+    const sheet = workbook.addWorksheet('Template User');
+
+    sheet.columns = [
+      { header: 'Full Name *', key: 'name', width: 26 },
+      { header: 'Employee ID * (Operator)', key: 'employee_id', width: 24 },
+      { header: 'Username (Admin / Khusus)', key: 'username', width: 24 },
+      { header: 'Role * (operator / admin)', key: 'role', width: 24 },
+      { header: 'Plant * (KIIC / GIIC)', key: 'plant', width: 20 },
+      { header: 'Email (Opsional)', key: 'email', width: 26 },
+      { header: 'Assigned PC Line (Opsional)', key: 'assigned_computer_code', width: 26 },
+      { header: 'Password (Opsional - Def: Itsp@2026)', key: 'password', width: 32 }
+    ];
+
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF0D9488' }
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+    headerRow.height = 28;
+
+    // Contoh baris
+    sheet.addRow({
+      name: 'Budi Santoso',
+      employee_id: '1530.01.01',
+      username: '',
+      role: 'operator',
+      plant: 'KIIC',
+      email: 'budi@thaisummit.co.id',
+      assigned_computer_code: 'PC-LINE-01',
+      password: ''
+    });
+
+    sheet.addRow({
+      name: 'Agus Pratama',
+      employee_id: '1530.01.02',
+      username: '',
+      role: 'operator',
+      plant: 'GIIC',
+      email: '',
+      assigned_computer_code: '', // Kosong = bebas di semua PC
+      password: ''
+    });
+
+    sheet.addRow({
+      name: 'Supervisor QA',
+      employee_id: '',
+      username: 'admin_spv',
+      role: 'admin',
+      plant: 'KIIC',
+      email: 'spv@thaisummit.co.id',
+      assigned_computer_code: '',
+      password: 'AdminPassword123!'
+    });
+
+    // Sheet 2: Daftar Workstation & Petunjuk
+    const compResult = await pool.query(
+      `SELECT computer_code, name, location FROM computers ORDER BY computer_code ASC`
+    );
+    const infoSheet = workbook.addWorksheet('Daftar Workstation & Petunjuk');
+    infoSheet.columns = [
+      { header: 'Computer Code', key: 'computer_code', width: 22 },
+      { header: 'Station Name', key: 'name', width: 32 },
+      { header: 'Location / Line', key: 'location', width: 26 }
+    ];
+
+    const infoHeader = infoSheet.getRow(1);
+    infoHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    infoHeader.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF1E293B' }
+    };
+    infoHeader.height = 24;
+
+    if (compResult.rows.length === 0) {
+      infoSheet.addRow({
+        computer_code: '(Belum ada komputer terdaftar)',
+        name: 'Dapat dikosongkan di template',
+        location: '-'
+      });
+    } else {
+      compResult.rows.forEach(r => {
+        infoSheet.addRow({
+          computer_code: r.computer_code,
+          name: r.name,
+          location: r.location || '-'
+        });
+      });
+    }
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename=Template_Bulk_User_QGate.xlsx'
+    );
+
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error('Template export error:', error);
+    res.status(500).json({ success: false, message: 'Gagal membuat template Excel.' });
+  }
+});
+
+// 2. Bulk Import Users via Excel
+router.post('/bulk-import', upload.single('file'), async (req: Request, res: Response) => {
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ success: false, message: 'File Excel (.xlsx) wajib diunggah.' });
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(req.file.buffer as any);
+
+    const sheet = workbook.getWorksheet(1);
+    if (!sheet) {
+      return res.status(400).json({ success: false, message: 'Sheet data tidak ditemukan di file Excel.' });
+    }
+
+    // Ambil daftar komputer valid untuk mencegah foreign key error
+    const computersRes = await pool.query(`SELECT computer_code FROM computers`);
+    const validComputers = new Set(computersRes.rows.map(r => r.computer_code.toUpperCase()));
+
+    const rowsToInsert: any[] = [];
+    const errors: string[] = [];
+
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return; // Skip baris header
+
+      const name = row.getCell(1).text?.trim();
+      const rawEmployeeId = row.getCell(2).text?.trim();
+      const rawUsername = row.getCell(3).text?.trim();
+      const rawRole = row.getCell(4).text?.trim().toLowerCase();
+      const rawPlant = row.getCell(5).text?.trim().toUpperCase();
+      const rawEmail = row.getCell(6).text?.trim().toLowerCase();
+      const rawComp = row.getCell(7).text?.trim().toUpperCase();
+      const rawPassword = row.getCell(8).text?.trim();
+
+      if (!name) return; // Baris kosong di-skip
+
+      const role = rawRole === 'admin' ? 'admin' : 'operator';
+      const plant = rawPlant === 'GIIC' ? 'GIIC' : 'KIIC';
+      const employee_id = rawEmployeeId || null;
+      const username = (rawUsername || employee_id || name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '')).toLowerCase();
+      const password = rawPassword && rawPassword.length >= 8 ? rawPassword : 'Itsp@2026';
+      const email = rawEmail || (employee_id ? `${employee_id.replace(/[^a-zA-Z0-9]/g, '')}@qgate.local` : `${username}@qgate.local`);
+
+      let assigned_computer_code: string | null = null;
+      if (rawComp && rawComp !== '-' && rawComp !== 'ALL') {
+        if (validComputers.has(rawComp)) {
+          assigned_computer_code = rawComp;
+        } else {
+          errors.push(`Baris ${rowNumber} (${name}): Kode PC '${rawComp}' belum ada di master komputer, diatur ke Kosong (Bebas PC).`);
+        }
+      }
+
+      if (role === 'operator' && !employee_id) {
+        errors.push(`Baris ${rowNumber} (${name}): Employee ID wajib diisi untuk akun Operator.`);
+        return;
+      }
+
+      rowsToInsert.push({
+        name,
+        employee_id,
+        username,
+        role,
+        plant,
+        email,
+        assigned_computer_code,
+        password,
+        rowNumber
+      });
+    });
+
+    if (rowsToInsert.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Tidak ada baris data user yang valid untuk diimport.',
+        errors
+      });
+    }
+
+    let insertedCount = 0;
+    let skippedCount = 0;
+
+    for (const item of rowsToInsert) {
+      // Cek apakah username atau employee_id sudah ada
+      const check = await pool.query(
+        `SELECT id, username FROM users 
+         WHERE username = $1 
+            OR (employee_id IS NOT NULL AND employee_id = $2)
+         LIMIT 1`,
+        [item.username, item.employee_id]
+      );
+
+      if (check.rows.length > 0) {
+        skippedCount++;
+        errors.push(`Baris ${item.rowNumber}: User '${item.username}' (${item.name}) sudah ada di sistem (dilewati).`);
+        continue;
+      }
+
+      const passwordHash = await bcrypt.hash(item.password, 10);
+      await pool.query(
+        `INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, plant, mfa_enabled)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false)`,
+        [item.username, item.email, item.name, passwordHash, item.role, item.employee_id, item.assigned_computer_code, item.plant]
+      );
+      insertedCount++;
+    }
+
+    return res.json({
+      success: true,
+      message: `Berhasil mengimpor ${insertedCount} user. ${skippedCount > 0 ? `(${skippedCount} user dilewati/duplikat)` : ''}`,
+      inserted: insertedCount,
+      skipped: skippedCount,
+      errors
+    });
+  } catch (error: any) {
+    console.error('Bulk import error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Gagal memproses file Excel.' });
+  }
+});
+
+// 3. List all users
 router.get('/', async (_req: Request, res: Response) => {
   try {
     const result = await pool.query(`
-      SELECT id, username, email, name, role, employee_id, assigned_computer_code, mfa_enabled, created_at, updated_at
+      SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, created_at, updated_at
       FROM users
       ORDER BY id ASC
     `);
@@ -26,9 +268,10 @@ router.get('/', async (_req: Request, res: Response) => {
 // 2. Create new user (Admin only)
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const { username, email, name, password, role, employee_id, assigned_computer_code } = req.body;
+    const { username, email, name, password, role, employee_id, assigned_computer_code, plant } = req.body;
 
     const cleanRole = role === 'admin' ? 'admin' : 'operator';
+    const cleanPlant = plant === 'GIIC' ? 'GIIC' : 'KIIC';
     const cleanEmployeeId = employee_id ? employee_id.trim() : null;
     const cleanUsername = (username ? username.trim() : (cleanEmployeeId || '')).toLowerCase();
     const cleanEmail = (email ? email.trim() : (cleanEmployeeId ? `${cleanEmployeeId.replace(/[^a-zA-Z0-9]/g, '')}@qgate.local` : '')).toLowerCase();
@@ -66,15 +309,15 @@ router.post('/', async (req: Request, res: Response) => {
     const passwordHash = await bcrypt.hash(effectivePassword, 10);
 
     const insertResult = await pool.query(
-      `INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, mfa_enabled)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, false)
-       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, mfa_enabled, created_at`,
-      [cleanUsername, cleanEmail, cleanName, passwordHash, cleanRole, cleanEmployeeId, cleanAssignedComputer]
+      `INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, plant, mfa_enabled)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false)
+       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, plant, mfa_enabled, created_at`,
+      [cleanUsername, cleanEmail, cleanName, passwordHash, cleanRole, cleanEmployeeId, cleanAssignedComputer, cleanPlant]
     );
 
     return res.status(201).json({
       success: true,
-      message: `User '${cleanUsername}' successfully created. Default password: ${password ? '(custom)' : 'Itsp@2026'}.`,
+      message: `User '${cleanUsername}' (${cleanPlant}) successfully created. Default password: ${password ? '(custom)' : 'Itsp@2026'}.`,
       user: insertResult.rows[0]
     });
   } catch (error) {
@@ -87,7 +330,7 @@ router.post('/', async (req: Request, res: Response) => {
 router.put('/:id', async (req: Request, res: Response) => {
   try {
     const userId = parseInt(req.params.id, 10);
-    const { email, name, role, employee_id, assigned_computer_code } = req.body;
+    const { username, email, name, role, employee_id, assigned_computer_code, plant } = req.body;
 
     const existing = await pool.query(`SELECT id, username FROM users WHERE id = $1`, [userId]);
     if (existing.rows.length === 0) {
@@ -95,8 +338,21 @@ router.put('/:id', async (req: Request, res: Response) => {
     }
 
     const cleanRole = role === 'admin' ? 'admin' : 'operator';
+    const cleanPlant = plant === 'GIIC' ? 'GIIC' : (plant === 'KIIC' ? 'KIIC' : undefined);
     const cleanEmployeeId = employee_id !== undefined ? (employee_id ? employee_id.trim() : null) : undefined;
     const cleanAssignedComputer = assigned_computer_code !== undefined ? (assigned_computer_code ? assigned_computer_code.trim().toUpperCase() : null) : undefined;
+    const cleanUsername = username ? username.trim().toLowerCase().replace(/\s+/g, '') : undefined;
+
+    // Check duplicate username if being updated
+    if (cleanUsername) {
+      const dupUser = await pool.query(
+        `SELECT id FROM users WHERE username = $1 AND id != $2 LIMIT 1`,
+        [cleanUsername, userId]
+      );
+      if (dupUser.rows.length > 0) {
+        return res.status(400).json({ success: false, message: `Username '${cleanUsername}' is already taken.` });
+      }
+    }
 
     // Check duplicate employee_id if being updated
     if (cleanEmployeeId) {
@@ -111,15 +367,18 @@ router.put('/:id', async (req: Request, res: Response) => {
 
     const result = await pool.query(
       `UPDATE users 
-       SET email = COALESCE($1, email), 
-           name = COALESCE($2, name), 
-           role = $3,
-           employee_id = CASE WHEN $4::text IS NOT NULL THEN $5 ELSE employee_id END,
-           assigned_computer_code = CASE WHEN $6::text IS NOT NULL THEN $7 ELSE assigned_computer_code END,
+       SET username = COALESCE($1, username),
+           email = COALESCE($2, email), 
+           name = COALESCE($3, name), 
+           role = $4,
+           employee_id = CASE WHEN $5::text IS NOT NULL THEN $6 ELSE employee_id END,
+           assigned_computer_code = CASE WHEN $7::text IS NOT NULL THEN $8 ELSE assigned_computer_code END,
+           plant = COALESCE($9, plant),
            updated_at = NOW()
-       WHERE id = $8
-       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, mfa_enabled, updated_at`,
+       WHERE id = $10
+       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, plant, mfa_enabled, updated_at`,
       [
+        cleanUsername,
         email?.trim(), 
         name?.trim(), 
         cleanRole,
@@ -127,6 +386,7 @@ router.put('/:id', async (req: Request, res: Response) => {
         cleanEmployeeId || null,
         cleanAssignedComputer !== undefined ? 'SET' : null,
         cleanAssignedComputer || null,
+        cleanPlant,
         userId
       ]
     );

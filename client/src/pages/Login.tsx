@@ -124,14 +124,14 @@ export const Login: React.FC = () => {
                   type="text"
                   required
                   autoFocus
-                  placeholder="e.g. 1530.09.26 or admin"
+                  placeholder="Employee ID or Username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500 font-mono"
                 />
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                Operators: Enter your Employee ID (e.g. <code>1530.09.26</code>).
+                Operators: Enter your Employee ID. Admins: Enter your Username.
               </p>
             </div>
 
@@ -166,15 +166,6 @@ export const Login: React.FC = () => {
                 </>
               )}
             </button>
-
-            <div className="pt-2 text-center space-y-1">
-              <p className="text-[11px] text-slate-400">
-                Default operator login: <code className="text-teal-400">1530.09.26</code> / <code className="text-teal-400">Itsp@2026</code>
-              </p>
-              <p className="text-[10px] text-slate-500">
-                Admin login: <code className="text-teal-400">admin</code> / <code className="text-teal-400">Admin123!</code>
-              </p>
-            </div>
           </form>
         ) : (
           <form onSubmit={handleMfaSubmit} className="space-y-4">

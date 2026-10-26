@@ -5,6 +5,7 @@ export interface User {
   name: string;
   role: 'admin' | 'operator';
   employee_id?: string;
+  plant?: 'KIIC' | 'GIIC' | string;
   assigned_computer_code?: string;
   mfa_enabled: boolean;
   created_at: string;
