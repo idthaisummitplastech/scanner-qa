@@ -61,9 +61,15 @@ export const VideoManagement: React.FC = () => {
   const [newBarcode, setNewBarcode] = useState('');
   const [newPartName, setNewPartName] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [newPlant, setNewPlant] = useState<'KIIC' | 'GIIC'>('KIIC');
+
   const [editBarcode, setEditBarcode] = useState('');
   const [editPartName, setEditPartName] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editPlant, setEditPlant] = useState<'KIIC' | 'GIIC'>('KIIC');
+
+  // Plant filter tab: 'ALL' | 'KIIC' | 'GIIC'
+  const [selectedPlantTab, setSelectedPlantTab] = useState<'ALL' | 'KIIC' | 'GIIC'>('ALL');
 
   // Media upload state (supports both videos and photos)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -156,6 +162,7 @@ export const VideoManagement: React.FC = () => {
           barcode: cleanBarcode,
           part_name: newPartName.trim(),
           description: newDescription.trim(),
+          plant: newPlant,
         }),
       });
 
@@ -165,6 +172,7 @@ export const VideoManagement: React.FC = () => {
         setNewBarcode('');
         setNewPartName('');
         setNewDescription('');
+        setNewPlant('KIIC');
         await fetchFolders();
         handleSelectFolder(res.folder);
       }
@@ -188,6 +196,7 @@ export const VideoManagement: React.FC = () => {
             barcode: editBarcode.trim(),
             part_name: editPartName.trim(),
             description: editDescription.trim(),
+            plant: editPlant,
           }),
         }
       );
@@ -572,11 +581,13 @@ export const VideoManagement: React.FC = () => {
     }
   };
 
-  const filteredFolders = folders.filter(
-    (f) =>
+  const filteredFolders = folders.filter((f) => {
+    const matchesPlant = selectedPlantTab === 'ALL' || (f.plant || 'KIIC') === selectedPlantTab;
+    const matchesSearch =
       f.barcode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (f.part_name && f.part_name.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+      (f.part_name && f.part_name.toLowerCase().includes(searchQuery.toLowerCase()));
+    return matchesPlant && matchesSearch;
+  });
 
   const videoCount = selectedFiles.filter(isVideoFile).length;
   const photoCount = selectedFiles.filter(isImageFile).length;
@@ -599,6 +610,7 @@ export const VideoManagement: React.FC = () => {
           onClick={() => {
             setErrorMsg('');
             setSuccessMsg('');
+            setNewPlant(selectedPlantTab === 'GIIC' ? 'GIIC' : 'KIIC');
             setIsCreateFolderModalOpen(true);
           }}
           className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
@@ -644,6 +656,52 @@ export const VideoManagement: React.FC = () => {
               </button>
             </div>
 
+            {/* Plant Filter Tabs */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSelectedPlantTab('ALL')}
+                className={`py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  selectedPlantTab === 'ALL'
+                    ? 'bg-slate-700 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <span>All</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">
+                  {folders.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPlantTab('KIIC')}
+                className={`py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  selectedPlantTab === 'KIIC'
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-teal-300'
+                }`}
+              >
+                <span>KIIC</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-teal-950 text-teal-300 border border-teal-800">
+                  {folders.filter(f => (f.plant || 'KIIC') === 'KIIC').length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPlantTab('GIIC')}
+                className={`py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  selectedPlantTab === 'GIIC'
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-purple-300'
+                }`}
+              >
+                <span>GIIC</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-purple-950 text-purple-300 border border-purple-800">
+                  {folders.filter(f => f.plant === 'GIIC').length}
+                </span>
+              </button>
+            </div>
+
             {/* Search Input */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-3" />
@@ -685,6 +743,13 @@ export const VideoManagement: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-xs font-bold text-white truncate">
                               {f.barcode}
+                            </span>
+                            <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase tracking-wider ${
+                              f.plant === 'GIIC'
+                                ? 'bg-purple-950/80 text-purple-300 border border-purple-800'
+                                : 'bg-teal-950/80 text-teal-300 border border-teal-800'
+                            }`}>
+                              {f.plant || 'KIIC'}
                             </span>
                             <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-teal-300 font-mono font-semibold border border-slate-700 shrink-0">
                               {f.videos_count} {f.videos_count === 1 ? 'File' : 'Files'}
@@ -744,12 +809,19 @@ export const VideoManagement: React.FC = () => {
                       <Folder className="w-5 h-5" />
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-mono font-extrabold px-2 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800">
                           {selectedFolder.barcode}
                         </span>
+                        <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${
+                          selectedFolder.plant === 'GIIC'
+                            ? 'bg-purple-950 text-purple-300 border border-purple-800'
+                            : 'bg-teal-950 text-teal-300 border border-teal-800'
+                        }`}>
+                          Plant {selectedFolder.plant || 'KIIC'}
+                        </span>
                         <span className="text-xs text-slate-400 font-medium">
-                          Disk Directory: <code className="text-slate-300">uploads/{selectedFolder.barcode}/</code>
+                          Disk Directory: <code className="text-slate-300">uploads/{selectedFolder.plant || 'KIIC'}/{selectedFolder.barcode}/</code>
                         </span>
                       </div>
                       <h3 className="text-base font-bold text-white mt-1">
@@ -764,6 +836,7 @@ export const VideoManagement: React.FC = () => {
                         setEditBarcode(selectedFolder.barcode);
                         setEditPartName(selectedFolder.part_name || '');
                         setEditDescription(selectedFolder.description || '');
+                        setEditPlant((selectedFolder.plant as 'KIIC' | 'GIIC') || 'KIIC');
                         setIsEditFolderModalOpen(true);
                       }}
                       className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-medium border border-slate-700 transition"
@@ -1085,8 +1158,38 @@ export const VideoManagement: React.FC = () => {
 
             <form onSubmit={handleCreateFolder} className="p-6 space-y-4">
               <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Plant Location *
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setNewPlant('KIIC')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 ${
+                      newPlant === 'KIIC'
+                        ? 'bg-teal-600/30 border-teal-500 text-teal-300 shadow-md'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-600'
+                    }`}
+                  >
+                    <span>Plant KIIC</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewPlant('GIIC')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 ${
+                      newPlant === 'GIIC'
+                        ? 'bg-purple-600/30 border-purple-500 text-purple-300 shadow-md'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-600'
+                    }`}
+                  >
+                    <span>Plant GIIC</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Barcode Name / Part Code (Required & Unique) *
+                  Barcode Name / Part Code (Required & Unique per Plant) *
                 </label>
                 <input
                   type="text"
@@ -1098,7 +1201,7 @@ export const VideoManagement: React.FC = () => {
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  This will be the storage directory name: <code>uploads/{newBarcode || '...'}/</code>
+                  This will be the storage directory name: <code>uploads/{newPlant}/{newBarcode || '...'}/</code>
                 </span>
               </div>
 
@@ -1172,6 +1275,36 @@ export const VideoManagement: React.FC = () => {
 
             <form onSubmit={handleEditFolder} className="p-6 space-y-4">
               <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Plant Location *
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setEditPlant('KIIC')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 ${
+                      editPlant === 'KIIC'
+                        ? 'bg-teal-600/30 border-teal-500 text-teal-300 shadow-md'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-600'
+                    }`}
+                  >
+                    <span>Plant KIIC</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditPlant('GIIC')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 ${
+                      editPlant === 'GIIC'
+                        ? 'bg-purple-600/30 border-purple-500 text-purple-300 shadow-md'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-600'
+                    }`}
+                  >
+                    <span>Plant GIIC</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Barcode Folder Name *
                 </label>
@@ -1182,6 +1315,9 @@ export const VideoManagement: React.FC = () => {
                   onChange={(e) => setEditBarcode(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
+                <span className="text-[11px] text-slate-500 mt-1 block">
+                  Target storage directory: <code>uploads/{editPlant}/{editBarcode || '...'}/</code>
+                </span>
               </div>
 
               <div>

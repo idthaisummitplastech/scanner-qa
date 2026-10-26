@@ -26,8 +26,10 @@ export interface Computer {
 export interface BarcodeFolder {
   id: number;
   barcode: string;
+  plant?: 'KIIC' | 'GIIC' | string;
   part_name?: string;
   description?: string;
+  folder_path?: string;
   created_at: string;
   updated_at: string;
   videos_count: number;

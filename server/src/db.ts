@@ -81,7 +81,8 @@ export async function initDb() {
     await client.query(`
       CREATE TABLE IF NOT EXISTS barcode_folders (
         id SERIAL PRIMARY KEY,
-        barcode VARCHAR(100) UNIQUE NOT NULL,
+        barcode VARCHAR(100) NOT NULL,
+        plant VARCHAR(20) DEFAULT 'KIIC',
         part_name VARCHAR(150),
         description TEXT,
         folder_path TEXT NOT NULL,
@@ -89,6 +90,20 @@ export async function initDb() {
         created_at TIMESTAMPTZ DEFAULT NOW(),
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
+    `);
+
+    // Migrations for barcode_folders plant separation
+    await client.query(`
+      ALTER TABLE barcode_folders ADD COLUMN IF NOT EXISTS plant VARCHAR(20) DEFAULT 'KIIC';
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'barcode_folders_barcode_key'
+        ) THEN
+          ALTER TABLE barcode_folders DROP CONSTRAINT barcode_folders_barcode_key;
+        END IF;
+      END $$;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_barcode_folders_plant_barcode ON barcode_folders(plant, barcode);
     `);
 
     // 4. Folder Videos table

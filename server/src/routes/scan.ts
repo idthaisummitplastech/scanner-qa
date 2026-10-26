@@ -99,13 +99,17 @@ router.post('/', async (req: Request, res: Response) => {
       [cleanCompCode, cleanCompName, clientIp]
     );
 
-    // Look up barcode folder
-    const folderResult = await pool.query(
-      `SELECT id, barcode, part_name, description, created_at 
-       FROM barcode_folders 
-       WHERE barcode = $1 LIMIT 1`,
-      [cleanBarcode]
-    );
+    // Look up barcode folder (priority to client/workstation plant if specified)
+    const clientPlant = (req.body.plant || '').toString().trim().toUpperCase();
+    let folderQuery = `SELECT id, barcode, plant, part_name, description, created_at FROM barcode_folders WHERE barcode = $1`;
+    const folderParams: any[] = [cleanBarcode];
+    if (clientPlant === 'KIIC' || clientPlant === 'GIIC') {
+      folderQuery += ` ORDER BY (plant = $2) DESC, id ASC LIMIT 1`;
+      folderParams.push(clientPlant);
+    } else {
+      folderQuery += ` LIMIT 1`;
+    }
+    const folderResult = await pool.query(folderQuery, folderParams);
 
     let status = 'NOT_FOUND';
     let folderData: any = null;

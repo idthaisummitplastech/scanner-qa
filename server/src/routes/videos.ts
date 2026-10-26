@@ -14,13 +14,20 @@ export function sanitizeFolderName(barcode: string): string {
 
 // Multer storage engine configured dynamically per barcode folder
 const storage = multer.diskStorage({
-  destination: (req, _file, cb) => {
+  destination: (req: any, _file, cb) => {
+    if (req.folder_path) {
+      if (!fs.existsSync(req.folder_path)) {
+        fs.mkdirSync(req.folder_path, { recursive: true });
+      }
+      return cb(null, req.folder_path);
+    }
     const folderBarcode = req.body.barcode || req.params.barcode;
     if (!folderBarcode) {
       return cb(new Error('Folder barcode has not been specified.'), '');
     }
+    const plant = req.body.plant === 'GIIC' ? 'GIIC' : 'KIIC';
     const safeName = sanitizeFolderName(folderBarcode);
-    const targetDir = path.join(UPLOAD_DIR, safeName);
+    const targetDir = path.join(UPLOAD_DIR, plant, safeName);
     if (!fs.existsSync(targetDir)) {
       fs.mkdirSync(targetDir, { recursive: true });
     }
@@ -81,24 +88,32 @@ function detectMediaType(file: Express.Multer.File): 'video' | 'image' {
   return 'video';
 }
 
-// 1. Get all barcode folders (with video count and total size)
-router.get('/folders', requireAdmin, async (_req: Request, res: Response) => {
+// 1. Get all barcode folders (with video count and total size, optionally filtered by plant)
+router.get('/folders', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const result = await pool.query(`
+    const plantFilter = req.query.plant as string | undefined;
+    let query = `
       SELECT 
         f.id,
         f.barcode,
+        f.plant,
         f.part_name,
         f.description,
+        f.folder_path,
         f.created_at,
         f.updated_at,
         COUNT(v.id)::int AS videos_count,
         COALESCE(SUM(v.file_size), 0)::bigint AS total_size_bytes
       FROM barcode_folders f
       LEFT JOIN folder_videos v ON f.id = v.folder_id
-      GROUP BY f.id
-      ORDER BY f.created_at DESC
-    `);
+    `;
+    const params: any[] = [];
+    if (plantFilter && (plantFilter === 'KIIC' || plantFilter === 'GIIC')) {
+      query += ` WHERE f.plant = $1`;
+      params.push(plantFilter);
+    }
+    query += ` GROUP BY f.id ORDER BY f.created_at DESC`;
+    const result = await pool.query(query, params);
     return res.json({ success: true, folders: result.rows });
   } catch (error) {
     console.error('Fetch folders error:', error);
@@ -111,7 +126,7 @@ router.get('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
   try {
     const folderId = parseInt(req.params.id, 10);
     const folderResult = await pool.query(
-      `SELECT id, barcode, part_name, description, created_at, updated_at 
+      `SELECT id, barcode, plant, part_name, description, folder_path, created_at, updated_at 
        FROM barcode_folders 
        WHERE id = $1 LIMIT 1`,
       [folderId]
@@ -147,11 +162,12 @@ router.get('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
 // 3. Create new barcode folder (CRUD step 1: Masukkan nama folder barcode)
 router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const { barcode, part_name, description } = req.body;
+    const { barcode, part_name, description, plant } = req.body;
     if (!barcode || typeof barcode !== 'string' || barcode.trim().length === 0) {
       return res.status(400).json({ success: false, message: 'Folder barcode name is required.' });
     }
 
+    const cleanPlant = plant === 'GIIC' ? 'GIIC' : 'KIIC';
     const cleanBarcode = barcode.trim();
     // Validate barcode characters (avoid directory injection)
     if (/[\/\\:\*\?"<>\|]/.test(cleanBarcode)) {
@@ -161,31 +177,34 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
       });
     }
 
-    // Check duplicate
-    const check = await pool.query(`SELECT id FROM barcode_folders WHERE barcode = $1 LIMIT 1`, [cleanBarcode]);
+    // Check duplicate per plant
+    const check = await pool.query(
+      `SELECT id FROM barcode_folders WHERE plant = $1 AND barcode = $2 LIMIT 1`,
+      [cleanPlant, cleanBarcode]
+    );
     if (check.rows.length > 0) {
       return res.status(400).json({
         success: false,
-        message: `Folder with barcode '${cleanBarcode}' already exists. Please use another barcode or add videos to the existing folder.`
+        message: `Folder barcode '${cleanBarcode}' sudah ada untuk Plant ${cleanPlant}.`
       });
     }
 
     const safeDirName = sanitizeFolderName(cleanBarcode);
-    const physicalPath = path.join(UPLOAD_DIR, safeDirName);
+    const physicalPath = path.join(UPLOAD_DIR, cleanPlant, safeDirName);
     if (!fs.existsSync(physicalPath)) {
       fs.mkdirSync(physicalPath, { recursive: true });
     }
 
     const insertResult = await pool.query(
-      `INSERT INTO barcode_folders (barcode, part_name, description, folder_path, created_by)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, barcode, part_name, description, created_at`,
-      [cleanBarcode, part_name?.trim() || null, description?.trim() || null, physicalPath, req.user?.id || null]
+      `INSERT INTO barcode_folders (barcode, plant, part_name, description, folder_path, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, barcode, plant, part_name, description, folder_path, created_at`,
+      [cleanBarcode, cleanPlant, part_name?.trim() || null, description?.trim() || null, physicalPath, req.user?.id || null]
     );
 
     return res.status(201).json({
       success: true,
-      message: `Barcode folder '${cleanBarcode}' successfully created. You can now upload inspection videos or photos.`,
+      message: `Barcode folder '${cleanBarcode}' (${cleanPlant}) successfully created. You can now upload inspection videos or photos.`,
       folder: insertResult.rows[0]
     });
   } catch (error) {
@@ -194,58 +213,68 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
   }
 });
 
-// 4. Update barcode folder details (or rename folder)
+// 4. Update barcode folder details (or rename folder / change plant)
 router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const folderId = parseInt(req.params.id, 10);
-    const { barcode, part_name, description } = req.body;
+    const { barcode, part_name, description, plant } = req.body;
 
-    const existing = await pool.query(`SELECT id, barcode, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
+    const existing = await pool.query(`SELECT id, barcode, plant, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
     if (existing.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Folder not found.' });
     }
 
     const oldFolder = existing.rows[0];
-    let newBarcode = oldFolder.barcode;
-    let newFolderPath = oldFolder.folder_path;
+    const newBarcode = barcode && barcode.trim() ? barcode.trim() : oldFolder.barcode;
+    const newPlant = plant === 'GIIC' ? 'GIIC' : (plant === 'KIIC' ? 'KIIC' : oldFolder.plant);
 
-    if (barcode && barcode.trim() !== oldFolder.barcode) {
-      newBarcode = barcode.trim();
-      if (/[\/\\:\*\?"<>\|]/.test(newBarcode)) {
-        return res.status(400).json({ success: false, message: 'Barcode contains prohibited characters.' });
-      }
+    if (/[\/\\:\*\?"<>\|]/.test(newBarcode)) {
+      return res.status(400).json({ success: false, message: 'Barcode contains prohibited characters.' });
+    }
 
-      // Check collision
+    // Check collision if barcode or plant changed
+    if (newBarcode !== oldFolder.barcode || newPlant !== oldFolder.plant) {
       const checkCollision = await pool.query(
-        `SELECT id FROM barcode_folders WHERE barcode = $1 AND id != $2 LIMIT 1`,
-        [newBarcode, folderId]
+        `SELECT id FROM barcode_folders WHERE plant = $1 AND barcode = $2 AND id != $3 LIMIT 1`,
+        [newPlant, newBarcode, folderId]
       );
       if (checkCollision.rows.length > 0) {
-        return res.status(400).json({ success: false, message: `Barcode '${newBarcode}' is already in use by another folder.` });
+        return res.status(400).json({ success: false, message: `Barcode '${newBarcode}' sudah digunakan di Plant ${newPlant}.` });
       }
+    }
 
-      const newSafeName = sanitizeFolderName(newBarcode);
-      newFolderPath = path.join(UPLOAD_DIR, newSafeName);
+    const newSafeName = sanitizeFolderName(newBarcode);
+    const newFolderPath = path.join(UPLOAD_DIR, newPlant, newSafeName);
 
-      // Rename physical folder on disk if it exists
-      if (fs.existsSync(oldFolder.folder_path) && oldFolder.folder_path !== newFolderPath) {
-        try {
-          fs.renameSync(oldFolder.folder_path, newFolderPath);
-        } catch (renameErr) {
-          console.warn('Physical rename warning:', renameErr);
+    // Rename/move physical folder on disk if path changed
+    if (fs.existsSync(oldFolder.folder_path) && oldFolder.folder_path !== newFolderPath) {
+      try {
+        const parentDir = path.dirname(newFolderPath);
+        if (!fs.existsSync(parentDir)) {
+          fs.mkdirSync(parentDir, { recursive: true });
         }
+        fs.renameSync(oldFolder.folder_path, newFolderPath);
+      } catch (renameErr) {
+        console.warn('Physical rename/move warning:', renameErr);
       }
+    }
 
-      // Update folder_videos barcode column
+    // Update folder_videos barcode column if barcode changed
+    if (newBarcode !== oldFolder.barcode) {
       await pool.query(`UPDATE folder_videos SET barcode = $1 WHERE folder_id = $2`, [newBarcode, folderId]);
     }
 
     const updateResult = await pool.query(
       `UPDATE barcode_folders 
-       SET barcode = $1, part_name = $2, description = $3, folder_path = $4, updated_at = NOW()
-       WHERE id = $5
-       RETURNING id, barcode, part_name, description, updated_at`,
-      [newBarcode, part_name?.trim() || null, description?.trim() || null, newFolderPath, folderId]
+       SET barcode = $1, 
+           plant = $2,
+           part_name = $3, 
+           description = $4, 
+           folder_path = $5,
+           updated_at = NOW()
+       WHERE id = $6
+       RETURNING id, barcode, plant, part_name, description, folder_path, updated_at`,
+      [newBarcode, newPlant, part_name?.trim() || null, description?.trim() || null, newFolderPath, folderId]
     );
 
     return res.json({
@@ -303,6 +332,7 @@ router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Respo
 
     const folder = folderResult.rows[0];
     req.params.barcode = folder.barcode;
+    (req as any).folder_path = folder.folder_path;
 
     // Use multer upload middleware - field name 'media' for unified upload
     const uploadMiddleware = upload.array('media');
