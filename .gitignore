@@ -33,3 +33,6 @@ yarn-error.log*
 # System files
 .DS_Store
 Thumbs.db
+
+# GitHub Actions self-hosted runner
+runner/
