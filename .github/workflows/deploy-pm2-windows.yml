@@ -25,6 +25,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
+          # Set PM2_HOME agar NETWORK SERVICE bisa akses PM2
+          $env:PM2_HOME = "D:\itsp-scanner-qa\.pm2"
+
           $liveDir   = "D:\itsp-scanner-qa"
           $buildDir  = "D:\itsp-scanner-qa-build-tmp"
           $pm2Name   = "system-qgate"
