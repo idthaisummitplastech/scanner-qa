@@ -8,6 +8,7 @@ export interface ConfirmModalProps {
   itemSubtitle?: string;
   description?: string;
   warningText?: string;
+  errorText?: string;
   confirmText?: string;
   cancelText?: string;
   variant?: 'danger' | 'warning' | 'primary';
@@ -23,6 +24,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   itemSubtitle,
   description = 'Are you sure you want to proceed with this action?',
   warningText = 'This action cannot be undone. Data will be permanently removed from the system.',
+  errorText,
   confirmText,
   cancelText = 'Cancel',
   variant = 'danger',
@@ -134,6 +136,13 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               <p className="text-[11px] leading-relaxed">
                 {warningText}
               </p>
+            </div>
+          )}
+
+          {errorText && (
+            <div className="p-3 rounded-xl border bg-rose-500/10 border-rose-500/30 text-rose-300 flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+              <p className="text-xs font-semibold">{errorText}</p>
             </div>
           )}
 

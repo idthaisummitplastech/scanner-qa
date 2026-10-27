@@ -35,10 +35,12 @@ export const ComputerManagement: React.FC = () => {
     isOpen: boolean;
     comp: Computer | null;
     isLoading: boolean;
+    error?: string;
   }>({
     isOpen: false,
     comp: null,
     isLoading: false,
+    error: undefined,
   });
 
   // Form states
@@ -142,16 +144,18 @@ export const ComputerManagement: React.FC = () => {
   };
 
   const promptDeleteComputer = (comp: Computer) => {
+    setErrorMsg('');
     setDeleteConfirm({
       isOpen: true,
       comp,
       isLoading: false,
+      error: undefined,
     });
   };
 
   const handleExecuteDelete = async () => {
     if (!deleteConfirm.comp) return;
-    setDeleteConfirm((prev) => ({ ...prev, isLoading: true }));
+    setDeleteConfirm((prev) => ({ ...prev, isLoading: true, error: undefined }));
 
     try {
       const res = await apiRequest<{ success: boolean; message: string }>(
@@ -162,11 +166,10 @@ export const ComputerManagement: React.FC = () => {
         setSuccessMsg(res.message);
         await fetchComputers();
         await detectStationByIp();
+        setDeleteConfirm({ isOpen: false, comp: null, isLoading: false, error: undefined });
       }
-      setDeleteConfirm({ isOpen: false, comp: null, isLoading: false });
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to delete workstation.');
-      setDeleteConfirm((prev) => ({ ...prev, isLoading: false }));
+      setDeleteConfirm((prev) => ({ ...prev, isLoading: false, error: err.message || 'Failed to delete workstation.' }));
     }
   };
 
@@ -610,18 +613,19 @@ export const ComputerManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Centralized Delete/Archive Confirmation Modal */}
+      {/* Centralized Delete Confirmation Modal */}
       <ConfirmModal
         isOpen={deleteConfirm.isOpen}
-        title="Confirm Delete / Archive Workstation"
+        title="Delete Workstation"
         itemName={deleteConfirm.comp ? `${deleteConfirm.comp.computer_code} - ${deleteConfirm.comp.name}` : undefined}
         itemSubtitle={deleteConfirm.comp ? `IP: ${deleteConfirm.comp.ip_address || 'Unlocked / Floating'} • Location: ${deleteConfirm.comp.location || '-'}` : undefined}
-        description="Are you sure you want to delete or deactivate this workstation?"
-        warningText="If this workstation has audit scan records, the system will safely deactivate (archive) it without compromising log integrity."
-        confirmText="Yes, Delete / Archive"
+        description="Are you sure you want to permanently delete this workstation?"
+        warningText="The workstation will be removed from the system. Past inspection audit logs will remain intact with the workstation name preserved."
+        confirmText="Yes, Delete Workstation"
+        errorText={deleteConfirm.error}
         variant="danger"
         isLoading={deleteConfirm.isLoading}
-        onClose={() => setDeleteConfirm({ isOpen: false, comp: null, isLoading: false })}
+        onClose={() => setDeleteConfirm({ isOpen: false, comp: null, isLoading: false, error: undefined })}
         onConfirm={handleExecuteDelete}
       />
     </div>

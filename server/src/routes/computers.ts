@@ -121,23 +121,23 @@ router.delete('/:code', async (req: Request, res: Response) => {
   try {
     const code = req.params.code.toUpperCase();
 
-    // Check if scans exist
-    const countCheck = await pool.query(`SELECT COUNT(*) FROM scan_logs WHERE computer_code = $1`, [code]);
-    const scanCount = parseInt(countCheck.rows[0].count, 10);
+    // 1. Unbind operator users assigned to this computer
+    await pool.query(`UPDATE users SET assigned_computer_code = NULL WHERE assigned_computer_code = $1`, [code]);
 
-    if (scanCount > 0) {
-      // Soft-deactivate instead or inform user
-      await pool.query(`UPDATE computers SET is_active = false WHERE computer_code = $1`, [code]);
-      return res.json({
-        success: true,
-        message: `Workstation '${code}' has ${scanCount} scan history records and has been deactivated (archived).`
-      });
+    // 2. Detach scan logs so history remains preserved for auditing
+    await pool.query(`UPDATE scan_logs SET computer_code = NULL WHERE computer_code = $1`, [code]);
+
+    // 3. Delete workstation record permanently
+    const delResult = await pool.query(`DELETE FROM computers WHERE computer_code = $1`, [code]);
+
+    if ((delResult.rowCount ?? 0) === 0) {
+      return res.status(404).json({ success: false, message: `Workstation '${code}' not found.` });
     }
 
-    await pool.query(`DELETE FROM computers WHERE computer_code = $1`, [code]);
     return res.json({ success: true, message: `Workstation '${code}' successfully deleted.` });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: 'Failed to delete workstation.' });
+  } catch (error: any) {
+    console.error('Delete computer error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to delete workstation.' });
   }
 });
 
