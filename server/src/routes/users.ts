@@ -172,7 +172,7 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
       const employee_id = rawEmployeeId || null;
       const username = (rawUsername || employee_id || name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '')).toLowerCase();
       const password = rawPassword && rawPassword.length >= 8 ? rawPassword : 'Itsp@2026';
-      const email = rawEmail || (employee_id ? `${employee_id.replace(/[^a-zA-Z0-9]/g, '')}@qgate.local` : `${username}@qgate.local`);
+      const email = rawEmail || null;
 
       let assigned_computer_code: string | null = null;
       if (rawComp && rawComp !== '-' && rawComp !== 'ALL') {
@@ -274,7 +274,7 @@ router.post('/', async (req: Request, res: Response) => {
     const cleanPlant = plant === 'GIIC' ? 'GIIC' : 'KIIC';
     const cleanEmployeeId = employee_id ? employee_id.trim() : null;
     const cleanUsername = (username ? username.trim() : (cleanEmployeeId || '')).toLowerCase();
-    const cleanEmail = (email ? email.trim() : (cleanEmployeeId ? `${cleanEmployeeId.replace(/[^a-zA-Z0-9]/g, '')}@qgate.local` : '')).toLowerCase();
+    const cleanEmail = email && email.trim() ? email.trim().toLowerCase() : null;
     const cleanName = name ? name.trim() : '';
     const cleanAssignedComputer = assigned_computer_code ? assigned_computer_code.trim().toUpperCase() : null;
 
@@ -296,7 +296,7 @@ router.post('/', async (req: Request, res: Response) => {
     const check = await pool.query(
       `SELECT id FROM users 
        WHERE username = $1 
-          OR (email = $2 AND $2 != '') 
+          OR (email = $2 AND $2 IS NOT NULL AND $2 != '') 
           OR (employee_id IS NOT NULL AND employee_id = $3) 
        LIMIT 1`,
       [cleanUsername, cleanEmail, cleanEmployeeId]
