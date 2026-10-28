@@ -60,8 +60,16 @@ app.use("/api/users", usersRouter);
 app.use("/api/computers", computersRouter);
 app.use("/api/dashboard", dashboardRouter);
 
-// Serve uploaded files
-app.use("/uploads", express.static(path.resolve(UPLOAD_DIR)));
+// Serve uploaded files with security headers
+app.use(
+  "/uploads",
+  (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'");
+    next();
+  },
+  express.static(path.resolve(UPLOAD_DIR))
+);
 
 // Serve client static files in production
 const clientDistPath = path.resolve(__dirname, "../../client/dist");
