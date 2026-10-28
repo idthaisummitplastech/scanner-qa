@@ -1,36 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
+import { scanLimiter } from '../middleware/rateLimit';
+import { getClientIp, normalizeIp } from '../utils/ip';
+
+export { getClientIp, normalizeIp };
 
 const router = Router();
-
-// Helper to normalize IPv6-mapped IPv4 and localhost
-export function normalizeIp(rawIp: string): string {
-  let ip = (rawIp || '').trim();
-  if (ip.startsWith('::ffff:')) {
-    ip = ip.substring(7);
-  }
-  if (ip === '::1') {
-    ip = '127.0.0.1';
-  }
-  return ip;
-}
-
-// Helper to extract clean client IP
-export function getClientIp(req: Request): string {
-  const isTrustProxy = Boolean(req.app?.get('trust proxy')) ||
-    Boolean(process.env.TRUST_PROXY && process.env.TRUST_PROXY !== 'false' && process.env.TRUST_PROXY !== '0');
-
-  let rawIp = '';
-  if (isTrustProxy) {
-    // When trust proxy is active, Express parses X-Forwarded-For into req.ip safely
-    rawIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
-  } else {
-    // When trust proxy is inactive (default), completely ignore X-Forwarded-For
-    rawIp = req.socket.remoteAddress || '127.0.0.1';
-  }
-
-  return normalizeIp(rawIp);
-}
 
 // 0. Auto-detect station based on client IP
 router.get('/detect-station', async (req: Request, res: Response) => {
@@ -83,7 +58,7 @@ router.get('/detect-station', async (req: Request, res: Response) => {
 });
 
 // 1. Public scan barcode (no login needed)
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', scanLimiter, async (req: Request, res: Response) => {
   try {
     const { barcode, computer_code, computer_name } = req.body;
     if (!barcode || typeof barcode !== 'string' || barcode.trim().length === 0) {

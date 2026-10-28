@@ -5,18 +5,19 @@ import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { pool } from '../db';
 import { requireAuth, AuthUser } from '../middleware/auth';
+import { loginLimiter, mfaLimiter } from '../middleware/rateLimit';
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'system-qgate-enterprise-super-secret-key-2026-secure';
 
-// Configure TOTP tolerance (window: 4 gives +/- 2 minutes leeway for device time drift)
+// Configure TOTP tolerance (window: 1 gives +/- 30 seconds leeway for standard RFC 6238 time drift)
 authenticator.options = {
-  window: 4,
+  window: 1,
   step: 30,
 };
 
 // 1. Login step 1: Check password
-router.post('/login', async (req: Request, res: Response) => {
+router.post('/login', loginLimiter, async (req: Request, res: Response) => {
   try {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -95,7 +96,7 @@ router.post('/login', async (req: Request, res: Response) => {
 });
 
 // 2. Login step 2: Verify MFA code
-router.post('/verify-mfa', async (req: Request, res: Response) => {
+router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
   try {
     const { temp_token, code } = req.body;
     if (!temp_token || !code) {
