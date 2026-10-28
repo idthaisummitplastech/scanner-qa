@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
 import { requireAdmin } from '../middleware/auth';
-import { getClientIp } from './scan';
+import { getClientIp, normalizeIp } from './scan';
 
 const router = Router();
 
@@ -80,23 +80,27 @@ router.put('/:code', async (req: Request, res: Response) => {
     const code = req.params.code.toUpperCase();
     const { name, location, ip_address, is_active } = req.body;
 
-    const cleanIp = ip_address !== undefined ? (ip_address ? ip_address.trim() : null) : undefined;
+    const isIpProvided = ip_address !== undefined;
+    const cleanIp = isIpProvided
+      ? (typeof ip_address === 'string' && ip_address.trim().length > 0 ? normalizeIp(ip_address.trim()) : null)
+      : null;
 
     const result = await pool.query(
       `UPDATE computers 
        SET 
          name = COALESCE($1, name),
          location = COALESCE($2, location),
-         ip_address = CASE WHEN $3::text IS NOT NULL THEN $3 ELSE ip_address END,
-         is_active = COALESCE($4, is_active),
+         ip_address = CASE WHEN $3::boolean THEN $4 ELSE ip_address END,
+         is_active = COALESCE($5, is_active),
          updated_at = NOW()
-       WHERE computer_code = $5
+       WHERE computer_code = $6
        RETURNING computer_code, name, location, ip_address, is_active, updated_at`,
       [
-        name?.trim(), 
-        location?.trim(), 
-        cleanIp, 
-        is_active !== undefined ? Boolean(is_active) : undefined, 
+        name !== undefined ? (name?.trim() || null) : null,
+        location !== undefined ? (location?.trim() || null) : null,
+        isIpProvided,
+        cleanIp,
+        is_active !== undefined ? Boolean(is_active) : null,
         code
       ]
     );
