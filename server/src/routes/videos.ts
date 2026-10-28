@@ -610,7 +610,18 @@ router.get('/stream/:id/renew', async (req: Request, res: Response) => {
       });
     }
 
-    const newUrl = generateSignedStreamUrl(videoId, 3600);
+    const origIatStr = req.query.orig_iat as string;
+    const now = Math.floor(Date.now() / 1000);
+    const origIat = origIatStr ? parseInt(origIatStr, 10) : (parseInt(expires, 10) - 3600);
+
+    if (now - origIat > 24 * 3600) {
+      return res.status(403).json({
+        success: false,
+        message: 'Maximum streaming session lifetime exceeded (24 hours). Please re-scan barcode to start a fresh session.'
+      });
+    }
+
+    const newUrl = generateSignedStreamUrl(videoId, 3600, origIat);
     return res.json({ success: true, stream_url: newUrl });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to renew stream token.' });
@@ -685,12 +696,31 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
     const range = req.headers.range;
 
     if (range) {
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-      const chunkSize = end - start + 1;
+      const match = range.match(/^bytes=(\d*)-(\d*)$/);
+      if (!match) {
+        res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+        return res.end();
+      }
 
+      const start = match[1] ? parseInt(match[1], 10) : 0;
+      const end = match[2] ? parseInt(match[2], 10) : fileSize - 1;
+
+      if (isNaN(start) || isNaN(end) || start >= fileSize || start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+        return res.end();
+      }
+
+      const chunkSize = end - start + 1;
       const file = fs.createReadStream(filePath, { start, end });
+      file.on('error', (streamErr) => {
+        console.error('File stream error:', streamErr);
+        if (!res.headersSent) {
+          res.status(500).send('Streaming error');
+        } else {
+          res.destroy();
+        }
+      });
+
       const head = {
         'Content-Range': `bytes ${start}-${end}/${fileSize}`,
         'Accept-Ranges': 'bytes',
@@ -707,7 +737,16 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
         'Accept-Ranges': 'bytes',
       };
       res.writeHead(200, head);
-      fs.createReadStream(filePath).pipe(res);
+      const file = fs.createReadStream(filePath);
+      file.on('error', (streamErr) => {
+        console.error('File stream error:', streamErr);
+        if (!res.headersSent) {
+          res.status(500).send('Streaming error');
+        } else {
+          res.destroy();
+        }
+      });
+      file.pipe(res);
     }
   } catch (error) {
     console.error('Media stream error:', error);

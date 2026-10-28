@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import { STREAM_SECRET } from '../config';
 
+export const MAX_STREAM_LIFETIME = 24 * 3600; // Maximum session lifetime: 24 hours
+
 /**
  * Generate HMAC SHA-256 signature for a specific video ID and expiry timestamp
  */
@@ -12,13 +14,19 @@ export function signMediaToken(videoId: number, expires: number): string {
 }
 
 /**
- * Generate signed stream URL with query parameters ?token=...&expires=...
+ * Generate signed stream URL with query parameters ?token=...&expires=...&orig_iat=...
  * Default expiration: 1 hour (3600 seconds)
  */
-export function generateSignedStreamUrl(videoId: number, expiresInSeconds: number = 3600): string {
-  const expires = Math.floor(Date.now() / 1000) + expiresInSeconds;
+export function generateSignedStreamUrl(
+  videoId: number,
+  expiresInSeconds: number = 3600,
+  origIat?: number
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const expires = now + expiresInSeconds;
+  const originalIat = origIat || now;
   const token = signMediaToken(videoId, expires);
-  return `/api/videos/stream/${videoId}?token=${token}&expires=${expires}`;
+  return `/api/videos/stream/${videoId}?token=${token}&expires=${expires}&orig_iat=${originalIat}`;
 }
 
 /**
