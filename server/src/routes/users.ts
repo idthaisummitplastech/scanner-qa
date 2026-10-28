@@ -342,6 +342,8 @@ router.put('/:id', async (req: Request, res: Response) => {
     const cleanEmployeeId = employee_id !== undefined ? (employee_id ? employee_id.trim() : null) : undefined;
     const cleanAssignedComputer = assigned_computer_code !== undefined ? (assigned_computer_code ? assigned_computer_code.trim().toUpperCase() : null) : undefined;
     const cleanUsername = username ? username.trim().toLowerCase().replace(/\s+/g, '') : undefined;
+    const isEmailProvided = email !== undefined;
+    const cleanEmail = isEmailProvided ? (email && email.trim() ? email.trim().toLowerCase() : null) : undefined;
 
     // Check duplicate username if being updated
     if (cleanUsername) {
@@ -351,6 +353,17 @@ router.put('/:id', async (req: Request, res: Response) => {
       );
       if (dupUser.rows.length > 0) {
         return res.status(400).json({ success: false, message: `Username '${cleanUsername}' is already taken.` });
+      }
+    }
+
+    // Check duplicate email if being updated
+    if (cleanEmail) {
+      const dupEmail = await pool.query(
+        `SELECT id FROM users WHERE email = $1 AND id != $2 LIMIT 1`,
+        [cleanEmail, userId]
+      );
+      if (dupEmail.rows.length > 0) {
+        return res.status(400).json({ success: false, message: `Email '${cleanEmail}' is already registered.` });
       }
     }
 
@@ -368,18 +381,19 @@ router.put('/:id', async (req: Request, res: Response) => {
     const result = await pool.query(
       `UPDATE users 
        SET username = COALESCE($1, username),
-           email = COALESCE($2, email), 
-           name = COALESCE($3, name), 
-           role = $4,
-           employee_id = CASE WHEN $5::text IS NOT NULL THEN $6 ELSE employee_id END,
-           assigned_computer_code = CASE WHEN $7::text IS NOT NULL THEN $8 ELSE assigned_computer_code END,
-           plant = COALESCE($9, plant),
+           email = CASE WHEN $2::boolean THEN $3 ELSE email END,
+           name = COALESCE($4, name), 
+           role = $5,
+           employee_id = CASE WHEN $6::text IS NOT NULL THEN $7 ELSE employee_id END,
+           assigned_computer_code = CASE WHEN $8::text IS NOT NULL THEN $9 ELSE assigned_computer_code END,
+           plant = COALESCE($10, plant),
            updated_at = NOW()
-       WHERE id = $10
+       WHERE id = $11
        RETURNING id, username, email, name, role, employee_id, assigned_computer_code, plant, mfa_enabled, updated_at`,
       [
         cleanUsername,
-        email?.trim(), 
+        isEmailProvided,
+        cleanEmail || null,
         name?.trim(), 
         cleanRole,
         cleanEmployeeId !== undefined ? 'SET' : null,
