@@ -22,11 +22,40 @@ export function getJwtSecret(): string {
   return secret;
 }
 
+/**
+ * Retrieve and validate the STREAM_SECRET environment variable.
+ * In production mode (NODE_ENV === 'production'):
+ * - STREAM_SECRET must be set and non-empty.
+ * - STREAM_SECRET must be distinct from JWT_SECRET (defense in depth).
+ * If invalid, terminates immediately with process.exit(1).
+ */
+export function getStreamSecret(jwtSecret: string): string {
+  const secret = process.env.STREAM_SECRET?.trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!secret) {
+      console.error('FATAL ERROR: STREAM_SECRET environment variable is missing or empty in production mode.');
+      console.error('Please configure a strong, random STREAM_SECRET in server/.env distinct from JWT_SECRET before starting.');
+      process.exit(1);
+      return '';
+    }
+    if (secret === jwtSecret) {
+      console.error('FATAL ERROR: STREAM_SECRET must be different from JWT_SECRET in production mode.');
+      process.exit(1);
+      return '';
+    }
+    return secret;
+  }
+  return secret || (process.env.NODE_ENV === 'test' ? 'test-stream-secret-key-for-unit-testing-distinct' : 'system-qgate-dev-stream-secret-distinct-key-2026');
+}
+
 // Centralized JWT_SECRET
 export const JWT_SECRET: string =
   process.env.NODE_ENV === 'test'
     ? (process.env.JWT_SECRET?.trim() || 'test-jwt-secret-key-for-unit-testing')
     : getJwtSecret();
 
-// Centralized STREAM_SECRET (defaults to JWT_SECRET if not explicitly configured)
-export const STREAM_SECRET: string = process.env.STREAM_SECRET?.trim() || JWT_SECRET;
+// Centralized STREAM_SECRET
+export const STREAM_SECRET: string =
+  process.env.NODE_ENV === 'test'
+    ? (process.env.STREAM_SECRET?.trim() || 'test-stream-secret-key-for-unit-testing-distinct')
+    : getStreamSecret(JWT_SECRET);

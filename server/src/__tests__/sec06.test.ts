@@ -18,12 +18,11 @@ vi.mock('../db', () => {
 
 import { pool, UPLOAD_DIR } from '../db';
 import videosRouter from '../routes/videos';
+import { STREAM_SECRET } from '../config';
 
 const app = express();
 app.use(express.json());
 app.use('/api/videos', videosRouter);
-
-const STREAM_SECRET = process.env.STREAM_SECRET || process.env.JWT_SECRET || 'system-qgate-enterprise-super-secret-key-2026-secure';
 
 function createToken(videoId: number, expiresInSeconds: number): { token: string; expires: number } {
   const expires = Math.floor(Date.now() / 1000) + expiresInSeconds;
