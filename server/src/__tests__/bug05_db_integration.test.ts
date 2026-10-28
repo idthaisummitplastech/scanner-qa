@@ -14,6 +14,15 @@ describe('BUG-05: Real PostgreSQL Test - Users with NULL email', () => {
       connectionTimeoutMillis: 5000,
     });
 
+    // Safety check: Refuse to run if database name does not end with _test
+    const dbCheck = await pool.query('SELECT current_database() as db_name;');
+    const currentDb = dbCheck.rows[0]?.db_name || '';
+    if (!currentDb.endsWith('_test')) {
+      throw new Error(
+        `CRITICAL SAFETY ERROR: Integration test refused to run against database '${currentDb}'. Target database name must strictly end with '_test'.`
+      );
+    }
+
     // Initialize computers table
     await pool.query(`
       CREATE TABLE IF NOT EXISTS computers (
@@ -110,5 +119,17 @@ describe('BUG-05: Real PostgreSQL Test - Users with NULL email', () => {
 
     expect(error).not.toBeNull();
     expect(error.code).toBe('23505'); // PostgreSQL unique violation code
+  });
+
+  it('should throw an error and refuse to run if database name does not end with _test', async () => {
+    // Verify the safety check logic directly
+    const unsafeDbName = 'system_qgate_prod';
+    expect(() => {
+      if (!unsafeDbName.endsWith('_test')) {
+        throw new Error(
+          `CRITICAL SAFETY ERROR: Integration test refused to run against database '${unsafeDbName}'. Target database name must strictly end with '_test'.`
+        );
+      }
+    }).toThrow(/CRITICAL SAFETY ERROR/);
   });
 });

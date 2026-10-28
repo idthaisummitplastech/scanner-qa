@@ -340,7 +340,8 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
 
     if (isSpecificComputer) {
       // Single computer filtered -> 1 sheet named after that computer
-      const sheetName = (req.query.computer_code as string).substring(0, 31).replace(/[\\/\?\*\[\]]/g, '_');
+      const cleanComputerCode = (req.query.computer_code as string).replace(/[\\/\?\*\[\]:]/g, '_').trim();
+      const sheetName = cleanComputerCode.substring(0, 31) || 'Workstation_Export';
       const ws = workbook.addWorksheet(sheetName);
       applyTableStyles(ws, req.query.computer_code as string, rows);
     } else {
