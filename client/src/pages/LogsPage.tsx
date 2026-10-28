@@ -214,7 +214,8 @@ export const LogsPage: React.FC = () => {
     try {
       const params = new URLSearchParams();
       params.append('page', '1');
-      params.append('limit', '500');
+      params.append('limit', '10000');
+      params.append('export', 'true');
 
       if (todayOnly) {
         params.append('today_only', 'true');
@@ -238,6 +239,7 @@ export const LogsPage: React.FC = () => {
       const res = await apiRequest<{
         success: boolean;
         data: ScanLog[];
+        pagination?: { total_records: number };
       }>(`/logs?${params.toString()}`);
 
       if (!res.success || !res.data) {
@@ -260,7 +262,8 @@ export const LogsPage: React.FC = () => {
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
       const filterInfo = selectedComputer === 'ALL' ? 'All Workstations' : `Workstation: ${selectedComputer}`;
-      doc.text(`Exported At: ${new Date().toLocaleString('en-US')} | Filter: ${filterInfo} | Total: ${rowsData.length} Scans`, 14, 32);
+      const totalCount = (res as any).pagination?.total_records ?? rowsData.length;
+      doc.text(`Exported At: ${new Date().toLocaleString('en-US')} | Filter: ${filterInfo} | Total: ${totalCount} Scans`, 14, 32);
 
       // AutoTable
       autoTable(doc, {

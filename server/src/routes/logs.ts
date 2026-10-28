@@ -86,7 +86,8 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
 
     const { whereClause, params } = buildLogFilter(effectiveQuery);
     const page = Math.max(1, parseInt(effectiveQuery.page as string, 10) || 1);
-    const limit = Math.min(100, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 25));
+    const maxLimit = effectiveQuery.export === 'true' ? 10000 : 100;
+    const limit = Math.min(maxLimit, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 25));
     const offset = (page - 1) * limit;
 
     const countQuery = `
