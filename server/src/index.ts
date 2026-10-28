@@ -19,6 +19,18 @@ dotenv.config({ path: path.join(process.cwd(), "server/.env") });
 const app = express();
 const PORT = process.env.PORT || 3010;
 
+// Configurable trust proxy (default: disabled)
+const trustProxyEnv = process.env.TRUST_PROXY;
+if (trustProxyEnv && trustProxyEnv !== 'false' && trustProxyEnv !== '0') {
+  if (trustProxyEnv === 'true') {
+    app.set('trust proxy', true);
+  } else if (!isNaN(Number(trustProxyEnv))) {
+    app.set('trust proxy', Number(trustProxyEnv));
+  } else {
+    app.set('trust proxy', trustProxyEnv);
+  }
+}
+
 // Enable CORS for development and production
 app.use(
   cors({

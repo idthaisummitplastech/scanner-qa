@@ -3,24 +3,33 @@ import { pool } from '../db';
 
 const router = Router();
 
-// Helper to extract clean client IP
-export function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  let ip = '';
-  if (typeof forwarded === 'string') {
-    ip = forwarded.split(',')[0].trim();
-  } else {
-    ip = req.socket.remoteAddress || '127.0.0.1';
-  }
-
-  // Normalize IPv6 mapped IPv4 and localhost
+// Helper to normalize IPv6-mapped IPv4 and localhost
+export function normalizeIp(rawIp: string): string {
+  let ip = (rawIp || '').trim();
   if (ip.startsWith('::ffff:')) {
-    ip = ip.replace('::ffff:', '');
+    ip = ip.substring(7);
   }
   if (ip === '::1') {
     ip = '127.0.0.1';
   }
   return ip;
+}
+
+// Helper to extract clean client IP
+export function getClientIp(req: Request): string {
+  const isTrustProxy = Boolean(req.app?.get('trust proxy')) ||
+    Boolean(process.env.TRUST_PROXY && process.env.TRUST_PROXY !== 'false' && process.env.TRUST_PROXY !== '0');
+
+  let rawIp = '';
+  if (isTrustProxy) {
+    // When trust proxy is active, Express parses X-Forwarded-For into req.ip safely
+    rawIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
+  } else {
+    // When trust proxy is inactive (default), completely ignore X-Forwarded-For
+    rawIp = req.socket.remoteAddress || '127.0.0.1';
+  }
+
+  return normalizeIp(rawIp);
 }
 
 // 0. Auto-detect station based on client IP
@@ -94,7 +103,6 @@ router.post('/', async (req: Request, res: Response) => {
        ON CONFLICT (computer_code) 
        DO UPDATE SET 
          last_seen_at = NOW(),
-         ip_address = EXCLUDED.ip_address,
          name = CASE WHEN computers.name = computers.computer_code THEN EXCLUDED.name ELSE computers.name END`,
       [cleanCompCode, cleanCompName, clientIp]
     );
@@ -195,17 +203,27 @@ router.post('/register-computer', async (req: Request, res: Response) => {
     const cleanName = (name || cleanCode).trim();
     const clientIp = getClientIp(req);
 
+    const cleanLocation = location ? location.trim() : null;
+
     await pool.query(
       `INSERT INTO computers (computer_code, name, location, ip_address, is_active, last_seen_at)
        VALUES ($1, $2, $3, $4, true, NOW())
        ON CONFLICT (computer_code)
        DO UPDATE SET
-         name = EXCLUDED.name,
-         location = COALESCE(EXCLUDED.location, computers.location),
-         ip_address = EXCLUDED.ip_address,
+         name = CASE 
+           WHEN computers.name IS NULL OR computers.name = '' OR computers.name = computers.computer_code 
+           THEN EXCLUDED.name 
+           ELSE computers.name 
+         END,
+         location = CASE 
+           WHEN computers.location IS NULL OR computers.location = '' 
+           THEN EXCLUDED.location 
+           ELSE computers.location 
+         END,
+         ip_address = COALESCE(computers.ip_address, EXCLUDED.ip_address),
          last_seen_at = NOW(),
          is_active = true`,
-      [cleanCode, cleanName, location || null, clientIp]
+      [cleanCode, cleanName, cleanLocation, clientIp]
     );
 
     return res.json({
