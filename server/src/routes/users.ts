@@ -394,7 +394,7 @@ router.put('/:id', async (req: Request, res: Response) => {
         cleanUsername,
         isEmailProvided,
         cleanEmail || null,
-        name?.trim(), 
+        name?.trim(),
         cleanRole,
         cleanEmployeeId !== undefined ? 'SET' : null,
         cleanEmployeeId || null,
@@ -434,9 +434,9 @@ router.put('/:id/reset-password', async (req: Request, res: Response) => {
       [passwordHash, userId]
     );
 
-    return res.json({ 
-      success: true, 
-      message: `User password successfully reset to: ${new_password ? 'custom' : 'Itsp@2026'}.` 
+    return res.json({
+      success: true,
+      message: `User password successfully reset to: ${new_password ? 'custom' : 'Itsp@2026'}.`
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Failed to reset user password.' });

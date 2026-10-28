@@ -16,8 +16,8 @@ describe('SEC-07: Centralized JWT_SECRET & STREAM_SECRET config and process.exit
   });
 
   it('should call process.exit(1) with clear error message if JWT_SECRET is empty', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as any);
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { }) as any);
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => { });
 
     // Dynamically import config module
     const { getJwtSecret } = await import('../config');
@@ -38,8 +38,8 @@ describe('SEC-07: Centralized JWT_SECRET & STREAM_SECRET config and process.exit
   });
 
   it('should call process.exit(1) if STREAM_SECRET is missing in production mode', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as any);
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { }) as any);
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => { });
 
     process.env.NODE_ENV = 'production';
     delete process.env.STREAM_SECRET;
@@ -54,8 +54,8 @@ describe('SEC-07: Centralized JWT_SECRET & STREAM_SECRET config and process.exit
   });
 
   it('should call process.exit(1) if STREAM_SECRET equals JWT_SECRET in production mode', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as any);
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { }) as any);
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => { });
 
     process.env.NODE_ENV = 'production';
     process.env.STREAM_SECRET = 'identical-secret-key-shared-12345';
