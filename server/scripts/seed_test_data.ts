@@ -1,4 +1,4 @@
-import { pool } from './db';
+import { pool } from '../src/db';
 
 async function seedData() {
   try {

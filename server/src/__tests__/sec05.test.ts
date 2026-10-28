@@ -13,10 +13,12 @@ vi.mock('../db', () => ({
 
 import { pool } from '../db';
 import authRouter from '../routes/auth';
+import scanRouter from '../routes/scan';
 
 const app = express();
 app.use(express.json());
 app.use('/api/auth', authRouter);
+app.use('/api/scan', scanRouter);
 
 describe('SEC-05: Rate limiting on authentication and TOTP window reduction', () => {
   beforeEach(() => {
@@ -67,5 +69,20 @@ describe('SEC-05: Rate limiting on authentication and TOTP window reduction', ()
 
     expect(rateLimitedRes.status).toBe(429);
     expect(rateLimitedRes.body.message).toMatch(/too many.*attempt|rate limit/i);
+  });
+
+  it('should NOT return 429 for 20 consecutive scans from one IP (loose limiter for factory line)', async () => {
+    (pool.query as any).mockResolvedValue({ rows: [] });
+
+    for (let i = 0; i < 20; i++) {
+      const res = await request(app)
+        .post('/api/scan')
+        .send({
+          barcode: `BARCODE-${i}`,
+          computer_code: 'LINE-01',
+        });
+      // None of the 20 consecutive rapid scans should be blocked by 429
+      expect(res.status).not.toBe(429);
+    }
   });
 });

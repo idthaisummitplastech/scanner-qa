@@ -61,7 +61,7 @@ Sesuaikan konfigurasi koneksi `DATABASE_URL` di dalam `server/.env`.
 - `DATABASE_URL`: URI koneksi PostgreSQL (contoh: `postgresql://user:password@localhost:5432/system_qgate`).
 - `JWT_SECRET`: Secret key JWT untuk otentikasi sesi admin/operator.
 - `UPLOAD_DIR`: Path folder penyimpanan upload media/video (default: `./uploads`).
-- `TRUST_PROXY`: Konfigurasi reverse proxy (`false` / `true` / jumlah hop proxy). Wajib diaktifkan (misal: `TRUST_PROXY=true` atau `1`) jika server berada di belakang reverse proxy (Nginx, Traefik, dsb.) agar deteksi client IP akurat dan aman dari spoofing `X-Forwarded-For`.
+- `TRUST_PROXY`: Konfigurasi reverse proxy (`false` / `true` / jumlah hop proxy). **PENTING:** Rate limiter dan deteksi workstation berbasis IP client. Jika server berada di belakang reverse proxy (Nginx, Traefik, Docker reverse proxy, dll.) dan `TRUST_PROXY` tidak diaktifkan, seluruh stasiun workstation akan terdeteksi berasal dari IP reverse proxy yang sama dan akan **berbagi satu kuota rate limit**, sehingga berisiko memicu HTTP 429 atau kesalahan deteksi stasiun. Pastikan menyetel `TRUST_PROXY=true` (atau `1`) di `.env` jika menggunakan reverse proxy.
 
 ### 3. Instalasi Dependensi
 
