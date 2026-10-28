@@ -9,6 +9,7 @@ export interface AuthUser {
   name: string;
   role: 'admin' | 'operator';
   employee_id?: string;
+  plant?: string;
   assigned_computer_code?: string;
 }
 

@@ -114,7 +114,7 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
     }
 
     const result = await pool.query(
-      `SELECT id, username, email, name, role, employee_id, assigned_computer_code, mfa_enabled, mfa_secret FROM users WHERE id = $1 LIMIT 1`,
+      `SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, mfa_secret FROM users WHERE id = $1 LIMIT 1`,
       [decoded.id]
     );
 
@@ -142,6 +142,7 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
         name: user.name,
         role: user.role,
         employee_id: user.employee_id,
+        plant: user.plant,
         assigned_computer_code: user.assigned_computer_code
       },
       JWT_SECRET,
