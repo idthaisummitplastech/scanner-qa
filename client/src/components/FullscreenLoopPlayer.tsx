@@ -60,6 +60,19 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
   // Native browser fullscreen state
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(Boolean(document.fullscreenElement));
 
+  // Dynamic stream signed URLs map to support seamless token auto-renewal
+  const [signedUrls, setSignedUrls] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    if (videos && videos.length > 0) {
+      const initial: Record<number, string> = {};
+      videos.forEach(v => {
+        if (v.stream_url) initial[v.id] = v.stream_url;
+      });
+      setSignedUrls(initial);
+    }
+  }, [videos]);
+
   // Auto-hide controls state
   const [isControlsVisible, setIsControlsVisible] = useState<boolean>(true);
   const [isPinned, setIsPinned] = useState<boolean>(false);
@@ -393,8 +406,45 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
     }
   };
 
-  const handleVideoError = () => {
+  const renewStreamUrl = useCallback(async (videoId: number): Promise<string | null> => {
+    try {
+      const currentUrl = signedUrls[videoId] || '';
+      const queryIdx = currentUrl.indexOf('?');
+      const queryStr = queryIdx !== -1 ? currentUrl.substring(queryIdx) : '';
+      const res = await fetch(`/api/videos/stream/${videoId}/renew${queryStr}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.stream_url) {
+          setSignedUrls(prev => ({ ...prev, [videoId]: data.stream_url }));
+          return data.stream_url;
+        }
+      }
+    } catch (err) {
+      console.warn('Auto renewal of stream url failed:', err);
+    }
+    return null;
+  }, [signedUrls]);
+
+  // Periodic renewal every 25 minutes while loop is open
+  useEffect(() => {
+    if (!isOpen || !currentItem) return;
+    const interval = setInterval(() => {
+      renewStreamUrl(currentItem.id);
+    }, 25 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [isOpen, currentItem?.id, renewStreamUrl]);
+
+  const handleVideoError = async () => {
     console.error(`Error loading video stream: ${currentItem?.original_name}`);
+    if (currentItem) {
+      const refreshedUrl = await renewStreamUrl(currentItem.id);
+      if (refreshedUrl && videoRef.current) {
+        videoRef.current.load();
+        videoRef.current.play().catch(() => {});
+        return;
+      }
+    }
+
     if (videos.length > 1) {
       setVideoLoadError(`Failed to play video: "${currentItem.original_name}". Switching to next item...`);
       setTimeout(() => {
@@ -406,7 +456,9 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
     }
   };
 
-  const mediaUrl = currentItem ? `/api/videos/stream/${currentItem.id}` : '';
+  const mediaUrl = currentItem
+    ? (signedUrls[currentItem.id] || currentItem.stream_url || `/api/videos/stream/${currentItem.id}`)
+    : '';
 
   // Fit class mapping
   const fitClass = fitMode === 'cover' 

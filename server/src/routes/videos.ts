@@ -2,9 +2,11 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import jwt from 'jsonwebtoken';
 import FileType from 'file-type';
 import { pool, UPLOAD_DIR } from '../db';
 import { requireAuth, requireAdmin } from '../middleware/auth';
+import { generateSignedStreamUrl, verifyStreamToken } from '../utils/signedUrl';
 
 const router = Router();
 
@@ -151,7 +153,7 @@ router.get('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
 
     const videos = videosResult.rows.map(v => ({
       ...v,
-      stream_url: `/api/videos/stream/${v.id}`,
+      stream_url: generateSignedStreamUrl(v.id),
     }));
 
     return res.json({
@@ -444,7 +446,7 @@ router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Respo
           );
           savedMedia.push({
             ...insertRes.rows[0],
-            stream_url: `/api/videos/stream/${insertRes.rows[0].id}`
+            stream_url: generateSignedStreamUrl(insertRes.rows[0].id)
           });
         }
 
@@ -572,10 +574,82 @@ router.put('/folders/:id/reorder', requireAdmin, async (req: Request, res: Respo
   }
 });
 
-// 9. Stream video with HTTP 206 Range requests (Instant preview without download)
+// 9. Renew stream token before expiry
+router.get('/stream/:id/renew', async (req: Request, res: Response) => {
+  try {
+    const videoId = parseInt(req.params.id, 10);
+    if (isNaN(videoId)) {
+      return res.status(400).json({ success: false, message: 'Invalid video ID.' });
+    }
+
+    const token = req.query.token as string;
+    const expires = req.query.expires as string;
+    // Allow up to 300s grace period for continuous looping playback renewal
+    const isTokenValid = verifyStreamToken(videoId, token, expires, 300);
+
+    let isAdminValid = false;
+    const authHeader = req.headers.authorization;
+    const authToken = (authHeader && authHeader.startsWith('Bearer '))
+      ? authHeader.split(' ')[1]
+      : (req.query.auth_token as string);
+
+    if (authToken) {
+      try {
+        const decoded: any = jwt.verify(authToken, process.env.JWT_SECRET || 'system-qgate-enterprise-super-secret-key-2026-secure');
+        if (decoded && decoded.role === 'admin') {
+          isAdminValid = true;
+        }
+      } catch {}
+    }
+
+    if (!isTokenValid && !isAdminValid) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: cannot renew invalid or deeply expired stream token.'
+      });
+    }
+
+    const newUrl = generateSignedStreamUrl(videoId, 3600);
+    return res.json({ success: true, stream_url: newUrl });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to renew stream token.' });
+  }
+});
+
+// 10. Stream video with HTTP 206 Range requests (Instant preview without download)
 router.get('/stream/:id', async (req: Request, res: Response) => {
   try {
     const videoId = parseInt(req.params.id, 10);
+    if (isNaN(videoId)) {
+      return res.status(400).json({ success: false, message: 'Invalid video ID.' });
+    }
+
+    // Verify HMAC-signed token or Admin JWT
+    const token = req.query.token as string;
+    const expires = req.query.expires as string;
+    const isTokenValid = verifyStreamToken(videoId, token, expires);
+
+    let isAdminValid = false;
+    const authHeader = req.headers.authorization;
+    const authToken = (authHeader && authHeader.startsWith('Bearer '))
+      ? authHeader.split(' ')[1]
+      : (req.query.auth_token as string);
+
+    if (authToken) {
+      try {
+        const decoded: any = jwt.verify(authToken, process.env.JWT_SECRET || 'system-qgate-enterprise-super-secret-key-2026-secure');
+        if (decoded && decoded.role === 'admin') {
+          isAdminValid = true;
+        }
+      } catch {}
+    }
+
+    if (!isTokenValid && !isAdminValid) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: streaming requires a valid signed token or administrator session.'
+      });
+    }
     const result = await pool.query(
       `SELECT v.filename, v.mime_type, v.file_size, v.media_type, f.folder_path
        FROM folder_videos v

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { pool } from '../db';
 import { scanLimiter } from '../middleware/rateLimit';
 import { getClientIp, normalizeIp } from '../utils/ip';
+import { generateSignedStreamUrl } from '../utils/signedUrl';
 
 export { getClientIp, normalizeIp };
 
@@ -114,7 +115,7 @@ router.post('/', scanLimiter, async (req: Request, res: Response) => {
       );
       videos = videoResult.rows.map(v => ({
         ...v,
-        stream_url: `/api/videos/stream/${v.id}`,
+        stream_url: generateSignedStreamUrl(v.id),
       }));
     }
 
