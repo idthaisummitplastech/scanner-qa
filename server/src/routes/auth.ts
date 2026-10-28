@@ -6,9 +6,9 @@ import QRCode from 'qrcode';
 import { pool } from '../db';
 import { requireAuth, AuthUser } from '../middleware/auth';
 import { loginLimiter, mfaLimiter } from '../middleware/rateLimit';
+import { JWT_SECRET } from '../config';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'system-qgate-enterprise-super-secret-key-2026-secure';
 
 // Configure TOTP tolerance (window: 1 gives +/- 30 seconds leeway for standard RFC 6238 time drift)
 authenticator.options = {

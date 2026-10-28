@@ -1,9 +1,5 @@
 import crypto from 'crypto';
-
-const STREAM_SECRET =
-  process.env.STREAM_SECRET ||
-  process.env.JWT_SECRET ||
-  'system-qgate-enterprise-super-secret-key-2026-secure';
+import { STREAM_SECRET } from '../config';
 
 /**
  * Generate HMAC SHA-256 signature for a specific video ID and expiry timestamp

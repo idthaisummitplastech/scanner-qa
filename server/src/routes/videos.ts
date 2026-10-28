@@ -7,6 +7,7 @@ import FileType from 'file-type';
 import { pool, UPLOAD_DIR } from '../db';
 import { requireAuth, requireAdmin } from '../middleware/auth';
 import { generateSignedStreamUrl, verifyStreamToken } from '../utils/signedUrl';
+import { JWT_SECRET } from '../config';
 
 const router = Router();
 
@@ -595,7 +596,7 @@ router.get('/stream/:id/renew', async (req: Request, res: Response) => {
 
     if (authToken) {
       try {
-        const decoded: any = jwt.verify(authToken, process.env.JWT_SECRET || 'system-qgate-enterprise-super-secret-key-2026-secure');
+        const decoded: any = jwt.verify(authToken, JWT_SECRET);
         if (decoded && decoded.role === 'admin') {
           isAdminValid = true;
         }
@@ -637,7 +638,7 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
 
     if (authToken) {
       try {
-        const decoded: any = jwt.verify(authToken, process.env.JWT_SECRET || 'system-qgate-enterprise-super-secret-key-2026-secure');
+        const decoded: any = jwt.verify(authToken, JWT_SECRET);
         if (decoded && decoded.role === 'admin') {
           isAdminValid = true;
         }
