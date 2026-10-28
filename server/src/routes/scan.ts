@@ -67,8 +67,19 @@ router.post('/', scanLimiter, async (req: Request, res: Response) => {
     }
 
     const cleanBarcode = barcode.trim();
+    if (cleanBarcode.length > 100) {
+      return res.status(400).json({ success: false, message: 'Barcode exceeds maximum allowed length of 100 characters.' });
+    }
+
     const cleanCompCode = (computer_code || 'DEFAULT-PC').toString().trim().toUpperCase();
+    if (cleanCompCode.length > 50) {
+      return res.status(400).json({ success: false, message: 'Workstation code exceeds maximum allowed length of 50 characters.' });
+    }
+
     const cleanCompName = (computer_name || cleanCompCode).toString().trim();
+    if (cleanCompName.length > 100) {
+      return res.status(400).json({ success: false, message: 'Workstation name exceeds maximum allowed length of 100 characters.' });
+    }
     const clientIp = getClientIp(req);
     const userAgent = req.headers['user-agent'] || '';
 
@@ -176,10 +187,20 @@ router.post('/register-computer', async (req: Request, res: Response) => {
     }
 
     const cleanCode = computer_code.trim().toUpperCase();
-    const cleanName = (name || cleanCode).trim();
-    const clientIp = getClientIp(req);
+    if (cleanCode.length > 50) {
+      return res.status(400).json({ success: false, message: 'Workstation code exceeds maximum allowed length of 50 characters.' });
+    }
 
+    const cleanName = (name || cleanCode).trim();
+    if (cleanName.length > 100) {
+      return res.status(400).json({ success: false, message: 'Workstation name exceeds maximum allowed length of 100 characters.' });
+    }
+
+    const clientIp = getClientIp(req);
     const cleanLocation = location ? location.trim() : null;
+    if (cleanLocation && cleanLocation.length > 100) {
+      return res.status(400).json({ success: false, message: 'Workstation location exceeds maximum allowed length of 100 characters.' });
+    }
 
     await pool.query(
       `INSERT INTO computers (computer_code, name, location, ip_address, is_active, last_seen_at)
