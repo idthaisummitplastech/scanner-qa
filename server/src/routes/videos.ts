@@ -9,7 +9,11 @@ const router = Router();
 
 // Sanitizer for barcode string to ensure safe directory name (prevent path traversal)
 export function sanitizeFolderName(barcode: string): string {
-  return barcode.replace(/[^a-zA-Z0-9_\-\.]/g, '_').trim();
+  return barcode
+    .replace(/\.\.+/g, '_')
+    .replace(/^[\.]+|[\.]+$/g, '')
+    .replace(/[^a-zA-Z0-9_\-\.]/g, '_')
+    .trim();
 }
 
 // Multer storage engine configured dynamically per barcode folder
@@ -170,10 +174,15 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
     const cleanPlant = plant === 'GIIC' ? 'GIIC' : 'KIIC';
     const cleanBarcode = barcode.trim();
     // Validate barcode characters (avoid directory injection)
-    if (/[\/\\:\*\?"<>\|]/.test(cleanBarcode)) {
+    if (
+      /[\/\\:\*\?"<>\|]/.test(cleanBarcode) ||
+      /\.\./.test(cleanBarcode) ||
+      cleanBarcode.startsWith('.') ||
+      cleanBarcode.endsWith('.')
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'Barcode cannot contain prohibited characters (/ \\ : * ? " < > |).'
+        message: 'Barcode cannot contain prohibited characters (/ \\ : * ? " < > |), "..", or start/end with a dot.'
       });
     }
 
@@ -228,8 +237,16 @@ router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
     const newBarcode = barcode && barcode.trim() ? barcode.trim() : oldFolder.barcode;
     const newPlant = plant === 'GIIC' ? 'GIIC' : (plant === 'KIIC' ? 'KIIC' : oldFolder.plant);
 
-    if (/[\/\\:\*\?"<>\|]/.test(newBarcode)) {
-      return res.status(400).json({ success: false, message: 'Barcode contains prohibited characters.' });
+    if (
+      /[\/\\:\*\?"<>\|]/.test(newBarcode) ||
+      /\.\./.test(newBarcode) ||
+      newBarcode.startsWith('.') ||
+      newBarcode.endsWith('.')
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Barcode cannot contain prohibited characters (/ \\ : * ? " < > |), "..", or start/end with a dot.'
+      });
     }
 
     // Check collision if barcode or plant changed
@@ -292,7 +309,7 @@ router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
 router.delete('/folders/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const folderId = parseInt(req.params.id, 10);
-    const existing = await pool.query(`SELECT id, barcode, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
+    const existing = await pool.query(`SELECT id, barcode, plant, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
     if (existing.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Folder not found.' });
     }
@@ -300,9 +317,22 @@ router.delete('/folders/:id', requireAdmin, async (req: Request, res: Response) 
     const folder = existing.rows[0];
 
     // Delete physically from disk
-    if (fs.existsSync(folder.folder_path)) {
+    if (folder.folder_path && fs.existsSync(folder.folder_path)) {
+      const cleanPlant = folder.plant === 'GIIC' ? 'GIIC' : 'KIIC';
+      const resolvedFolderPath = path.resolve(folder.folder_path);
+      const resolvedPlantDir = path.resolve(UPLOAD_DIR, cleanPlant);
+
+      // Validate that folder_path is strictly inside the plant upload directory
+      if (!resolvedFolderPath.startsWith(resolvedPlantDir + path.sep)) {
+        console.error(`Security violation: attempted to delete path outside plant upload directory: ${resolvedFolderPath}`);
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid folder path: path is outside allowed directory boundary.'
+        });
+      }
+
       try {
-        fs.rmSync(folder.folder_path, { recursive: true, force: true });
+        fs.rmSync(resolvedFolderPath, { recursive: true, force: true });
       } catch (rmErr) {
         console.error('Failed to remove physical folder:', rmErr);
       }
