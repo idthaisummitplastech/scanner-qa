@@ -1,3 +1,4 @@
+import { validatePasswordComplexity } from '../utils/password';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -256,8 +257,9 @@ router.put('/change-password', requireAuth, async (req: Request, res: Response) 
       return res.status(400).json({ success: false, message: 'Current password and new password are required.' });
     }
 
-    if (new_password.length < 8) {
-      return res.status(400).json({ success: false, message: 'New password must be at least 8 characters long.' });
+    const complexity = validatePasswordComplexity(new_password);
+    if (!complexity.valid) {
+      return res.status(400).json({ success: false, message: complexity.message });
     }
 
     const userResult = await pool.query(
@@ -273,6 +275,11 @@ router.put('/change-password', requireAuth, async (req: Request, res: Response) 
     const isMatch = await bcrypt.compare(current_password, user.password_hash);
     if (!isMatch) {
       return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
+    }
+
+    const isSame = await bcrypt.compare(new_password, user.password_hash);
+    if (isSame) {
+      return res.status(400).json({ success: false, message: 'New password cannot be the same as the current password. Please choose a different password.' });
     }
 
     const newHash = await bcrypt.hash(new_password, 10);

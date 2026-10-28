@@ -1,3 +1,4 @@
+import { validatePasswordComplexity } from '../utils/password';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import ExcelJS from 'exceljs';
@@ -286,10 +287,11 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Employee ID is required for operator accounts (e.g. 1530.09.26).' });
     }
 
-    // Default password for users is 'Itsp@2026', minimum 8 characters
+    // Default password for users is 'Itsp@2026', must satisfy complexity
     const effectivePassword = password && password.trim() ? password.trim() : 'Itsp@2026';
-    if (effectivePassword.length < 8) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long.' });
+    const complexity1 = validatePasswordComplexity(effectivePassword);
+    if (!complexity1.valid) {
+      return res.status(400).json({ success: false, message: complexity1.message });
     }
 
     // Check duplicate username, email, or employee_id
@@ -423,8 +425,9 @@ router.put('/:id/reset-password', async (req: Request, res: Response) => {
     const { new_password } = req.body;
 
     const effectivePassword = new_password && new_password.trim() ? new_password.trim() : 'Itsp@2026';
-    if (effectivePassword.length < 8) {
-      return res.status(400).json({ success: false, message: 'New password must be at least 8 characters long.' });
+    const complexity2 = validatePasswordComplexity(effectivePassword);
+    if (!complexity2.valid) {
+      return res.status(400).json({ success: false, message: complexity2.message });
     }
 
     const passwordHash = await bcrypt.hash(effectivePassword, 10);
