@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
+import helmet from "helmet";
 import dotenv from "dotenv";
 import path from "path";
 import { initDb, UPLOAD_DIR } from "./db";
@@ -18,6 +19,15 @@ dotenv.config({ path: path.join(process.cwd(), "server/.env") });
 
 const app = express();
 const PORT = process.env.PORT || 3010;
+
+// Security headers via Helmet (hsts: false for HTTP deployment behind IIS)
+app.use(
+  helmet({
+    hsts: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    contentSecurityPolicy: false,
+  })
+);
 
 // Configurable trust proxy (default: disabled)
 const trustProxyEnv = process.env.TRUST_PROXY;
