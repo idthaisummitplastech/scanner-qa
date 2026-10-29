@@ -43,7 +43,7 @@ router.get('/template', async (_req: Request, res: Response) => {
       { header: 'Plant * (KIIC / GIIC)', key: 'plant', width: 20 },
       { header: 'Email (Opsional)', key: 'email', width: 26 },
       { header: 'Assigned PC Line (Opsional)', key: 'assigned_computer_code', width: 26 },
-      { header: 'Password (Opsional - Def: Itsp@2026)', key: 'password', width: 32 }
+      { header: 'Password * (Wajib: Min 8 char, kombinasi Besar, Kecil, Angka, Simbol)', key: 'password', width: 45 }
     ];
 
     const headerRow = sheet.getRow(1);
@@ -65,7 +65,7 @@ router.get('/template', async (_req: Request, res: Response) => {
       plant: 'KIIC',
       email: 'budi@thaisummit.co.id',
       assigned_computer_code: 'PC-LINE-01',
-      password: ''
+      password: 'Budi@2026!'
     });
 
     sheet.addRow({
@@ -76,7 +76,7 @@ router.get('/template', async (_req: Request, res: Response) => {
       plant: 'GIIC',
       email: '',
       assigned_computer_code: '', // Kosong = bebas di semua PC
-      password: ''
+      password: 'Agus#2026$'
     });
 
     sheet.addRow({
@@ -183,7 +183,16 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
       const plant = rawPlant === 'GIIC' ? 'GIIC' : 'KIIC';
       const employee_id = rawEmployeeId || null;
       const username = (rawUsername || employee_id || name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '')).toLowerCase();
-      const password = rawPassword && rawPassword.length >= 8 ? rawPassword : 'Itsp@2026';
+      if (!rawPassword) {
+        errors.push(`Baris ${rowNumber} (${name}): Password wajib diisi.`);
+        return;
+      }
+      const complexity = validatePasswordComplexity(rawPassword);
+      if (!complexity.valid) {
+        errors.push(`Baris ${rowNumber} (${name}): Password tidak memenuhi syarat (${complexity.message}).`);
+        return;
+      }
+      const password = rawPassword;
       const email = rawEmail || null;
 
       let assigned_computer_code: string | null = null;

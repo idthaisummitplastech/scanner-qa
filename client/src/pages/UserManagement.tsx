@@ -1064,7 +1064,7 @@ export const UserManagement: React.FC = () => {
                   <li><strong>Role:</strong> Isi <code>operator</code> atau <code>admin</code>.</li>
                   <li><strong>Plant:</strong> Wajib diisi <code>KIIC</code> atau <code>GIIC</code>.</li>
                   <li><strong>Assigned PC Line:</strong> Opsional. Boleh dikosongkan jika operator tidak dibatasi ke workstation tertentu.</li>
-                  <li><strong>Password:</strong> Opsional. Jika kosong otomatis default: <code>Itsp@2026</code>.</li>
+                  <li><strong>Password:</strong> Wajib diisi (minimal 8 karakter, kombinasi huruf besar, huruf kecil, angka, dan karakter khusus).</li>
                 </ul>
               </div>
 
