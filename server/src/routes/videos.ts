@@ -5,7 +5,7 @@ import fs from 'fs';
 import jwt from 'jsonwebtoken';
 import FileType from 'file-type';
 import { pool, UPLOAD_DIR } from '../db';
-import { requireAuth, requireAdmin } from '../middleware/auth';
+import { requireAdmin } from '../middleware/auth';
 import { generateSignedStreamUrl, verifyStreamToken } from '../utils/signedUrl';
 import { JWT_SECRET } from '../config';
 
@@ -34,14 +34,14 @@ const ALLOWED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
 export function sanitizeFolderName(barcode: string): string {
   return barcode
     .replace(/\.\.+/g, '_')
-    .replace(/^[\.]+|[\.]+$/g, '')
-    .replace(/[^a-zA-Z0-9_\-\.]/g, '_')
+    .replace(/^\.+|\.+$/g, '')
+    .replace(/[^a-zA-Z0-9_.-]/g, '_')
     .trim();
 }
 
 // Multer storage engine configured dynamically per barcode folder
 const storage = multer.diskStorage({
-  destination: (req: any, _file, cb) => {
+  destination: (req: Request & { folder_path?: string }, _file, cb) => {
     if (req.folder_path) {
       if (!fs.existsSync(req.folder_path)) {
         fs.mkdirSync(req.folder_path, { recursive: true });
@@ -64,7 +64,7 @@ const storage = multer.diskStorage({
     const timestamp = Date.now();
     const random = Math.round(Math.random() * 1e4);
     const ext = path.extname(file.originalname).toLowerCase();
-    const baseName = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_\-]/g, '_');
+    const baseName = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
     cb(null, `${timestamp}_${random}_${baseName}${ext}`);
   },
 });
@@ -88,13 +88,6 @@ const upload = multer({
   },
 });
 
-// Helper to detect media type from mime or extension
-function detectMediaType(file: Express.Multer.File): 'video' | 'image' {
-  if (file.mimetype.startsWith('image/')) return 'image';
-  const ext = path.extname(file.originalname).toLowerCase();
-  if (['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'].includes(ext)) return 'image';
-  return 'video';
-}
 
 // 1. Get all barcode folders (with video count and total size, optionally filtered by plant)
 router.get('/folders', requireAdmin, async (req: Request, res: Response) => {
@@ -115,7 +108,7 @@ router.get('/folders', requireAdmin, async (req: Request, res: Response) => {
       FROM barcode_folders f
       LEFT JOIN folder_videos v ON f.id = v.folder_id
     `;
-    const params: any[] = [];
+    const params: unknown[] = [];
     if (plantFilter && (plantFilter === 'KIIC' || plantFilter === 'GIIC')) {
       query += ` WHERE f.plant = $1`;
       params.push(plantFilter);
@@ -162,7 +155,7 @@ router.get('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
       folder: folderResult.rows[0],
       videos,
     });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to retrieve folder data.' });
   }
 });
@@ -179,7 +172,7 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
     const cleanBarcode = barcode.trim();
     // Validate barcode characters (avoid directory injection)
     if (
-      /[\/\\:\*\?"<>\|]/.test(cleanBarcode) ||
+      new RegExp('[/\\\\:*?"<>|]').test(cleanBarcode) ||
       /\.\./.test(cleanBarcode) ||
       cleanBarcode.startsWith('.') ||
       cleanBarcode.endsWith('.')
@@ -242,7 +235,7 @@ router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
     const newPlant = plant === 'GIIC' ? 'GIIC' : (plant === 'KIIC' ? 'KIIC' : oldFolder.plant);
 
     if (
-      /[\/\\:\*\?"<>\|]/.test(newBarcode) ||
+      new RegExp('[/\\\\:*?"<>|]').test(newBarcode) ||
       /\.\./.test(newBarcode) ||
       newBarcode.startsWith('.') ||
       newBarcode.endsWith('.')
@@ -366,16 +359,17 @@ router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Respo
 
     const folder = folderResult.rows[0];
     req.params.barcode = folder.barcode;
-    (req as any).folder_path = folder.folder_path;
+    (req as Request & { folder_path?: string }).folder_path = folder.folder_path;
 
     // Use multer upload middleware - field name 'media' for unified upload
     const uploadMiddleware = upload.array('media');
 
-    uploadMiddleware(req, res, async (err: any) => {
+    uploadMiddleware(req, res, async (err: unknown) => {
       if (err instanceof multer.MulterError) {
         return res.status(400).json({ success: false, message: `Upload error: ${err.message}` });
       } else if (err) {
-        return res.status(400).json({ success: false, message: err.message });
+        const msg = err instanceof Error ? err.message : 'Upload error';
+        return res.status(400).json({ success: false, message: msg });
       }
 
       const files = (req.files as Express.Multer.File[]) || [];
@@ -401,7 +395,7 @@ router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Respo
             // Remove all uploaded files in this batch to prevent orphaned malicious files
             for (const f of files) {
               if (fs.existsSync(f.path)) {
-                try { fs.unlinkSync(f.path); } catch {}
+                try { fs.unlinkSync(f.path); } catch { /* ignore unlink error */ }
               }
             }
             return res.status(400).json({
@@ -436,7 +430,7 @@ router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Respo
           const mediaType = mime.startsWith('image/') ? 'image' : 'video';
           // For images, get custom duration or fallback to default 10s
           const displayDuration = mediaType === 'image'
-            ? (parseInt(durationsMap[file.originalname] as any) || 10)
+            ? (Number(durationsMap[file.originalname]) || 10)
             : null;
 
           const insertRes = await pool.query(
@@ -494,7 +488,7 @@ router.patch('/videos/:id/duration', requireAdmin, async (req: Request, res: Res
     }
 
     return res.json({ success: true, message: `Photo display duration updated to ${duration} seconds.`, item: result.rows[0] });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to update display duration.' });
   }
 });
@@ -529,7 +523,7 @@ router.delete('/videos/:id', requireAdmin, async (req: Request, res: Response) =
     await pool.query(`DELETE FROM folder_videos WHERE id = $1`, [videoId]);
 
     return res.json({ success: true, message: 'Media file successfully deleted.' });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to delete media file.' });
   }
 });
@@ -596,11 +590,11 @@ router.get('/stream/:id/renew', async (req: Request, res: Response) => {
 
     if (authToken) {
       try {
-        const decoded: any = jwt.verify(authToken, JWT_SECRET);
+        const decoded = jwt.verify(authToken, JWT_SECRET) as { role?: string };
         if (decoded && decoded.role === 'admin') {
           isAdminValid = true;
         }
-      } catch {}
+      } catch { /* invalid auth token */ }
     }
 
     if (!isTokenValid && !isAdminValid) {
@@ -623,7 +617,7 @@ router.get('/stream/:id/renew', async (req: Request, res: Response) => {
 
     const newUrl = generateSignedStreamUrl(videoId, 3600, origIat);
     return res.json({ success: true, stream_url: newUrl });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to renew stream token.' });
   }
 });
@@ -649,11 +643,11 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
 
     if (authToken) {
       try {
-        const decoded: any = jwt.verify(authToken, JWT_SECRET);
+        const decoded = jwt.verify(authToken, JWT_SECRET) as { role?: string };
         if (decoded && decoded.role === 'admin') {
           isAdminValid = true;
         }
-      } catch {}
+      } catch { /* invalid auth token */ }
     }
 
     if (!isTokenValid && !isAdminValid) {

@@ -5,6 +5,12 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ['src/__tests__/**'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'warn',
+    },
+  },
+  {
     ignores: ['dist/**', 'node_modules/**', 'uploads/**', 'scripts/**', 'coverage/**']
   }
 );

@@ -1,3 +1,14 @@
+interface UserImportRow {
+  name: string;
+  employee_id: string | null;
+  username: string;
+  role: 'operator' | 'admin';
+  plant: 'KIIC' | 'GIIC';
+  email: string | null;
+  assigned_computer_code: string | null;
+  password: string;
+  rowNumber: number;
+}
 import { validatePasswordComplexity } from '../utils/password';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
@@ -140,7 +151,7 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
     }
 
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(req.file.buffer as any);
+    await workbook.xlsx.load(req.file.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
 
     const sheet = workbook.getWorksheet(1);
     if (!sheet) {
@@ -151,7 +162,7 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
     const computersRes = await pool.query(`SELECT computer_code FROM computers`);
     const validComputers = new Set(computersRes.rows.map(r => r.computer_code.toUpperCase()));
 
-    const rowsToInsert: any[] = [];
+    const rowsToInsert: UserImportRow[] = [];
     const errors: string[] = [];
 
     sheet.eachRow((row, rowNumber) => {
@@ -245,9 +256,10 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
       skipped: skippedCount,
       errors
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Bulk import error:', error);
-    return res.status(500).json({ success: false, message: error.message || 'Gagal memproses file Excel.' });
+    const message = error instanceof Error ? error.message : 'Gagal memproses file Excel.';
+    return res.status(500).json({ success: false, message });
   }
 });
 
@@ -441,7 +453,7 @@ router.put('/:id/reset-password', async (req: Request, res: Response) => {
       success: true,
       message: `User password successfully reset to: ${new_password ? 'custom' : 'Itsp@2026'}.`
     });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to reset user password.' });
   }
 });
@@ -455,7 +467,7 @@ router.put('/:id/reset-mfa', async (req: Request, res: Response) => {
       [userId]
     );
     return res.json({ success: true, message: 'User MFA successfully disabled/reset.' });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to reset user MFA.' });
   }
 });
@@ -476,7 +488,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
     await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
 
     return res.json({ success: true, message: `User '${check.rows[0].username}' successfully deleted.` });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to delete user.' });
   }
 });

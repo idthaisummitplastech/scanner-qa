@@ -1,3 +1,15 @@
+interface LogExportRow {
+  id?: number;
+  computer_code?: string | null;
+  computer_name?: string | null;
+  barcode: string;
+  status: string;
+  videos_count?: number;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  created_at: string | Date;
+  part_name?: string | null;
+}
 import { Router, Request, Response } from 'express';
 import ExcelJS from 'exceljs';
 import { pool } from '../db';
@@ -19,9 +31,9 @@ function getTimestampString(): string {
 }
 
 // Helper to build SQL WHERE clause based on query filters
-function buildLogFilter(query: any) {
+function buildLogFilter(query: Record<string, unknown>) {
   const conditions: string[] = [];
-  const params: any[] = [];
+  const params: unknown[] = [];
   let paramIndex = 1;
 
   // 1. Date filters
@@ -55,10 +67,9 @@ function buildLogFilter(query: any) {
   }
 
   // 4. Search query
-  if (query.search && query.search.trim() !== '') {
+  if (typeof query.search === 'string' && query.search.trim() !== '') {
     conditions.push(`(l.barcode ILIKE $${paramIndex} OR l.computer_name ILIKE $${paramIndex} OR f.part_name ILIKE $${paramIndex})`);
     params.push(`%${query.search.trim()}%`);
-    paramIndex++;
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -121,7 +132,7 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
 
     // Summary stats for quick cards (scoped to workstation if filtered)
     let statsWhere = '';
-    const statsParams: any[] = [];
+    const statsParams: unknown[] = [];
     if (effectiveQuery.computer_code && effectiveQuery.computer_code !== 'ALL') {
       statsWhere = `WHERE computer_code = $1`;
       statsParams.push(effectiveQuery.computer_code);
@@ -206,7 +217,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
     const fileName = `log_quality_${timestamp}.xlsx`;
 
     // Helper to format worksheet columns & styling
-    const applyTableStyles = (worksheet: ExcelJS.Worksheet, title: string, dataRows: any[]) => {
+    const applyTableStyles = (worksheet: ExcelJS.Worksheet, title: string, dataRows: LogExportRow[]) => {
       // Title Block
       worksheet.mergeCells('A1:H1');
       const titleCell = worksheet.getCell('A1');
@@ -340,13 +351,13 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
 
     if (isSpecificComputer) {
       // Single computer filtered -> 1 sheet named after that computer
-      const cleanComputerCode = (req.query.computer_code as string).replace(/[\\/\?\*\[\]:]/g, '_').trim();
+      const cleanComputerCode = (req.query.computer_code as string).replace(new RegExp('[\\\\/?*:\\[\\]]', 'g'), '_').trim();
       const sheetName = cleanComputerCode.substring(0, 31) || 'Workstation_Export';
       const ws = workbook.addWorksheet(sheetName);
       applyTableStyles(ws, req.query.computer_code as string, rows);
     } else {
       // All computers -> Create separate sheets per computer name
-      const computerGroups = new Map<string, any[]>();
+      const computerGroups = new Map<string, LogExportRow[]>();
 
       for (const row of rows) {
         const key = (row.computer_name || row.computer_code || 'UNREGISTERED').trim();
@@ -372,7 +383,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
         for (const [computerName, compRows] of computerGroups.entries()) {
           // Excel sheet names cannot exceed 31 chars and cannot contain: \ / ? * : [ ]
           let cleanSheetName = computerName
-            .replace(/[\\/\?\*\[\]:]/g, '_')
+            .replace(new RegExp('[\\\\/?*:\\[\\]]', 'g'), '_')
             .substring(0, 30);
 
           let counter = 1;

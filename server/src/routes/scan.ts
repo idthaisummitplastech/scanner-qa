@@ -1,3 +1,11 @@
+interface BarcodeFolderRow {
+  id: number;
+  barcode: string;
+  plant: string;
+  part_name?: string;
+  description?: string;
+  created_at: Date | string;
+}
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
 import { scanLimiter } from '../middleware/rateLimit';
@@ -97,7 +105,7 @@ router.post('/', scanLimiter, async (req: Request, res: Response) => {
     // Look up barcode folder (priority to client/workstation plant if specified)
     const clientPlant = (req.body.plant || '').toString().trim().toUpperCase();
     let folderQuery = `SELECT id, barcode, plant, part_name, description, created_at FROM barcode_folders WHERE barcode = $1`;
-    const folderParams: any[] = [cleanBarcode];
+    const folderParams: unknown[] = [cleanBarcode];
     if (clientPlant === 'KIIC' || clientPlant === 'GIIC') {
       folderQuery += ` ORDER BY (plant = $2) DESC, id ASC LIMIT 1`;
       folderParams.push(clientPlant);
@@ -107,14 +115,15 @@ router.post('/', scanLimiter, async (req: Request, res: Response) => {
     const folderResult = await pool.query(folderQuery, folderParams);
 
     let status = 'NOT_FOUND';
-    let folderData: any = null;
-    let videos: any[] = [];
+    let folderData: BarcodeFolderRow | null = null;
+    let videos: Array<Record<string, unknown>> = [];
     let folderId: number | null = null;
 
     if (folderResult.rows.length > 0) {
       status = 'MATCH';
-      folderData = folderResult.rows[0];
-      folderId = folderData.id;
+      const matchedFolder = folderResult.rows[0] as BarcodeFolderRow;
+      folderData = matchedFolder;
+      folderId = matchedFolder.id;
 
       // Get all media (videos & photos) for this folder
       const videoResult = await pool.query(
@@ -173,7 +182,7 @@ router.get('/computers', async (_req: Request, res: Response) => {
        ORDER BY computer_code ASC`
     );
     return res.json({ success: true, computers: result.rows });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to retrieve computer stations.' });
   }
 });

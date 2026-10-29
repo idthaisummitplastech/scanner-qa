@@ -85,11 +85,16 @@ app.get("*", (_req: Request, res: Response, next: NextFunction) => {
 });
 
 // Global error handler
-app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  void _next;
   console.error("Unhandled server error:", err);
-  res.status(err.status || 500).json({
+  const status = typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+    ? (err as { status: number }).status
+    : 500;
+  const message = err instanceof Error ? err.message : "Terjadi kesalahan internal pada server.";
+  res.status(status).json({
     success: false,
-    message: err.message || "Terjadi kesalahan internal pada server.",
+    message,
   });
 });
 

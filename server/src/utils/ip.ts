@@ -17,14 +17,9 @@ export function getClientIp(req: Request): string {
   const isTrustProxy = Boolean(req.app?.get('trust proxy')) ||
     Boolean(process.env.TRUST_PROXY && process.env.TRUST_PROXY !== 'false' && process.env.TRUST_PROXY !== '0');
 
-  let rawIp = '';
-  if (isTrustProxy) {
-    // When trust proxy is active, Express parses X-Forwarded-For into req.ip safely
-    rawIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
-  } else {
-    // When trust proxy is inactive (default), completely ignore X-Forwarded-For
-    rawIp = req.socket.remoteAddress || '127.0.0.1';
-  }
+  const rawIp = isTrustProxy
+    ? (req.ip || req.socket.remoteAddress || '127.0.0.1')
+    : (req.socket.remoteAddress || '127.0.0.1');
 
   return normalizeIp(rawIp);
 }

@@ -26,7 +26,7 @@ app.use((req, _res, next) => {
     try {
       const decoded: any = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
       (req as any).user = decoded;
-    } catch {}
+    } catch { /* ignore */ }
   }
   next();
 });

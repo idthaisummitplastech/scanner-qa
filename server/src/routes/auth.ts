@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { pool } from '../db';
-import { requireAuth, AuthUser } from '../middleware/auth';
+import { requireAuth } from '../middleware/auth';
 import { loginLimiter, mfaLimiter } from '../middleware/rateLimit';
 import { JWT_SECRET } from '../config';
 
@@ -104,9 +104,9 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Temporary token and 6-digit OTP code are required.' });
     }
 
-    let decoded: any;
+    let decoded: { id: number; stage?: string };
     try {
-      decoded = jwt.verify(temp_token, JWT_SECRET);
+      decoded = jwt.verify(temp_token, JWT_SECRET) as { id: number; stage?: string };
       if (decoded.stage !== 'mfa_pending') {
         return res.status(401).json({ success: false, message: 'Invalid authentication token.' });
       }
@@ -244,7 +244,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
     return res.json({ success: true, user: result.rows[0] });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: 'Failed to retrieve user profile information.' });
   }
 });

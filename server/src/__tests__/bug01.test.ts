@@ -51,7 +51,7 @@ describe('BUG-01: Update workstation ip_address nullability and undefined handli
 
     const updateCall = (pool.query as any).mock.calls[0];
     expect(updateCall).toBeDefined();
-    const [sqlText, params] = updateCall;
+    const [sqlText] = updateCall;
 
     // The query must NOT be the old broken query that skips update when param is null:
     // Old: CASE WHEN $3::text IS NOT NULL THEN $3 ELSE ip_address END

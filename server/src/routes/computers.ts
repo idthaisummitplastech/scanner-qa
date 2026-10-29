@@ -139,9 +139,10 @@ router.delete('/:code', async (req: Request, res: Response) => {
     }
 
     return res.json({ success: true, message: `Workstation '${code}' successfully deleted.` });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Delete computer error:', error);
-    return res.status(500).json({ success: false, message: error.message || 'Failed to delete workstation.' });
+    const message = error instanceof Error ? error.message : 'Failed to delete workstation.';
+    return res.status(500).json({ success: false, message });
   }
 });
 
