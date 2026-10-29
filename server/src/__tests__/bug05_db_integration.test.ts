@@ -3,14 +3,14 @@ import { Pool } from 'pg';
 import fs from 'fs';
 import path from 'path';
 
-const TEST_DB_URL = process.env.TEST_DATABASE_URL || 'postgresql://sydit:syditsp@localhost:5432/system_qgate_test';
+const TEST_DB_URL = process.env.TEST_DATABASE_URL;
 
-describe('BUG-05: Real PostgreSQL Test - Users with NULL email', () => {
+describe.skipIf(!process.env.TEST_DATABASE_URL)('BUG-05: Real PostgreSQL Test - Users with NULL email (requires TEST_DATABASE_URL env)', () => {
   let pool: Pool;
 
   beforeAll(async () => {
     pool = new Pool({
-      connectionString: TEST_DB_URL,
+      connectionString: TEST_DB_URL!,
       connectionTimeoutMillis: 5000,
     });
 

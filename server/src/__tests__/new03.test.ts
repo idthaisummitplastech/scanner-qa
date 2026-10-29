@@ -58,10 +58,8 @@ describe('NEW-03: DATABASE_URL validation without hardcoded fallback', () => {
       path.resolve(__dirname, '../db.ts'),
       'utf-8'
     );
-    // Must NOT contain the old hardcoded fallback
-    expect(dbSource).not.toContain('sydit');
-    expect(dbSource).not.toContain('syditsp');
-    expect(dbSource).not.toContain('postgresql://sydit');
+    // Must NOT contain any old hardcoded fallback credentials
+    expect(dbSource).not.toMatch(/postgresql:\/\/[a-z]+:[a-z]+@/i);
     // Must import DATABASE_URL from config
     expect(dbSource).toContain('DATABASE_URL');
     expect(dbSource).toContain('./config');
