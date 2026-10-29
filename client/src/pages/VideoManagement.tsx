@@ -14,17 +14,14 @@ import {
   Trash2, 
   Edit3, 
   X, 
-  Plus, 
   RefreshCw, 
   AlertCircle, 
   CheckCircle2, 
   Search,
   HardDrive,
-  Clock,
   Loader2,
   FolderDown,
   FileCheck,
-  ShieldAlert,
   Timer,
   Eye,
   GripVertical,
@@ -109,8 +106,8 @@ export const VideoManagement: React.FC = () => {
           if (updated) setSelectedFolder(updated);
         }
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load barcode folders.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to load barcode folders.');
     } finally {
       setIsLoading(false);
     }
@@ -122,8 +119,8 @@ export const VideoManagement: React.FC = () => {
       if (res.success) {
         setFolderVideos(res.videos);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load folder media.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to load folder media.');
     }
   };
 
@@ -150,7 +147,7 @@ export const VideoManagement: React.FC = () => {
       return;
     }
 
-    if (/[\/\\:\*\?"<>\|]/.test(cleanBarcode)) {
+    if (new RegExp('[/\\\\:*?"<>|]').test(cleanBarcode)) {
       setErrorMsg('Barcode name cannot contain invalid characters (/ \\ : * ? " < > |).');
       return;
     }
@@ -176,8 +173,8 @@ export const VideoManagement: React.FC = () => {
         await fetchFolders();
         handleSelectFolder(res.folder);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to create barcode folder.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to create barcode folder.');
     }
   };
 
@@ -207,8 +204,8 @@ export const VideoManagement: React.FC = () => {
         await fetchFolders();
         handleSelectFolder(res.folder);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to update barcode folder.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to update barcode folder.');
     }
   };
 
@@ -233,10 +230,10 @@ export const VideoManagement: React.FC = () => {
   const getFileKey = (file: File) => `${file.name}_${file.size}`;
 
   // Helper to recursively extract files from Drag & Drop entries
-  const scanEntry = async (entry: any): Promise<File[]> => {
+  const scanEntry = async (entry: FileSystemEntry): Promise<File[]> => {
     if (entry.isFile) {
       return new Promise((resolve) => {
-        entry.file(
+        (entry as FileSystemFileEntry).file(
           (file: File) => {
             if (isMediaFile(file)) resolve([file]);
             else resolve([]);
@@ -245,10 +242,10 @@ export const VideoManagement: React.FC = () => {
         );
       });
     } else if (entry.isDirectory) {
-      const dirReader = entry.createReader();
-      const readAllEntries = async (): Promise<any[]> => {
-        const entries: any[] = [];
-        let batch: any[] = await new Promise((resolve) => {
+      const dirReader = (entry as FileSystemDirectoryEntry).createReader();
+      const readAllEntries = async (): Promise<FileSystemEntry[]> => {
+        const entries: FileSystemEntry[] = [];
+        let batch: FileSystemEntry[] = await new Promise((resolve) => {
           dirReader.readEntries(resolve, () => resolve([]));
         });
         while (batch.length > 0) {
@@ -301,12 +298,10 @@ export const VideoManagement: React.FC = () => {
       const collectedFiles: File[] = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
-        if ((item as any).webkitGetAsEntry) {
-          const entry = (item as any).webkitGetAsEntry();
-          if (entry) {
-            const files = await scanEntry(entry);
-            collectedFiles.push(...files);
-          }
+        const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+        if (entry) {
+          const files = await scanEntry(entry);
+          collectedFiles.push(...files);
         } else {
           const file = item.getAsFile();
           if (file && isMediaFile(file)) {
@@ -401,8 +396,8 @@ export const VideoManagement: React.FC = () => {
         await fetchFolderVideos(selectedFolder.id);
         await fetchFolders();
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to upload media files.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to upload media files.');
     } finally {
       setIsUploading(false);
     }
@@ -424,8 +419,8 @@ export const VideoManagement: React.FC = () => {
         setEditingDuration(null);
         if (selectedFolder) await fetchFolderVideos(selectedFolder.id);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to update duration.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to update duration.');
     } finally {
       setIsSavingDuration(false);
     }
@@ -447,8 +442,8 @@ export const VideoManagement: React.FC = () => {
       if (res.success) {
         setSuccessMsg('Media playback sequence updated successfully.');
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to update media sequence.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to update media sequence.');
       if (selectedFolder) await fetchFolderVideos(selectedFolder.id);
     } finally {
       setIsReordering(false);
@@ -574,8 +569,8 @@ export const VideoManagement: React.FC = () => {
           }
         }
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to delete.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to delete.');
     } finally {
       setDeleteConfirm({ isOpen: false, type: 'video', id: 0, name: '', isDeleting: false });
     }
@@ -1411,7 +1406,7 @@ export const VideoManagement: React.FC = () => {
               <input
                 type="file"
                 ref={folderInputRef}
-                /* @ts-ignore */
+                /* @ts-expect-error webkitdirectory is a non-standard attribute */
                 webkitdirectory=""
                 directory=""
                 multiple

@@ -1,3 +1,4 @@
+import { User } from '../types';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -30,7 +31,7 @@ export const Login: React.FC = () => {
         mfa_required?: boolean;
         temp_token?: string;
         token?: string;
-        user?: any;
+        user?: User;
         message?: string;
       }>('/auth/login', {
         method: 'POST',
@@ -44,8 +45,8 @@ export const Login: React.FC = () => {
         login(res.token, res.user);
         navigate(res.user.role === 'admin' ? '/dashboard' : '/logs');
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Invalid username or password.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Invalid username or password.');
     } finally {
       setIsLoading(false);
     }
@@ -63,7 +64,7 @@ export const Login: React.FC = () => {
       const res = await apiRequest<{
         success: boolean;
         token: string;
-        user: any;
+        user: User;
       }>('/auth/verify-mfa', {
         method: 'POST',
         body: JSON.stringify({
@@ -76,8 +77,8 @@ export const Login: React.FC = () => {
         login(res.token, res.user);
         navigate(res.user.role === 'admin' ? '/dashboard' : '/logs');
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Invalid MFA verification code.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Invalid MFA verification code.');
     } finally {
       setIsLoading(false);
     }

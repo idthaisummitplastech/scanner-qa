@@ -2,7 +2,16 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { useStation } from '../context/StationContext';
 import { apiRequest, formatBytes } from '../utils/api';
-import { FolderVideo } from '../types';
+import { FolderVideo, BarcodeFolder } from '../types';
+
+interface LocalScanItem {
+  status: 'MATCH' | 'NOT_FOUND';
+  barcode: string;
+  folder?: BarcodeFolder | null;
+  videos: FolderVideo[];
+  message: string;
+  timestamp: string;
+}
 import { VideoModal } from '../components/VideoModal';
 import { FullscreenLoopPlayer } from '../components/FullscreenLoopPlayer';
 import confetti from 'canvas-confetti';
@@ -14,7 +23,6 @@ import {
   CheckCircle2, 
   AlertTriangle, 
   Play, 
-  Eye, 
   RefreshCw, 
   Monitor, 
   Clock, 
@@ -36,19 +44,7 @@ export const PublicScanner: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   // Scan results
-  const [lastScanResult, setLastScanResult] = useState<{
-    status: 'MATCH' | 'NOT_FOUND';
-    barcode: string;
-    folder?: {
-      id: number;
-      barcode: string;
-      part_name?: string;
-      description?: string;
-    };
-    videos: FolderVideo[];
-    message: string;
-    timestamp: string;
-  } | null>(null);
+  const [lastScanResult, setLastScanResult] = useState<LocalScanItem | null>(null);
 
   // Video preview modal state
   const [previewVideo, setPreviewVideo] = useState<FolderVideo | null>(null);
@@ -61,12 +57,12 @@ export const PublicScanner: React.FC = () => {
   const currentPlayingBarcodeRef = useRef<string>('');
 
   // Recent scans local feed
-  const [recentLocalScans, setRecentLocalScans] = useState<any[]>([]);
+  const [recentLocalScans, setRecentLocalScans] = useState<LocalScanItem[]>([]);
 
   // Sound beep on scan
   const playBeep = (isSuccess: boolean) => {
     try {
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const audioCtx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.connect(gain);
@@ -92,7 +88,7 @@ export const PublicScanner: React.FC = () => {
         success: boolean;
         status: 'MATCH' | 'NOT_FOUND';
         barcode: string;
-        folder: any;
+        folder: BarcodeFolder | null;
         videos: FolderVideo[];
         message: string;
         timestamp: string;
@@ -134,13 +130,13 @@ export const PublicScanner: React.FC = () => {
         currentPlayingBarcodeRef.current = res.barcode;
         setIsFullscreenLoopOpen(true);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       playBeep(false);
       setLastScanResult({
         status: 'NOT_FOUND',
         barcode: clean,
         videos: [],
-        message: err.message || 'Failed to process barcode scan.',
+        message: (err instanceof Error ? err.message : String(err)) || 'Failed to process barcode scan.',
         timestamp: new Date().toISOString(),
       });
     } finally {
@@ -215,7 +211,7 @@ export const PublicScanner: React.FC = () => {
         return { width: 320, height: 190 };
       };
 
-      const config: any = {
+      const config = {
         fps: 20,
         qrbox: getQrBox(),
         aspectRatio: 1.333333,
@@ -339,10 +335,6 @@ export const PublicScanner: React.FC = () => {
     }
   };
 
-  const handleOpenVideo = (video: FolderVideo) => {
-    setPreviewVideo(video);
-    setIsModalOpen(true);
-  };
 
   return (
     <div className="min-h-[calc(100vh-4rem)] p-4 sm:p-6 max-w-7xl mx-auto space-y-6">

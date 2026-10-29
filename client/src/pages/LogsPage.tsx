@@ -4,18 +4,13 @@ import autoTable from 'jspdf-autotable';
 import { apiRequest, getToken } from '../utils/api';
 import { ScanLog, Computer } from '../types';
 import { 
-  FileSpreadsheet, 
   Calendar, 
-  Monitor, 
   Filter, 
   RotateCcw, 
   Download, 
   Search, 
   ChevronLeft, 
   ChevronRight, 
-  Clock, 
-  CheckCircle2, 
-  AlertTriangle,
   Loader2,
   Info,
   FileText,
@@ -201,8 +196,8 @@ export const LogsPage: React.FC = () => {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-    } catch (err: any) {
-      alert(err.message || 'Failed to export logs.');
+    } catch (err: unknown) {
+      alert((err instanceof Error ? err.message : String(err)) || 'Failed to export logs.');
     } finally {
       setIsExporting(false);
     }
@@ -262,7 +257,7 @@ export const LogsPage: React.FC = () => {
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
       const filterInfo = selectedComputer === 'ALL' ? 'All Workstations' : `Workstation: ${selectedComputer}`;
-      const totalCount = (res as any).pagination?.total_records ?? rowsData.length;
+      const totalCount = res.pagination?.total_records ?? rowsData.length;
       doc.text(`Exported At: ${new Date().toLocaleString('en-US')} | Filter: ${filterInfo} | Total: ${totalCount} Scans`, 14, 32);
 
       // AutoTable
@@ -297,8 +292,8 @@ export const LogsPage: React.FC = () => {
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       doc.save(`log_quality_${timestamp}.pdf`);
-    } catch (err: any) {
-      alert(err.message || 'Failed to export logs to PDF.');
+    } catch (err: unknown) {
+      alert((err instanceof Error ? err.message : String(err)) || 'Failed to export logs to PDF.');
     } finally {
       setIsExportingPdf(false);
     }

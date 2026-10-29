@@ -15,11 +15,7 @@ import {
   AlertCircle, 
   CheckCircle2, 
   RefreshCw,
-  Lock,
-  Mail,
-  Shield,
   Monitor,
-  BadgeCheck,
   FileDown,
   FileUp,
   FileSpreadsheet,
@@ -97,8 +93,8 @@ export const UserManagement: React.FC = () => {
       if (res.success) {
         setUsers(res.users);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load user list.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to load user list.');
     } finally {
       setIsLoading(false);
     }
@@ -141,8 +137,8 @@ export const UserManagement: React.FC = () => {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal mengunduh template.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Gagal mengunduh template.');
     } finally {
       setIsDownloadingTemplate(false);
     }
@@ -185,8 +181,8 @@ export const UserManagement: React.FC = () => {
         setSuccessMsg(res.message);
         fetchUsers();
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Gagal mengimpor file Excel.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Gagal mengimpor file Excel.');
     } finally {
       setIsUploadingBulk(false);
     }
@@ -255,8 +251,8 @@ export const UserManagement: React.FC = () => {
         setIsAddModalOpen(false);
         fetchUsers();
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to add new user.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to add new user.');
     }
   };
 
@@ -295,8 +291,8 @@ export const UserManagement: React.FC = () => {
         setIsEditModalOpen(false);
         fetchUsers();
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to update user.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to update user.');
     }
   };
 
@@ -325,8 +321,8 @@ export const UserManagement: React.FC = () => {
         setNewPassword('Itsp@2026');
         setSelectedUser(null);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to reset password.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to reset password.');
     }
   };
 
@@ -376,8 +372,8 @@ export const UserManagement: React.FC = () => {
         }
       }
       setConfirmAction({ isOpen: false, type: 'delete', user: null, isLoading: false });
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to process user action.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to process user action.');
       setConfirmAction((prev) => ({ ...prev, isLoading: false }));
     }
   };
@@ -645,7 +641,7 @@ export const UserManagement: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Account Role *</label>
                 <select
                   value={role}
-                  onChange={(e) => setRole(e.target.value as any)}
+                  onChange={(e) => setRole(e.target.value as 'operator' | 'admin')}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
                 >
                   <option value="operator">Operator (Line Inspection - Scoped to Assigned PC)</option>
@@ -834,7 +830,7 @@ export const UserManagement: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Account Role *</label>
                 <select
                   value={editRole}
-                  onChange={(e) => setEditRole(e.target.value as any)}
+                  onChange={(e) => setEditRole(e.target.value as 'operator' | 'admin')}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
                 >
                   <option value="operator">Operator (Line Inspection - Scoped to Assigned PC)</option>

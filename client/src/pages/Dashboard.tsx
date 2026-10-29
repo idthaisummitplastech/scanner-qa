@@ -4,10 +4,7 @@ import { apiRequest, formatBytes } from '../utils/api';
 import { DashboardStats } from '../types';
 import { 
   Scan, 
-  CheckCircle2, 
-  AlertTriangle, 
   Folder, 
-  FileVideo, 
   HardDrive, 
   Monitor, 
   FileSpreadsheet, 

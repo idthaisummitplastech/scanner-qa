@@ -3,7 +3,6 @@ import { ShieldCheck, ShieldAlert, X, Copy, Check, Loader2 } from 'lucide-react'
 import { apiRequest } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { ConfirmModal } from './ConfirmModal';
-import { User } from '../types';
 
 interface MfaModalProps {
   isOpen: boolean;
@@ -41,8 +40,8 @@ export const MfaModal: React.FC<MfaModalProps> = ({ isOpen, onClose }) => {
         setQrCodeUrl(res.qr_code);
         setSecretKey(res.secret);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load MFA QR Code configuration.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to load MFA QR Code configuration.');
     } finally {
       setLoading(false);
     }
@@ -75,8 +74,8 @@ export const MfaModal: React.FC<MfaModalProps> = ({ isOpen, onClose }) => {
         await refreshUser();
         setTimeout(() => onClose(), 1500);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Invalid verification code.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Invalid verification code.');
     } finally {
       setLoading(false);
     }
@@ -94,8 +93,8 @@ export const MfaModal: React.FC<MfaModalProps> = ({ isOpen, onClose }) => {
         setIsDisableConfirmOpen(false);
         setTimeout(() => onClose(), 1500);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to disable MFA.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to disable MFA.');
     } finally {
       setLoading(false);
     }

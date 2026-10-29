@@ -72,8 +72,8 @@ export const ComputerManagement: React.FC = () => {
           setCurrentClientIp(res.current_client_ip);
         }
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load computer workstations.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to load computer workstations.');
     } finally {
       setIsLoading(false);
     }
@@ -109,8 +109,8 @@ export const ComputerManagement: React.FC = () => {
         await fetchComputers();
         await detectStationByIp();
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to add workstation.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to add workstation.');
     }
   };
 
@@ -138,8 +138,8 @@ export const ComputerManagement: React.FC = () => {
         await fetchComputers();
         await detectStationByIp();
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to update workstation.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to update workstation.');
     }
   };
 
@@ -168,8 +168,8 @@ export const ComputerManagement: React.FC = () => {
         await detectStationByIp();
         setDeleteConfirm({ isOpen: false, comp: null, isLoading: false, error: undefined });
       }
-    } catch (err: any) {
-      setDeleteConfirm((prev) => ({ ...prev, isLoading: false, error: err.message || 'Failed to delete workstation.' }));
+    } catch (err: unknown) {
+      setDeleteConfirm((prev) => ({ ...prev, isLoading: false, error: err instanceof Error ? err.message : 'Failed to delete workstation.' }));
     }
   };
 

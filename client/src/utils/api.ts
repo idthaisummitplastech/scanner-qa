@@ -12,7 +12,7 @@ export function removeToken() {
   localStorage.removeItem('qgate_token');
 }
 
-export async function apiRequest<T = any>(
+export async function apiRequest<T = unknown>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {

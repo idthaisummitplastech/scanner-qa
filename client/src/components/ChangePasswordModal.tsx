@@ -62,8 +62,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
           handleReset();
         }, 1500);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to update password.');
+    } catch (err: unknown) {
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to update password.');
     } finally {
       setIsLoading(false);
     }

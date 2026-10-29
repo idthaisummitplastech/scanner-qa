@@ -80,12 +80,12 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
 
   // Photo countdown state
   const [photoCountdown, setPhotoCountdown] = useState<number>(0);
-  const photoTimerRef = useRef<any>(null);
-  const photoIntervalRef = useRef<any>(null);
+  const photoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const photoIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const controlsTimeoutRef = useRef<any>(null);
-  const toastTimeoutRef = useRef<any>(null);
+  const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Show a temporary HUD toast on mode switch
   const showToast = useCallback((msg: string) => {
@@ -151,8 +151,10 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
     photoIntervalRef.current = setInterval(() => {
       setPhotoCountdown(prev => {
         if (prev <= 1) {
-          clearInterval(photoIntervalRef.current);
-          photoIntervalRef.current = null;
+          if (photoIntervalRef.current) {
+            clearInterval(photoIntervalRef.current);
+            photoIntervalRef.current = null;
+          }
           return 0;
         }
         return prev - 1;
@@ -193,7 +195,7 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
         video.muted = isMuted;
         await video.play();
         setIsPlaying(true);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.warn('Autoplay with sound restricted by browser, fallback to muted autoplay:', err);
         setHasAutoplayFailedWithSound(true);
         setIsMuted(true);
