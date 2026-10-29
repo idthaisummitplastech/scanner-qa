@@ -11,6 +11,7 @@ export interface AuthUser {
   employee_id?: string;
   plant?: string;
   assigned_computer_code?: string;
+  must_change_password?: boolean;
 }
 
 declare global {
@@ -33,6 +34,23 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as AuthUser;
     req.user = decoded;
+
+    if (decoded.must_change_password) {
+      const fullPath = (req.originalUrl || (req.baseUrl || '') + (req.path || '')).split('?')[0];
+      const isAllowed =
+        fullPath.endsWith('/change-password') ||
+        fullPath.endsWith('/logout') ||
+        fullPath.endsWith('/me');
+
+      if (!isAllowed) {
+        return res.status(403).json({
+          success: false,
+          code: 'must_change_password',
+          message: 'Password change required before accessing other resources. Please update your password.',
+        });
+      }
+    }
+
     next();
   } catch {
     return res.status(401).json({ success: false, message: 'Session expired or invalid token. Please sign in again.' });

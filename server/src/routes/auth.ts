@@ -26,7 +26,7 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     }
 
     const result = await pool.query(
-      `SELECT id, username, email, name, password_hash, role, employee_id, plant, assigned_computer_code, mfa_enabled, mfa_secret 
+      `SELECT id, username, email, name, password_hash, role, employee_id, plant, assigned_computer_code, mfa_enabled, mfa_secret, must_change_password 
        FROM users 
        WHERE username = $1 OR email = $1 OR employee_id = $1 LIMIT 1`,
       [username.trim()]
@@ -68,7 +68,8 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
         role: user.role,
         employee_id: user.employee_id,
         plant: user.plant,
-        assigned_computer_code: user.assigned_computer_code
+        assigned_computer_code: user.assigned_computer_code,
+        must_change_password: !!user.must_change_password
       },
       JWT_SECRET,
       { expiresIn: '12h' }
@@ -87,7 +88,8 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
         employee_id: user.employee_id,
         plant: user.plant,
         assigned_computer_code: user.assigned_computer_code,
-        mfa_enabled: user.mfa_enabled
+        mfa_enabled: user.mfa_enabled,
+        must_change_password: !!user.must_change_password
       }
     });
   } catch (error) {
@@ -115,7 +117,7 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
     }
 
     const result = await pool.query(
-      `SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, mfa_secret FROM users WHERE id = $1 LIMIT 1`,
+      `SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, mfa_secret, must_change_password FROM users WHERE id = $1 LIMIT 1`,
       [decoded.id]
     );
 
@@ -144,7 +146,8 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
         role: user.role,
         employee_id: user.employee_id,
         plant: user.plant,
-        assigned_computer_code: user.assigned_computer_code
+        assigned_computer_code: user.assigned_computer_code,
+        must_change_password: !!user.must_change_password
       },
       JWT_SECRET,
       { expiresIn: '12h' }
@@ -162,7 +165,8 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
         employee_id: user.employee_id,
         plant: user.plant,
         assigned_computer_code: user.assigned_computer_code,
-        mfa_enabled: user.mfa_enabled
+        mfa_enabled: user.mfa_enabled,
+        must_change_password: !!user.must_change_password
       }
     });
   } catch (error) {
@@ -237,7 +241,7 @@ router.post('/mfa-disable', requireAuth, async (req: Request, res: Response) => 
 router.get('/me', requireAuth, async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, created_at FROM users WHERE id = $1`,
+      `SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, must_change_password, created_at FROM users WHERE id = $1`,
       [req.user!.id]
     );
     if (result.rows.length === 0) {
@@ -284,15 +288,20 @@ router.put('/change-password', requireAuth, async (req: Request, res: Response) 
 
     const newHash = await bcrypt.hash(new_password, 10);
     await pool.query(
-      `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+      `UPDATE users SET password_hash = $1, must_change_password = false, updated_at = NOW() WHERE id = $2`,
       [newHash, req.user!.id]
     );
 
-    return res.json({ success: true, message: 'Password has been successfully updated.' });
+    return res.json({ success: true, must_change_password: false, message: 'Password has been successfully updated.' });
   } catch (error) {
     console.error('Change password error:', error);
     return res.status(500).json({ success: false, message: 'Failed to update password.' });
   }
+});
+
+// 8. Logout
+router.post('/logout', requireAuth, (_req: Request, res: Response) => {
+  return res.json({ success: true, message: 'Successfully signed out.' });
 });
 
 export default router;

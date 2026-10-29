@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'path';
+import { validatePasswordComplexity } from './utils/password';
 
 // Load environment files
 dotenv.config();
@@ -81,3 +82,41 @@ export const STREAM_SECRET: string =
   process.env.NODE_ENV === 'test'
     ? (process.env.STREAM_SECRET?.trim() || 'test-stream-secret-key-for-unit-testing-distinct')
     : getStreamSecret(JWT_SECRET);
+
+/**
+ * Retrieve and validate default user password from environment (SEC-09 / Item 1).
+ * In production mode (NODE_ENV === 'production'):
+ * - DEFAULT_USER_PASSWORD must be configured and satisfy password complexity.
+ * - If missing or weak, exits immediately with code 1.
+ * In development and test modes:
+ * - Falls back to a safe non-production test password.
+ */
+export function getDefaultUserPassword(): string {
+  const envPassword = process.env.DEFAULT_USER_PASSWORD?.trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!envPassword) {
+      console.error('FATAL ERROR: DEFAULT_USER_PASSWORD environment variable is missing or empty in production mode.');
+      console.error('Please configure a strong DEFAULT_USER_PASSWORD in server/.env before starting.');
+      process.exit(1);
+      return '';
+    }
+    const check = validatePasswordComplexity(envPassword);
+    if (!check.valid) {
+      console.error(`FATAL ERROR: DEFAULT_USER_PASSWORD does not meet complexity requirements: ${check.message}`);
+      process.exit(1);
+      return '';
+    }
+    return envPassword;
+  }
+
+  if (envPassword) {
+    const check = validatePasswordComplexity(envPassword);
+    if (!check.valid) {
+      console.warn(`WARNING: DEFAULT_USER_PASSWORD does not meet complexity requirements: ${check.message}`);
+    }
+    return envPassword;
+  }
+
+  // Safe development/test fallback meeting complexity requirements
+  return 'DevTestPass#2026';
+}

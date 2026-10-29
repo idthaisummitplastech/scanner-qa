@@ -8,6 +8,7 @@ export interface User {
   plant?: 'KIIC' | 'GIIC' | string;
   assigned_computer_code?: string;
   mfa_enabled: boolean;
+  must_change_password?: boolean;
   created_at: string;
 }
 

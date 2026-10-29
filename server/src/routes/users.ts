@@ -19,6 +19,7 @@ import os from 'os';
 import path from 'path';
 import { pool } from '../db';
 import { requireAdmin } from '../middleware/auth';
+import { getDefaultUserPassword } from '../config';
 
 const router = Router();
 const upload = multer({
@@ -363,11 +364,15 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Assigned computer code exceeds maximum allowed length of 50 characters.' });
     }
 
-    // Default password for users is 'Itsp@2026', must satisfy complexity
-    const effectivePassword = password && password.trim() ? password.trim() : 'Itsp@2026';
-    const complexity1 = validatePasswordComplexity(effectivePassword);
-    if (!complexity1.valid) {
-      return res.status(400).json({ success: false, message: complexity1.message });
+    // If no password provided, use system default password from env and require change on first login
+    const hasCustomPassword = Boolean(password && password.trim());
+    const effectivePassword = hasCustomPassword ? password.trim() : getDefaultUserPassword();
+    const mustChangePassword = !hasCustomPassword;
+    if (hasCustomPassword) {
+      const complexity1 = validatePasswordComplexity(effectivePassword);
+      if (!complexity1.valid) {
+        return res.status(400).json({ success: false, message: complexity1.message });
+      }
     }
 
     // Check duplicate username, email, or employee_id
@@ -387,15 +392,19 @@ router.post('/', async (req: Request, res: Response) => {
     const passwordHash = await bcrypt.hash(effectivePassword, 10);
 
     const insertResult = await pool.query(
-      `INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, plant, mfa_enabled)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false)
-       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, plant, mfa_enabled, created_at`,
-      [cleanUsername, cleanEmail, cleanName, passwordHash, cleanRole, cleanEmployeeId, cleanAssignedComputer, cleanPlant]
+      `INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, plant, mfa_enabled, must_change_password)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, $9)
+       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, plant, mfa_enabled, must_change_password, created_at`,
+      [cleanUsername, cleanEmail, cleanName, passwordHash, cleanRole, cleanEmployeeId, cleanAssignedComputer, cleanPlant, mustChangePassword]
     );
+
+    const message = hasCustomPassword
+      ? `User '${cleanUsername}' (${cleanPlant}) successfully created.`
+      : `User '${cleanUsername}' (${cleanPlant}) successfully created with system default password (password change will be required on first login).`;
 
     return res.status(201).json({
       success: true,
-      message: `User '${cleanUsername}' (${cleanPlant}) successfully created. Default password: ${password ? '(custom)' : 'Itsp@2026'}.`,
+      message,
       user: insertResult.rows[0]
     });
   } catch (error) {
@@ -510,28 +519,41 @@ router.put('/:id', async (req: Request, res: Response) => {
   }
 });
 
-// 4. Admin resets user password (minimum 8 characters, or default Itsp@2026)
+// 4. Admin resets user password
 router.put('/:id/reset-password', async (req: Request, res: Response) => {
   try {
     const userId = parseInt(req.params.id, 10);
     const { new_password } = req.body;
 
-    const effectivePassword = new_password && new_password.trim() ? new_password.trim() : 'Itsp@2026';
-    const complexity2 = validatePasswordComplexity(effectivePassword);
-    if (!complexity2.valid) {
-      return res.status(400).json({ success: false, message: complexity2.message });
+    const hasCustomPassword = Boolean(new_password && new_password.trim());
+    const effectivePassword = hasCustomPassword ? new_password.trim() : getDefaultUserPassword();
+    const mustChangePassword = !hasCustomPassword;
+
+    if (hasCustomPassword) {
+      const complexity2 = validatePasswordComplexity(effectivePassword);
+      if (!complexity2.valid) {
+        return res.status(400).json({ success: false, message: complexity2.message });
+      }
     }
 
     const passwordHash = await bcrypt.hash(effectivePassword, 10);
 
-    await pool.query(
-      `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
-      [passwordHash, userId]
+    const updateResult = await pool.query(
+      `UPDATE users SET password_hash = $1, must_change_password = $2, updated_at = NOW() WHERE id = $3 RETURNING id`,
+      [passwordHash, mustChangePassword, userId]
     );
+
+    if (updateResult.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const message = hasCustomPassword
+      ? 'User password successfully reset to custom password.'
+      : 'User password successfully reset to system default password (password change will be required on next login).';
 
     return res.json({
       success: true,
-      message: `User password successfully reset to: ${new_password ? 'custom' : 'Itsp@2026'}.`
+      message
     });
   } catch {
     return res.status(500).json({ success: false, message: 'Failed to reset user password.' });

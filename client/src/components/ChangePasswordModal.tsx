@@ -5,9 +5,12 @@ import { KeyRound, X, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2 } from 'lu
 interface ChangePasswordModalProps {
   isOpen: boolean;
   onClose: () => void;
+  isForced?: boolean;
+  onSuccess?: () => void;
+  onLogout?: () => void;
 }
 
-export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen, onClose }) => {
+export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen, onClose, isForced = false, onSuccess, onLogout }) => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -58,6 +61,9 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
 
       if (res.success) {
         setSuccessMsg(res.message || 'Password changed successfully!');
+        if (onSuccess) {
+          await onSuccess();
+        }
         setTimeout(() => {
           handleReset();
         }, 1500);
@@ -79,16 +85,22 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
               <KeyRound className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-white text-base">Change Password</h3>
-              <p className="text-xs text-slate-400">Update your account login password</p>
+              <h3 className="font-bold text-white text-base">
+                {isForced ? 'Password Change Required' : 'Change Password'}
+              </h3>
+              <p className="text-xs text-slate-400">
+                {isForced ? 'You must change your password to continue' : 'Update your account login password'}
+              </p>
             </div>
           </div>
-          <button
-            onClick={handleReset}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {!isForced && (
+            <button
+              onClick={handleReset}
+              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         {/* Form */}
@@ -181,14 +193,25 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
 
           {/* Actions */}
           <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={handleReset}
-              disabled={isLoading}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
-            >
-              Cancel
-            </button>
+            {isForced ? (
+              <button
+                type="button"
+                onClick={onLogout}
+                disabled={isLoading}
+                className="px-4 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 rounded-xl text-xs font-semibold transition"
+              >
+                Sign Out
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleReset}
+                disabled={isLoading}
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
+              >
+                Cancel
+              </button>
+            )}
             <button
               type="submit"
               disabled={isLoading}

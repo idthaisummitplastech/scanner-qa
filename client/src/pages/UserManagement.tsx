@@ -63,7 +63,7 @@ export const UserManagement: React.FC = () => {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
-  const [password, setPassword] = useState('Itsp@2026');
+  const [password, setPassword] = useState('');
   const [role, setRole] = useState<'operator' | 'admin'>('operator');
   const [plant, setPlant] = useState<'KIIC' | 'GIIC'>('KIIC');
   const [employeeId, setEmployeeId] = useState('');
@@ -80,7 +80,7 @@ export const UserManagement: React.FC = () => {
   const [editAssignedComputerCode, setEditAssignedComputerCode] = useState('');
 
   // Reset Password state
-  const [newPassword, setNewPassword] = useState('Itsp@2026');
+  const [newPassword, setNewPassword] = useState('');
 
   // Alerts
   const [errorMsg, setErrorMsg] = useState('');
@@ -194,7 +194,7 @@ export const UserManagement: React.FC = () => {
     setName('');
     setUsername('');
     setEmail('');
-    setPassword('Itsp@2026');
+    setPassword('');
     setRole('operator');
     setEmployeeId('');
     setAssignedComputerCode(computers.length > 0 ? computers[0].computer_code : '');
@@ -225,8 +225,8 @@ export const UserManagement: React.FC = () => {
       return;
     }
 
-    const effectivePassword = password.trim() || 'Itsp@2026';
-    if (effectivePassword.length < 8) {
+    const trimmedPassword = password.trim();
+    if (trimmedPassword && trimmedPassword.length < 8) {
       setErrorMsg('Password must be at least 8 characters long.');
       return;
     }
@@ -238,7 +238,7 @@ export const UserManagement: React.FC = () => {
           username: username.trim() || employeeId.trim(),
           email: email.trim(),
           name: name.trim(),
-          password: effectivePassword,
+          password: trimmedPassword || undefined,
           role,
           plant,
           employee_id: employeeId.trim() || undefined,
@@ -300,8 +300,8 @@ export const UserManagement: React.FC = () => {
     e.preventDefault();
     if (!selectedUser) return;
 
-    const effectivePassword = newPassword.trim() || 'Itsp@2026';
-    if (effectivePassword.length < 8) {
+    const trimmedNewPassword = newPassword.trim();
+    if (trimmedNewPassword && trimmedNewPassword.length < 8) {
       setErrorMsg('New password must be at least 8 characters long.');
       return;
     }
@@ -311,14 +311,14 @@ export const UserManagement: React.FC = () => {
         `/users/${selectedUser.id}/reset-password`,
         {
           method: 'PUT',
-          body: JSON.stringify({ new_password: effectivePassword }),
+          body: JSON.stringify({ new_password: trimmedNewPassword || undefined }),
         }
       );
 
       if (res.success) {
         setSuccessMsg(res.message);
         setIsPasswordModalOpen(false);
-        setNewPassword('Itsp@2026');
+        setNewPassword('');
         setSelectedUser(null);
       }
     } catch (err: unknown) {
@@ -581,7 +581,7 @@ export const UserManagement: React.FC = () => {
                         <button
                           onClick={() => {
                             setSelectedUser(u);
-                            setNewPassword('Itsp@2026');
+                            setNewPassword('');
                             setIsPasswordModalOpen(true);
                           }}
                           className="p-1.5 text-slate-400 hover:text-amber-400 rounded-lg hover:bg-slate-800 transition"
@@ -755,25 +755,26 @@ export const UserManagement: React.FC = () => {
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-300">Initial Password *</label>
-                  <button
-                    type="button"
-                    onClick={() => setPassword('Itsp@2026')}
-                    className="text-[11px] text-teal-400 hover:text-teal-300 underline"
-                  >
-                    Reset to Default: Itsp@2026
-                  </button>
+                  <label className="text-xs font-semibold text-slate-300">Initial Password (Optional)</label>
+                  {password && (
+                    <button
+                      type="button"
+                      onClick={() => setPassword('')}
+                      className="text-[11px] text-slate-400 hover:text-rose-400 underline"
+                    >
+                      Kosongkan untuk memakai password default sistem
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
-                  required
-                  placeholder="Default: Itsp@2026 (min 8 characters)"
+                  placeholder="Kosongkan untuk memakai password default sistem"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Default operator password is <code className="text-teal-300 bg-slate-800 px-1 py-0.5 rounded">Itsp@2026</code> (minimum 8 characters). Users can change their password anytime via profile menu.
+                  Kosongkan untuk memakai password default sistem. Pengguna wajib mengganti password saat login pertama.
                 </p>
               </div>
 
@@ -973,26 +974,27 @@ export const UserManagement: React.FC = () => {
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-300">New Password (Min 8 Chars) *</label>
-                  <button
-                    type="button"
-                    onClick={() => setNewPassword('Itsp@2026')}
-                    className="text-[11px] text-teal-400 hover:text-teal-300 underline"
-                  >
-                    Use Default: Itsp@2026
-                  </button>
+                  <label className="text-xs font-semibold text-slate-300">New Password (Optional, Min 8 Chars)</label>
+                  {newPassword && (
+                    <button
+                      type="button"
+                      onClick={() => setNewPassword('')}
+                      className="text-[11px] text-slate-400 hover:text-rose-400 underline"
+                    >
+                      Kosongkan untuk memakai password default sistem
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
-                  required
                   autoFocus
-                  placeholder="Itsp@2026"
+                  placeholder="Kosongkan untuk memakai password default sistem"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Standard default password is <code className="text-teal-300 bg-slate-800 px-1 py-0.5 rounded">Itsp@2026</code>.
+                  Kosongkan untuk memakai password default sistem. Pengguna wajib mengganti password saat login berikutnya.
                 </p>
               </div>
 

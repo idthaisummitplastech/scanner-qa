@@ -5,6 +5,7 @@ import { StationProvider } from './context/StationContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 
 import { PublicScanner } from './pages/PublicScanner';
 import { Login } from './pages/Login';
@@ -19,7 +20,7 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode; requireAdmin?: bool
   children, 
   requireAdmin = false 
 }) => {
-  const { isAuthenticated, isAdmin, isLoading } = useAuth();
+  const { user, isAuthenticated, isAdmin, isLoading, refreshUser, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -31,6 +32,22 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode; requireAdmin?: bool
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (user?.must_change_password) {
+    return (
+      <div className="flex items-center justify-center min-h-[calc(100vh-4rem)] p-4 bg-slate-100 dark:bg-[#090d16]">
+        <ChangePasswordModal
+          isOpen={true}
+          isForced={true}
+          onClose={() => {}}
+          onSuccess={async () => {
+            await refreshUser();
+          }}
+          onLogout={logout}
+        />
+      </div>
+    );
   }
 
   if (requireAdmin && !isAdmin) {
