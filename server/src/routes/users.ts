@@ -299,6 +299,22 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Employee ID is required for operator accounts (e.g. 1530.09.26).' });
     }
 
+    if (cleanUsername.length > 50) {
+      return res.status(400).json({ success: false, message: 'Username exceeds maximum allowed length of 50 characters.' });
+    }
+    if (cleanName.length > 100) {
+      return res.status(400).json({ success: false, message: 'Name exceeds maximum allowed length of 100 characters.' });
+    }
+    if (cleanEmployeeId && cleanEmployeeId.length > 50) {
+      return res.status(400).json({ success: false, message: 'Employee ID exceeds maximum allowed length of 50 characters.' });
+    }
+    if (cleanEmail && cleanEmail.length > 100) {
+      return res.status(400).json({ success: false, message: 'Email exceeds maximum allowed length of 100 characters.' });
+    }
+    if (cleanAssignedComputer && cleanAssignedComputer.length > 50) {
+      return res.status(400).json({ success: false, message: 'Assigned computer code exceeds maximum allowed length of 50 characters.' });
+    }
+
     // Default password for users is 'Itsp@2026', must satisfy complexity
     const effectivePassword = password && password.trim() ? password.trim() : 'Itsp@2026';
     const complexity1 = validatePasswordComplexity(effectivePassword);
@@ -358,6 +374,22 @@ router.put('/:id', async (req: Request, res: Response) => {
     const cleanUsername = username ? username.trim().toLowerCase().replace(/\s+/g, '') : undefined;
     const isEmailProvided = email !== undefined;
     const cleanEmail = isEmailProvided ? (email && email.trim() ? email.trim().toLowerCase() : null) : undefined;
+
+    if (cleanUsername && cleanUsername.length > 50) {
+      return res.status(400).json({ success: false, message: 'Username exceeds maximum allowed length of 50 characters.' });
+    }
+    if (name && typeof name === 'string' && name.trim().length > 100) {
+      return res.status(400).json({ success: false, message: 'Name exceeds maximum allowed length of 100 characters.' });
+    }
+    if (cleanEmployeeId && cleanEmployeeId.length > 50) {
+      return res.status(400).json({ success: false, message: 'Employee ID exceeds maximum allowed length of 50 characters.' });
+    }
+    if (cleanEmail && cleanEmail.length > 100) {
+      return res.status(400).json({ success: false, message: 'Email exceeds maximum allowed length of 100 characters.' });
+    }
+    if (assigned_computer_code && typeof assigned_computer_code === 'string' && assigned_computer_code.trim().length > 50) {
+      return res.status(400).json({ success: false, message: 'Assigned computer code exceeds maximum allowed length of 50 characters.' });
+    }
 
     // Check duplicate username if being updated
     if (cleanUsername) {

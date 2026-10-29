@@ -170,6 +170,12 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
 
     const cleanPlant = plant === 'GIIC' ? 'GIIC' : 'KIIC';
     const cleanBarcode = barcode.trim();
+    if (cleanBarcode.length > 100) {
+      return res.status(400).json({ success: false, message: 'Barcode exceeds maximum allowed length of 100 characters.' });
+    }
+    if (part_name && typeof part_name === 'string' && part_name.trim().length > 150) {
+      return res.status(400).json({ success: false, message: 'Part name exceeds maximum allowed length of 150 characters.' });
+    }
     // Validate barcode characters (avoid directory injection)
     if (
       new RegExp('[/\\\\:*?"<>|]').test(cleanBarcode) ||
@@ -233,6 +239,13 @@ router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
     const oldFolder = existing.rows[0];
     const newBarcode = barcode && barcode.trim() ? barcode.trim() : oldFolder.barcode;
     const newPlant = plant === 'GIIC' ? 'GIIC' : (plant === 'KIIC' ? 'KIIC' : oldFolder.plant);
+
+    if (newBarcode.length > 100) {
+      return res.status(400).json({ success: false, message: 'Barcode exceeds maximum allowed length of 100 characters.' });
+    }
+    if (part_name && typeof part_name === 'string' && part_name.trim().length > 150) {
+      return res.status(400).json({ success: false, message: 'Part name exceeds maximum allowed length of 150 characters.' });
+    }
 
     if (
       new RegExp('[/\\\\:*?"<>|]').test(newBarcode) ||

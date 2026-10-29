@@ -48,6 +48,16 @@ router.post('/', async (req: Request, res: Response) => {
 
     const cleanCode = computer_code.trim().toUpperCase();
     const cleanName = name.trim();
+
+    if (cleanCode.length > 50) {
+      return res.status(400).json({ success: false, message: 'Workstation code exceeds maximum allowed length of 50 characters.' });
+    }
+    if (cleanName.length > 100) {
+      return res.status(400).json({ success: false, message: 'Workstation name exceeds maximum allowed length of 100 characters.' });
+    }
+    if (location && typeof location === 'string' && location.trim().length > 100) {
+      return res.status(400).json({ success: false, message: 'Workstation location exceeds maximum allowed length of 100 characters.' });
+    }
     const cleanIp = ip_address ? ip_address.trim() : null;
 
     // Check duplicate
@@ -79,6 +89,13 @@ router.put('/:code', async (req: Request, res: Response) => {
   try {
     const code = req.params.code.toUpperCase();
     const { name, location, ip_address, is_active } = req.body;
+
+    if (name && typeof name === 'string' && name.trim().length > 100) {
+      return res.status(400).json({ success: false, message: 'Workstation name exceeds maximum allowed length of 100 characters.' });
+    }
+    if (location && typeof location === 'string' && location.trim().length > 100) {
+      return res.status(400).json({ success: false, message: 'Workstation location exceeds maximum allowed length of 100 characters.' });
+    }
 
     const isIpProvided = ip_address !== undefined;
     const cleanIp = isIpProvided
