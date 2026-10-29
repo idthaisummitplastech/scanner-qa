@@ -8,7 +8,7 @@ interface BarcodeFolderRow {
 }
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
-import { scanLimiter } from '../middleware/rateLimit';
+import { scanLimiter, stationLimiter } from '../middleware/rateLimit';
 import { getClientIp, normalizeIp } from '../utils/ip';
 import { generateSignedStreamUrl } from '../utils/signedUrl';
 
@@ -17,7 +17,7 @@ export { getClientIp, normalizeIp };
 const router = Router();
 
 // 0. Auto-detect station based on client IP
-router.get('/detect-station', async (req: Request, res: Response) => {
+router.get('/detect-station', stationLimiter, async (req: Request, res: Response) => {
   try {
     const clientIp = getClientIp(req);
 
@@ -188,7 +188,7 @@ router.get('/computers', async (_req: Request, res: Response) => {
 });
 
 // 3. Register or sync current computer info from scanner
-router.post('/register-computer', async (req: Request, res: Response) => {
+router.post('/register-computer', stationLimiter, async (req: Request, res: Response) => {
   try {
     const { computer_code, name, location } = req.body;
     if (!computer_code) {

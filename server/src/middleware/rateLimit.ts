@@ -42,3 +42,16 @@ export const scanLimiter = rateLimit({
     message: 'Scan rate limit exceeded. Please wait a moment.',
   },
 });
+
+// Rate limiter for workstation registration and auto-detection: 30 requests per minute per client IP
+export const stationLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 30, // 30 requests per minute
+  keyGenerator: (req) => getClientIp(req),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Station request rate limit exceeded. Please wait a moment before retrying.',
+  },
+});
