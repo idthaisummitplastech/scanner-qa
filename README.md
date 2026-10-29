@@ -57,7 +57,8 @@ cp server/.env.example server/.env
 Sesuaikan konfigurasi koneksi `DATABASE_URL` di dalam `server/.env`.
 
 #### Variabel Lingkungan Server (`server/.env`):
-- `PORT`: Port server backend (default: 3010).
+- `PORT`: Port server backend (default: 5001).
+- `CORS_ORIGIN`: Whitelist origin domain/IP yang diizinkan untuk CORS (pisahkan koma jika lebih dari satu, contoh: `http://localhost:3010,http://localhost:5001,http://192.168.X.XX:3010`).
 - `DATABASE_URL`: URI koneksi PostgreSQL (contoh: `postgresql://user:password@localhost:5432/system_qgate`).
 - `JWT_SECRET`: Secret key JWT untuk otentikasi sesi admin/operator.
 - `UPLOAD_DIR`: Path folder penyimpanan upload media/video (default: `./uploads`).

@@ -31,10 +31,26 @@ if (trustProxyEnv && trustProxyEnv !== 'false' && trustProxyEnv !== '0') {
   }
 }
 
-// Enable CORS for development and production
+// Whitelist CORS configuration (NEW-02)
 app.use(
   cors({
-    origin: true,
+    origin: (origin, callback) => {
+      // Allow requests with no origin (e.g. same-origin, curl, server-to-server)
+      if (!origin) {
+        return callback(null, true);
+      }
+      const defaultOrigins = ['http://localhost:3010', 'http://localhost:5001', 'http://127.0.0.1:3010'];
+      const envOrigins = (process.env.CORS_ORIGIN || '')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean);
+      const allowed = new Set([...defaultOrigins, ...envOrigins]);
+      if (allowed.has(origin)) {
+        return callback(null, true);
+      }
+      // Untrusted origin: do not send Access-Control-Allow-Origin header
+      return callback(null, false);
+    },
     credentials: true,
   }),
 );
