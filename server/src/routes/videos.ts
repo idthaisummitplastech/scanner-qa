@@ -11,6 +11,9 @@ import { JWT_SECRET } from '../config';
 
 const router = Router();
 
+// Windows reserved device names blacklist (case-insensitive)
+const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+
 const ALLOWED_VIDEO_MIMES = [
   'video/mp4',
   'video/webm',
@@ -189,6 +192,14 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
       });
     }
 
+    // Validate Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+    if (WINDOWS_RESERVED_NAMES.test(cleanBarcode)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Barcode cannot use Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9).'
+      });
+    }
+
     // Check duplicate per plant
     const check = await pool.query(
       `SELECT id FROM barcode_folders WHERE plant = $1 AND barcode = $2 LIMIT 1`,
@@ -256,6 +267,14 @@ router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
       return res.status(400).json({
         success: false,
         message: 'Barcode cannot contain prohibited characters (/ \\ : * ? " < > |), "..", or start/end with a dot.'
+      });
+    }
+
+    // Validate Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+    if (WINDOWS_RESERVED_NAMES.test(newBarcode)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Barcode cannot use Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9).'
       });
     }
 
