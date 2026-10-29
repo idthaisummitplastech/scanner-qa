@@ -60,16 +60,7 @@ app.use("/api/users", usersRouter);
 app.use("/api/computers", computersRouter);
 app.use("/api/dashboard", dashboardRouter);
 
-// Serve uploaded files with security headers
-app.use(
-  "/uploads",
-  (_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Security-Policy", "default-src 'none'");
-    next();
-  },
-  express.static(path.resolve(UPLOAD_DIR))
-);
+// Note: /uploads is NOT statically exposed to prevent bypassing HMAC-signed URL authorization (NEW-01)
 
 // Serve client static files in production
 const clientDistPath = path.resolve(__dirname, "../../client/dist");
@@ -78,7 +69,7 @@ app.use(express.static(clientDistPath));
 // SPA fallback: serve index.html for all non-API routes
 app.get("*", (_req: Request, res: Response, next: NextFunction) => {
   // Skip API routes
-  if (_req.path.startsWith("/api/")) {
+  if (_req.path.startsWith("/api/") || _req.path.startsWith("/uploads")) {
     return next();
   }
   res.sendFile(path.join(clientDistPath, "index.html"));
@@ -114,4 +105,8 @@ async function startServer() {
   }
 }
 
-startServer();
+if (process.env.NODE_ENV !== 'test') {
+  startServer();
+}
+
+export { app };
