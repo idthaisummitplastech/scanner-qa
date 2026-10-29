@@ -14,12 +14,27 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import ExcelJS from 'exceljs';
 import multer from 'multer';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { pool } from '../db';
 import { requireAdmin } from '../middleware/auth';
 
 const router = Router();
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      const tempDir = path.join(os.tmpdir(), 'system_qgate_bulk_uploads');
+      if (!fs.existsSync(tempDir)) {
+        fs.mkdirSync(tempDir, { recursive: true });
+      }
+      cb(null, tempDir);
+    },
+    filename: (_req, file, cb) => {
+      const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+      cb(null, `import-${uniqueSuffix}-${path.basename(file.originalname)}`);
+    },
+  }),
   limits: { fileSize: 15 * 1024 * 1024 } // 15MB limit
 });
 
@@ -146,12 +161,16 @@ router.get('/template', async (_req: Request, res: Response) => {
 // 2. Bulk Import Users via Excel
 router.post('/bulk-import', upload.single('file'), async (req: Request, res: Response) => {
   try {
-    if (!req.file || !req.file.buffer) {
+    if (!req.file || (!req.file.path && !req.file.buffer)) {
       return res.status(400).json({ success: false, message: 'File Excel (.xlsx) wajib diunggah.' });
     }
 
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(req.file.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    if (req.file.path) {
+      await workbook.xlsx.readFile(req.file.path);
+    } else if (req.file.buffer) {
+      await workbook.xlsx.load(req.file.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    }
 
     const sheet = workbook.getWorksheet(1);
     if (!sheet) {
@@ -159,6 +178,16 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
     }
 
     // Ambil daftar komputer valid untuk mencegah foreign key error
+    // Limit maximum rows: 2,000 data rows (plus 1 header row = 2,001 rows total)
+    const MAX_DATA_ROWS = 2000;
+    const totalRows = Math.max(sheet.rowCount || 0, sheet.actualRowCount || 0);
+    if (totalRows > MAX_DATA_ROWS + 1) {
+      return res.status(400).json({
+        success: false,
+        message: `Jumlah baris data Excel (${totalRows - 1} baris) melebihi batas maksimum 2.000 baris.`
+      });
+    }
+
     const computersRes = await pool.query(`SELECT computer_code FROM computers`);
     const validComputers = new Set(computersRes.rows.map(r => r.computer_code.toUpperCase()));
 
@@ -269,6 +298,16 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
     console.error('Bulk import error:', error);
     const message = error instanceof Error ? error.message : 'Gagal memproses file Excel.';
     return res.status(500).json({ success: false, message });
+  } finally {
+    if (req.file?.path) {
+      try {
+        if (fs.existsSync(req.file.path)) {
+          fs.unlinkSync(req.file.path);
+        }
+      } catch {
+        // best-effort cleanup
+      }
+    }
   }
 });
 
