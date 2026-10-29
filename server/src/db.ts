@@ -1,19 +1,11 @@
 import { Pool } from "pg";
 import bcrypt from "bcryptjs";
-import dotenv from "dotenv";
 import path from "path";
 import fs from "fs";
-
-dotenv.config();
-dotenv.config({ path: path.join(__dirname, "../.env") });
-dotenv.config({ path: path.join(process.cwd(), "server/.env") });
-
-const connectionString =
-  process.env.DATABASE_URL ||
-  "postgresql://sydit:syditsp@localhost:5432/system_qgate";
+import { DATABASE_URL } from "./config";
 
 export const pool = new Pool({
-  connectionString,
+  connectionString: DATABASE_URL,
   max: 20,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5001,

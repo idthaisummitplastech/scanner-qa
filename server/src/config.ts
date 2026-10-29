@@ -48,6 +48,28 @@ export function getStreamSecret(jwtSecret: string): string {
   return secret || (process.env.NODE_ENV === 'test' ? 'test-stream-secret-key-for-unit-testing-distinct' : 'system-qgate-dev-stream-secret-distinct-key-2026');
 }
 
+/**
+ * Retrieve and validate DATABASE_URL.
+ * In non-test environments, DATABASE_URL must be set in .env.
+ * Terminates with process.exit(1) if missing.
+ */
+export function getDatabaseUrl(): string {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) {
+    console.error('FATAL ERROR: DATABASE_URL environment variable is missing or empty.');
+    console.error('Please configure DATABASE_URL in server/.env (e.g. postgresql://user:pass@localhost:5432/system_qgate).');
+    process.exit(1);
+    return '';
+  }
+  return url;
+}
+
+// Centralized DATABASE_URL
+export const DATABASE_URL: string =
+  process.env.NODE_ENV === 'test'
+    ? (process.env.DATABASE_URL?.trim() || 'postgresql://postgres:postgres@localhost:5432/system_qgate_test')
+    : getDatabaseUrl();
+
 // Centralized JWT_SECRET
 export const JWT_SECRET: string =
   process.env.NODE_ENV === 'test'
