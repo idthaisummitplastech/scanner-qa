@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import request from 'supertest';
 import { app } from '../index';
 
@@ -29,3 +29,4 @@ describe('NEW-02: CORS origin whitelist validation', () => {
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
   });
 });
+

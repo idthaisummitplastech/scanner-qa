@@ -43,10 +43,10 @@ describe('NEW-01: Removal of express.static(/uploads) and enforcing /api/videos/
   afterAll(() => {
     vi.restoreAllMocks();
     if (fs.existsSync(fullFilePath)) {
-      try { fs.unlinkSync(fullFilePath); } catch {}
+      try { fs.unlinkSync(fullFilePath); } catch { /* cleanup best-effort */ }
     }
     if (fs.existsSync(folderDir)) {
-      try { fs.rmdirSync(folderDir); } catch {}
+      try { fs.rmdirSync(folderDir); } catch { /* cleanup best-effort */ }
     }
   });
 
