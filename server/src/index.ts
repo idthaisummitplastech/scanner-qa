@@ -108,11 +108,21 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 // Start server and initialize PostgreSQL schema
 async function startServer() {
   try {
+    // Warn if production mode but TRUST_PROXY is not configured
+    if (process.env.NODE_ENV === 'production' && (!trustProxyEnv || trustProxyEnv === 'false' || trustProxyEnv === '0')) {
+      console.warn('⚠️  WARNING: NODE_ENV=production but TRUST_PROXY is not active.');
+      console.warn('   If running behind a reverse proxy (IIS/Nginx), set TRUST_PROXY=1');
+      console.warn('   so that req.ip reflects the real client IP from X-Forwarded-For.');
+    }
+
     await initDb();
     app.listen(PORT, () => {
       console.log(`=================================================`);
       console.log(`🚀 System-QGate Server running on http://localhost:${PORT}`);
       console.log(`📁 Upload directory: ${UPLOAD_DIR}`);
+      if (trustProxyEnv && trustProxyEnv !== 'false' && trustProxyEnv !== '0') {
+        console.log(`🔒 Trust proxy: ${trustProxyEnv} (client IP from X-Forwarded-For)`);
+      }
       console.log(`=================================================`);
     });
   } catch (error) {

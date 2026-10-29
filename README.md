@@ -96,6 +96,19 @@ npm run dev
 
 ---
 
+## 🏭 Deployment di Belakang IIS (Produksi)
+
+Untuk panduan lengkap deployment di belakang IIS sebagai reverse proxy, lihat [docs/deploy-iis.md](docs/deploy-iis.md).
+
+**Ringkasan:**
+- IIS berjalan di port **3010** (akses operator), reverse proxy ke Node di port **5001**.
+- Set `TRUST_PROXY=1` agar IP klien diambil dari `X-Forwarded-For` (1 hop dari IIS).
+- Port **5001** hanya boleh diakses dari localhost — blok akses LAN dengan Windows Firewall.
+- **HTTP saja**: HSTS tidak diaktifkan di environment ini.
+- Node dijalankan sebagai Windows service (PM2 atau NSSM).
+
+---
+
 ## 📄 Lisensi & Pemilik
 
 Dikembangkan untuk sistem kontrol kualitas produksi.
