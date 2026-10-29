@@ -9,9 +9,16 @@
     "build:server": "npm.cmd --prefix server run build",
     "build:client": "npm.cmd --prefix client run build",
     "build": "npm.cmd --prefix server run build && npm.cmd --prefix client run build",
+    "test": "npm.cmd --prefix server test",
+    "lint:server": "npm.cmd --prefix server run lint",
+    "lint:client": "npm.cmd --prefix client run lint",
+    "lint": "npm.cmd --prefix server run lint && npm.cmd --prefix client run lint",
     "start": "npm.cmd --prefix server run start"
   },
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^9.1.0",
+    "eslint": "^10.13.0",
+    "typescript-eslint": "^8.72.1"
   }
 }
