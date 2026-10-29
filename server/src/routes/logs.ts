@@ -81,16 +81,33 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
   try {
     const effectiveQuery = { ...req.query };
 
-    // Enforce PC line restriction for non-admin users
+    // Enforce PC line restriction for non-admin users (Item 2)
     if (req.user?.role !== 'admin') {
       const userCheck = await pool.query(`SELECT assigned_computer_code FROM users WHERE id = $1`, [req.user!.id]);
       const assigned = userCheck.rows[0]?.assigned_computer_code;
       if (assigned) {
+        // Force computer_code to strictly match assigned workstation (operator-supplied computer_code is ignored)
         effectiveQuery.computer_code = assigned;
-      } else if (!effectiveQuery.computer_code || effectiveQuery.computer_code === 'ALL') {
-        return res.status(403).json({ 
-          success: false, 
-          message: 'Access restricted: No workstation line assigned to your account. Please contact an Administrator.' 
+      } else {
+        // Operator without assigned_computer_code sees an empty list
+        const page = Math.max(1, parseInt(effectiveQuery.page as string, 10) || 1);
+        const limit = Math.min(100, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 25));
+        return res.json({
+          success: true,
+          data: [],
+          logs: [],
+          pagination: {
+            page,
+            limit,
+            total_records: 0,
+            total_pages: 0,
+          },
+          stats: {
+            total_scans: 0,
+            match_scans: 0,
+            not_found_scans: 0,
+            active_computers_today: 0,
+          },
         });
       }
     }
@@ -171,17 +188,44 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
   try {
     const effectiveQuery = { ...req.query };
 
-    // Enforce PC line restriction for non-admin users
+    // Enforce PC line restriction for non-admin users (Item 2)
     if (req.user?.role !== 'admin') {
       const userCheck = await pool.query(`SELECT assigned_computer_code FROM users WHERE id = $1`, [req.user!.id]);
       const assigned = userCheck.rows[0]?.assigned_computer_code;
       if (assigned) {
+        // Force computer_code to strictly match assigned workstation (operator-supplied computer_code is ignored)
         effectiveQuery.computer_code = assigned;
-      } else if (!effectiveQuery.computer_code || effectiveQuery.computer_code === 'ALL') {
-        return res.status(403).json({ 
-          success: false, 
-          message: 'Access restricted: No workstation line assigned to your account.' 
+      } else {
+        // Operator without assigned_computer_code exports an empty workbook
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = 'System-QGate Inspection Gateway';
+        workbook.created = new Date();
+        const ws = workbook.addWorksheet('Unassigned_Workstation');
+        ws.mergeCells('A1:H1');
+        const titleCell = ws.getCell('A1');
+        titleCell.value = 'SYSTEM-QGATE - QUALITY INSPECTION LOG [NO ASSIGNED WORKSTATION]';
+        titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+        titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
+        titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        ws.getRow(1).height = 32;
+
+        const headers = ['No', 'Scan Timestamp', 'Computer Code (PK)', 'Computer / Station Name', 'Scanned Barcode', 'Part / Component', 'Inspection Status', 'Video Count'];
+        const headerRow = ws.getRow(4);
+        headers.forEach((h, idx) => {
+          const cell = headerRow.getCell(idx + 1);
+          cell.value = h;
+          cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+          cell.alignment = { horizontal: 'center', vertical: 'middle' };
         });
+        headerRow.height = 26;
+
+        const timestamp = getTimestampString();
+        const fileName = `log_quality_${timestamp}.xlsx`;
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+        await workbook.xlsx.write(res);
+        return res.end();
       }
     }
 
