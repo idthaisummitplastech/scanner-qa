@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import request from 'supertest';
 import { app } from '../index';
 
-describe('NEW-07: Helmet security headers with hsts: false for HTTP deployment', () => {
-  it('should set security headers (nosniff, frameguard) and NOT include HSTS', async () => {
+describe('NEW-04: Helmet security headers with hsts: false for HTTP deployment', () => {
+  it('should set security headers (nosniff, frameguard), remove X-Powered-By, and NOT include HSTS', async () => {
     const res = await request(app).get('/api/health');
 
     expect(res.status).toBe(200);
@@ -11,8 +11,11 @@ describe('NEW-07: Helmet security headers with hsts: false for HTTP deployment',
     // nosniff must be present
     expect(res.headers['x-content-type-options']).toBe('nosniff');
 
-    // frameguard must be present
+    // frameguard (X-Frame-Options) must be present
     expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
+
+    // X-Powered-By must be removed by helmet hidePoweredBy
+    expect(res.headers['x-powered-by']).toBeUndefined();
 
     // HSTS must NOT be set because deployment is HTTP only
     expect(res.headers['strict-transport-security']).toBeUndefined();

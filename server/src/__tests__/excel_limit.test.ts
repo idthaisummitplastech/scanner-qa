@@ -34,7 +34,7 @@ async function generateLargeExcelBuffer(rowCount: number): Promise<Buffer> {
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
-describe('Item 10: Excel bulk-import 2,000 row limit and diskStorage memory protection', () => {
+describe('NEW-07: Excel bulk-import 2,000 row limit and diskStorage memory protection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (pool.query as any).mockResolvedValue({ rows: [] });
