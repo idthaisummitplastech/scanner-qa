@@ -139,33 +139,47 @@ jobs:
           }
           Copy-Item "$buildDir\client\dist" "client\dist" -Recurse -Force
 
-          # Sync node_modules jika package-lock berubah ATAU modul server belum lengkap
-          # Root
+          # Sync node_modules menggunakan robocopy /MIR (reliable untuk deeply nested dirs)
+          # robocopy exit codes: 0-7 = success, >= 8 = error
+          function Invoke-Robocopy {
+            param([string]$Source, [string]$Dest)
+            Write-Host "robocopy $Source -> $Dest"
+            robocopy $Source $Dest /MIR /R:2 /W:1 /NP /NFL /NDL /NJH /NJS /MT:8
+            if ($LASTEXITCODE -ge 8) { throw "robocopy gagal (exit $LASTEXITCODE): $Source -> $Dest" }
+            $global:LASTEXITCODE = 0
+          }
+
+          # Root node_modules
           $rootNeedSync = ($prevLockRoot.Hash -ne $buildLockRoot.Hash) -or (!(Test-Path "node_modules"))
           if ($rootNeedSync) {
-            Write-Host "root node_modules perlu di-sync..."
-            if (Test-Path "node_modules") { Remove-Item -Recurse -Force "node_modules" -ErrorAction SilentlyContinue; Start-Sleep 1 }
-            Copy-Item "$buildDir\node_modules" ".\node_modules" -Recurse -Force
+            Write-Host "root node_modules perlu di-sync (robocopy /MIR)..."
+            Invoke-Robocopy "$buildDir\node_modules" ".\node_modules"
           } else { Write-Host "root package-lock sama - skip." }
 
-          # Server
-          $srvHelmetMissing = !(Test-Path "server\node_modules\helmet")
-          $srvNeedSync = ($prevLockSrv.Hash -ne $buildLockSrv.Hash) -or $srvHelmetMissing -or (!(Test-Path "server\node_modules"))
+          # Server node_modules
+          $srvNeedSync = ($prevLockSrv.Hash -ne $buildLockSrv.Hash) -or (!(Test-Path "server\node_modules"))
           if ($srvNeedSync) {
-            Write-Host "server node_modules perlu di-sync (lock changed=$($prevLockSrv.Hash -ne $buildLockSrv.Hash), helmet missing=$srvHelmetMissing)..."
-            if (Test-Path "server\node_modules") { Remove-Item -Recurse -Force "server\node_modules" -ErrorAction SilentlyContinue; Start-Sleep 1 }
-            Copy-Item "$buildDir\server\node_modules" "server\node_modules" -Recurse -Force
-            if (!(Test-Path "server\node_modules\helmet") -and (Test-Path "$buildDir\server\node_modules\helmet")) {
-              Copy-Item "$buildDir\server\node_modules\helmet" "server\node_modules\helmet" -Recurse -Force
-            }
+            Write-Host "server node_modules perlu di-sync (robocopy /MIR)..."
+            Invoke-Robocopy "$buildDir\server\node_modules" "server\node_modules"
           } else { Write-Host "server package-lock sama - skip." }
 
-          # Fallback: jika helmet masih tidak ada di live server, jalankan npm install di live server
-          if (!(Test-Path "server\node_modules\helmet")) {
-            Write-Host "Warning: helmet tidak ada di server\node_modules. Menjalankan npm install di live server..."
+          # Verifikasi: cek semua critical dependencies bisa di-resolve dari server/
+          Write-Host "Verifikasi server dependencies..."
+          Set-Location "$liveDir\server"
+          $verifyScript = "try { ['express','helmet','cors','dotenv','pg','jsonwebtoken','bcryptjs','multer','otplib','qrcode','exceljs','express-rate-limit'].forEach(d => require.resolve(d)); console.log('ALL_OK'); } catch(e) { console.log('MISSING:' + e.message); process.exit(1); }"
+          $verifyResult = node -e $verifyScript 2>&1 | Out-String
+          $verifyExit = $LASTEXITCODE
+          Set-Location $liveDir
+
+          if ($verifyResult -match "MISSING" -or $verifyExit -ne 0) {
+            Write-Host "Dependency verification gagal: $verifyResult"
+            Write-Host "Fallback: npm install di live server..."
             Set-Location "$liveDir\server"
             npm.cmd install --legacy-peer-deps
+            if ($LASTEXITCODE -ne 0) { throw "npm install fallback gagal" }
             Set-Location $liveDir
+          } else {
+            Write-Host "Semua server dependencies terverifikasi OK."
           }
 
           # Copy package files
