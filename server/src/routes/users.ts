@@ -20,6 +20,7 @@ import path from 'path';
 import { pool } from '../db';
 import { requireAdmin } from '../middleware/auth';
 import { getDefaultUserPassword } from '../config';
+import { resetLockout, resetAllAuthLockouts, getActiveLockouts } from '../middleware/rateLimit';
 
 const router = Router();
 const upload = multer({
@@ -592,6 +593,71 @@ router.delete('/:id', async (req: Request, res: Response) => {
     return res.json({ success: true, message: `User '${check.rows[0].username}' successfully deleted.` });
   } catch {
     return res.status(500).json({ success: false, message: 'Failed to delete user.' });
+  }
+});
+
+// 7. Get active lockout status
+router.get('/lockout-status', async (_req: Request, res: Response) => {
+  try {
+    const activeLockouts = await getActiveLockouts();
+    return res.json({
+      success: true,
+      lockouts: activeLockouts,
+    });
+  } catch {
+    return res.status(500).json({ success: false, message: 'Failed to retrieve lockout status.' });
+  }
+});
+
+// 8. Admin resets login lockout / rate limit for a user
+router.post('/:id/reset-lockout', async (req: Request, res: Response) => {
+  try {
+    const userId = parseInt(req.params.id, 10);
+    if (isNaN(userId)) {
+      return res.status(400).json({ success: false, message: 'Invalid user ID.' });
+    }
+
+    const check = await pool.query(
+      `SELECT u.id, u.username, u.email, u.employee_id, u.assigned_computer_code, c.ip_address
+       FROM users u
+       LEFT JOIN computers c ON u.assigned_computer_code = c.computer_code
+       WHERE u.id = $1`,
+      [userId]
+    );
+
+    if (check.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const targetUser = check.rows[0];
+    const identifiers = [targetUser.username, targetUser.email, targetUser.employee_id].filter(Boolean);
+    const stationIp = targetUser.ip_address || req.body?.ip_address;
+
+    const result = await resetLockout({
+      ip: stationIp,
+      identifiers,
+    });
+
+    return res.json({
+      success: true,
+      message: `Login lockout for user '${targetUser.username}' has been successfully reset. The user can log in immediately.`,
+      reset_ips: result.resetIps,
+    });
+  } catch {
+    return res.status(500).json({ success: false, message: 'Failed to reset user login lockout.' });
+  }
+});
+
+// 9. Admin resets all active login lockouts & rate limits
+router.post('/reset-all-lockouts', async (_req: Request, res: Response) => {
+  try {
+    await resetAllAuthLockouts();
+    return res.json({
+      success: true,
+      message: 'All login rate limits and lockouts have been successfully reset. All users can log in immediately.',
+    });
+  } catch {
+    return res.status(500).json({ success: false, message: 'Failed to reset all login lockouts.' });
   }
 });
 

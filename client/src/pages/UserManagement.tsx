@@ -49,7 +49,7 @@ export const UserManagement: React.FC = () => {
   // Confirm modal state
   const [confirmAction, setConfirmAction] = useState<{
     isOpen: boolean;
-    type: 'delete' | 'reset-mfa';
+    type: 'delete' | 'reset-mfa' | 'reset-lockout' | 'reset-all-lockouts';
     user: User | null;
     isLoading: boolean;
   }>({
@@ -326,6 +326,24 @@ export const UserManagement: React.FC = () => {
     }
   };
 
+  const promptResetLockout = (user: User) => {
+    setConfirmAction({
+      isOpen: true,
+      type: 'reset-lockout',
+      user,
+      isLoading: false,
+    });
+  };
+
+  const promptResetAllLockouts = () => {
+    setConfirmAction({
+      isOpen: true,
+      type: 'reset-all-lockouts',
+      user: null,
+      isLoading: false,
+    });
+  };
+
   const promptResetMfa = (user: User) => {
     setConfirmAction({
       isOpen: true,
@@ -449,13 +467,23 @@ export const UserManagement: React.FC = () => {
             </h2>
           </div>
 
-          <button
-            onClick={fetchUsers}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
-            title="Refresh List"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={promptResetAllLockouts}
+              className="px-2.5 py-1 text-[11px] font-semibold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg flex items-center gap-1.5 transition"
+              title="Reset all login wait time & rate limits for all users/stations"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Reset All Lockouts</span>
+            </button>
+            <button
+              onClick={fetchUsers}
+              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+              title="Refresh List"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -577,6 +605,13 @@ export const UserManagement: React.FC = () => {
                           title="Edit User Details & Assigned Line"
                         >
                           <Edit className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => promptResetLockout(u)}
+                          className="p-1.5 text-slate-400 hover:text-emerald-400 rounded-lg hover:bg-slate-800 transition"
+                          title="Reset Login Wait Time / Rate Limit (Buka Kunci Tunggu 5 Menit)"
+                        >
+                          <Unlock className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => {

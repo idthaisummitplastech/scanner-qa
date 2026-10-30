@@ -6,7 +6,8 @@ import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { pool } from '../db';
 import { requireAuth } from '../middleware/auth';
-import { loginLimiter, mfaLimiter } from '../middleware/rateLimit';
+import { loginLimiter, mfaLimiter, recordFailedLoginAttempt, clearFailedLoginAttempt } from '../middleware/rateLimit';
+import { getClientIp } from '../utils/ip';
 import { JWT_SECRET } from '../config';
 
 const router = Router();
@@ -33,14 +34,21 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     );
 
     if (result.rows.length === 0) {
+      recordFailedLoginAttempt(username, getClientIp(req));
       return res.status(401).json({ success: false, message: 'Invalid username, employee ID, or password.' });
     }
 
     const user = result.rows[0];
     const isPasswordValid = await bcrypt.compare(password, user.password_hash);
     if (!isPasswordValid) {
+      recordFailedLoginAttempt(username, getClientIp(req));
       return res.status(401).json({ success: false, message: 'Invalid username, employee ID, or password.' });
     }
+
+    // Clear any failed attempts upon correct password
+    clearFailedLoginAttempt(user.username);
+    if (user.employee_id) clearFailedLoginAttempt(user.employee_id);
+    if (user.email) clearFailedLoginAttempt(user.email);
 
     // If MFA is enabled, require MFA step
     if (user.mfa_enabled && user.mfa_secret) {
@@ -134,6 +142,7 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
     const isValid = authenticator.check(cleanedCode, user.mfa_secret);
 
     if (!isValid) {
+      recordFailedLoginAttempt(user.username, getClientIp(req));
       return res.status(400).json({ success: false, message: 'Invalid or expired 6-digit OTP code.' });
     }
 
