@@ -204,13 +204,12 @@ export const Login: React.FC = () => {
                   return (
                     <div
                       key={idx}
-                      className={`w-7 h-1 rounded-full transition-all duration-200 ${
-                        digit
+                      className={`w-7 h-1 rounded-full transition-all duration-200 ${digit
                           ? 'bg-teal-400'
                           : isCurrent
-                          ? 'bg-teal-500/50 animate-pulse'
-                          : 'bg-slate-700'
-                      }`}
+                            ? 'bg-teal-500/50 animate-pulse'
+                            : 'bg-slate-700'
+                        }`}
                     />
                   );
                 })}
