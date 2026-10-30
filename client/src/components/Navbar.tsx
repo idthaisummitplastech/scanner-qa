@@ -159,7 +159,7 @@ export const Navbar: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition"
               >
                 <UserIcon className="w-4 h-4" />
-                <span>Sign In (MFA)</span>
+                <span>Sign In</span>
               </Link>
             )}
           </div>

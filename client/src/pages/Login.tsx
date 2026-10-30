@@ -178,21 +178,48 @@ export const Login: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 text-center">
+              <label className="block text-xs font-semibold text-slate-300 mb-2 text-center">
                 6-Digit Authenticator Code
               </label>
               <div className="relative">
                 <input
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   required
                   autoFocus
-                  placeholder="000000"
+                  placeholder=""
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9]/g, ''))}
-                  className="w-full py-3 px-4 bg-slate-900 border border-slate-700 rounded-xl text-center text-2xl font-mono tracking-[0.35em] font-black text-white focus:outline-none focus:border-teal-500"
+                  className="w-full py-3.5 px-4 bg-slate-900 border border-slate-700 rounded-xl text-center text-3xl font-mono tracking-[0.35em] font-black text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
                 />
               </div>
+
+              {/* Visual 6-box slot helper & digit counter to prevent any confusion */}
+              <div className="flex justify-center gap-2 mt-3">
+                {[0, 1, 2, 3, 4, 5].map((idx) => {
+                  const digit = otpCode[idx];
+                  const isCurrent = idx === otpCode.length;
+                  return (
+                    <div
+                      key={idx}
+                      className={`w-7 h-1 rounded-full transition-all duration-200 ${
+                        digit
+                          ? 'bg-teal-400'
+                          : isCurrent
+                          ? 'bg-teal-500/50 animate-pulse'
+                          : 'bg-slate-700'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-400 text-center mt-2">
+                {otpCode.length === 0
+                  ? 'Type the 6-digit code from Google Authenticator'
+                  : `${otpCode.length} of 6 digits entered`}
+              </p>
             </div>
 
             <button

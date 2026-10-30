@@ -216,6 +216,12 @@ html:not(.dark) textarea::placeholder {
   color: #94a3b8 !important;
 }
 
+/* Prevent browser (Firefox/Chrome) placeholder overlap on focused inputs */
+input:focus::placeholder,
+input:focus::-moz-placeholder {
+  color: transparent !important;
+}
+
 /* Modals */
 html:not(.dark) .fixed.inset-0.bg-black\/70,
 html:not(.dark) .fixed.inset-0.bg-black\/80 {
