@@ -163,20 +163,27 @@ jobs:
             Invoke-Robocopy "$buildDir\server\node_modules" "server\node_modules"
           } else { Write-Host "server package-lock sama - skip." }
 
-          # Verifikasi: cek semua critical dependencies bisa di-resolve dari server/
-          Write-Host "Verifikasi server dependencies..."
+          # Verifikasi: require() semua critical deps (bukan require.resolve!)
+          # require() juga load transitive deps (express->finalhandler->unpipe dll)
+          Write-Host "Verifikasi server dependencies (deep require)..."
           Set-Location "$liveDir\server"
-          $verifyScript = "try { ['express','helmet','cors','dotenv','pg','jsonwebtoken','bcryptjs','multer','otplib','qrcode','exceljs','express-rate-limit'].forEach(d => require.resolve(d)); console.log('ALL_OK'); } catch(e) { console.log('MISSING:' + e.message); process.exit(1); }"
+          $verifyScript = "try { ['express','helmet','cors','dotenv','pg','jsonwebtoken','bcryptjs','multer','otplib','qrcode','exceljs','express-rate-limit'].forEach(d => { require(d); }); console.log('ALL_OK'); } catch(e) { console.log('MISSING:' + e.code + ':' + e.message); process.exit(1); }"
           $verifyResult = node -e $verifyScript 2>&1 | Out-String
           $verifyExit = $LASTEXITCODE
           Set-Location $liveDir
 
-          if ($verifyResult -match "MISSING" -or $verifyExit -ne 0) {
+          if ($verifyResult -notmatch "ALL_OK" -or $verifyExit -ne 0) {
             Write-Host "Dependency verification gagal: $verifyResult"
             Write-Host "Fallback: npm install di live server..."
             Set-Location "$liveDir\server"
             npm.cmd install --legacy-peer-deps
             if ($LASTEXITCODE -ne 0) { throw "npm install fallback gagal" }
+            Set-Location $liveDir
+            # Re-verify setelah npm install
+            Write-Host "Re-verifikasi setelah npm install..."
+            Set-Location "$liveDir\server"
+            node -e "['express','helmet','cors','dotenv','pg','jsonwebtoken','bcryptjs','multer','otplib','qrcode','exceljs','express-rate-limit'].forEach(d => { require(d); }); console.log('RE-VERIFY OK');"
+            if ($LASTEXITCODE -ne 0) { throw "Server dependencies masih gagal setelah npm install!" }
             Set-Location $liveDir
           } else {
             Write-Host "Semua server dependencies terverifikasi OK."
