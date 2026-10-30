@@ -111,6 +111,12 @@ jobs:
           Write-Host "--- ATOMIC SWAP + RELOAD (downtime 1-2 detik) ---"
           Set-Location $liveDir
 
+          # Capture lockfile hashes BEFORE git reset changes local files
+          $prevLockRoot  = Get-FileHash ".\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $prevLockSrv   = Get-FileHash "server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $buildLockRoot = Get-FileHash "$buildDir\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $buildLockSrv  = Get-FileHash "$buildDir\server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+
           # Stop PM2 process
           try { npx pm2 stop $pm2Name 2>&1 | Out-String | Write-Host } catch {}
           Start-Sleep -Seconds 2
@@ -133,24 +139,34 @@ jobs:
           }
           Copy-Item "$buildDir\client\dist" "client\dist" -Recurse -Force
 
-          # Sync node_modules jika package-lock berubah
+          # Sync node_modules jika package-lock berubah ATAU modul server belum lengkap
           # Root
-          $liveLockRoot  = Get-FileHash ".\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
-          $buildLockRoot = Get-FileHash "$buildDir\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
-          if ($liveLockRoot.Hash -ne $buildLockRoot.Hash) {
-            Write-Host "root package-lock berbeda - sync node_modules..."
+          $rootNeedSync = ($prevLockRoot.Hash -ne $buildLockRoot.Hash) -or (!(Test-Path "node_modules"))
+          if ($rootNeedSync) {
+            Write-Host "root node_modules perlu di-sync..."
             if (Test-Path "node_modules") { Remove-Item -Recurse -Force "node_modules" -ErrorAction SilentlyContinue; Start-Sleep 1 }
             Copy-Item "$buildDir\node_modules" ".\node_modules" -Recurse -Force
           } else { Write-Host "root package-lock sama - skip." }
 
           # Server
-          $liveLockSrv  = Get-FileHash "server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
-          $buildLockSrv = Get-FileHash "$buildDir\server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
-          if ($liveLockSrv.Hash -ne $buildLockSrv.Hash) {
-            Write-Host "server package-lock berbeda - sync node_modules..."
+          $srvHelmetMissing = !(Test-Path "server\node_modules\helmet")
+          $srvNeedSync = ($prevLockSrv.Hash -ne $buildLockSrv.Hash) -or $srvHelmetMissing -or (!(Test-Path "server\node_modules"))
+          if ($srvNeedSync) {
+            Write-Host "server node_modules perlu di-sync (lock changed=$($prevLockSrv.Hash -ne $buildLockSrv.Hash), helmet missing=$srvHelmetMissing)..."
             if (Test-Path "server\node_modules") { Remove-Item -Recurse -Force "server\node_modules" -ErrorAction SilentlyContinue; Start-Sleep 1 }
             Copy-Item "$buildDir\server\node_modules" "server\node_modules" -Recurse -Force
+            if (!(Test-Path "server\node_modules\helmet") -and (Test-Path "$buildDir\server\node_modules\helmet")) {
+              Copy-Item "$buildDir\server\node_modules\helmet" "server\node_modules\helmet" -Recurse -Force
+            }
           } else { Write-Host "server package-lock sama - skip." }
+
+          # Fallback: jika helmet masih tidak ada di live server, jalankan npm install di live server
+          if (!(Test-Path "server\node_modules\helmet")) {
+            Write-Host "Warning: helmet tidak ada di server\node_modules. Menjalankan npm install di live server..."
+            Set-Location "$liveDir\server"
+            npm.cmd install --legacy-peer-deps
+            Set-Location $liveDir
+          }
 
           # Copy package files
           Copy-Item "$buildDir\package.json" ".\package.json" -Force -ErrorAction SilentlyContinue
