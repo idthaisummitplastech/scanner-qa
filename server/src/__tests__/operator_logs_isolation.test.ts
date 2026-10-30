@@ -39,7 +39,7 @@ describe('Item 2: Operator logs workstation isolation', () => {
   });
 
   it('FAIL BEFORE FIX: operator with assigned_computer_code trying ?computer_code=OTHER should have the param ignored and see only assigned PC', async () => {
-    (pool.query as any).mockImplementation(async (sql: string, params: any[]) => {
+    (pool.query as any).mockImplementation(async (sql: string) => {
       if (sql.includes('SELECT assigned_computer_code FROM users')) {
         return { rows: [{ assigned_computer_code: 'LINE-01' }] };
       }

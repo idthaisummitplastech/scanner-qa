@@ -3,7 +3,6 @@ import express from 'express';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { JWT_SECRET } from '../config';
 
 // Mock DB pool
 vi.mock('../db', () => ({
