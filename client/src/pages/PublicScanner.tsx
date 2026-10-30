@@ -285,6 +285,21 @@ export const PublicScanner: React.FC = () => {
     };
   }, [scanMode, selectedCameraId, targetFormat]);
 
+  // Restart camera when exiting native fullscreen (fixes black screen after closing FullscreenLoopPlayer)
+  useEffect(() => {
+    const handleFullscreenExit = () => {
+      if (!document.fullscreenElement && scanMode === 'camera') {
+        // Small delay to let browser finalize layout after fullscreen exit
+        setTimeout(() => {
+          startCamera();
+        }, 300);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenExit);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenExit);
+  }, [scanMode, selectedCameraId, targetFormat]);
+
   // 2. Hardware Barcode Gun listener (Interprets rapid keystrokes + Enter key)
   useEffect(() => {
     let buffer = '';
@@ -846,6 +861,10 @@ export const PublicScanner: React.FC = () => {
           onClose={() => {
             setIsFullscreenLoopOpen(false);
             currentPlayingBarcodeRef.current = '';
+            // Restart camera after closing fullscreen video player
+            if (scanMode === 'camera') {
+              setTimeout(() => startCamera(), 400);
+            }
           }}
         />
       )}
