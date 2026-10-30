@@ -19,7 +19,8 @@ import {
   FileDown,
   FileUp,
   FileSpreadsheet,
-  UploadCloud
+  UploadCloud,
+  Unlock
 } from 'lucide-react';
 
 export const UserManagement: React.FC = () => {
