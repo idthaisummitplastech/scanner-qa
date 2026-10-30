@@ -72,7 +72,7 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
         must_change_password: !!user.must_change_password
       },
       JWT_SECRET,
-      { expiresIn: '12h' }
+      { expiresIn: '8h' }
     );
 
     return res.json({
@@ -150,7 +150,7 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
         must_change_password: !!user.must_change_password
       },
       JWT_SECRET,
-      { expiresIn: '12h' }
+      { expiresIn: '8h' }
     );
 
     return res.json({

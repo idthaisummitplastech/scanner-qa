@@ -36,6 +36,13 @@ export async function apiRequest<T = unknown>(
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      removeToken();
+      if (typeof window !== 'undefined' && window.location && window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+    }
+
     let errorMsg = 'An error occurred while processing the server request.';
     try {
       const errData = await response.json();
