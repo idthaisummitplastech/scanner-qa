@@ -287,18 +287,22 @@ export const PublicScanner: React.FC = () => {
 
   // Restart camera when exiting native fullscreen (fixes black screen after closing FullscreenLoopPlayer)
   useEffect(() => {
-    const handleFullscreenExit = () => {
-      if (!document.fullscreenElement && scanMode === 'camera') {
-        // Small delay to let browser finalize layout after fullscreen exit
-        setTimeout(() => {
-          startCamera();
-        }, 300);
+    const handleFullscreenExit = async () => {
+      // Only act when EXITING fullscreen (not entering)
+      if (!document.fullscreenElement && scanMode === 'camera' && !isFullscreenLoopOpen) {
+        // Wait for browser to finalize layout after fullscreen exit
+        await new Promise(resolve => setTimeout(resolve, 500));
+        try {
+          await startCamera();
+        } catch (err) {
+          console.warn('Camera restart after fullscreen exit failed:', err);
+        }
       }
     };
 
     document.addEventListener('fullscreenchange', handleFullscreenExit);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenExit);
-  }, [scanMode, selectedCameraId, targetFormat]);
+  }, [scanMode, selectedCameraId, targetFormat, isFullscreenLoopOpen]);
 
   // 2. Hardware Barcode Gun listener (Interprets rapid keystrokes + Enter key)
   useEffect(() => {
@@ -852,7 +856,7 @@ export const PublicScanner: React.FC = () => {
       />
 
       {/* Fullscreen sequential video loop player: 1 by 1 fullscreen, infinite loop */}
-      {lastScanResult && lastScanResult.videos && lastScanResult.videos.length > 0 && (
+      {isFullscreenLoopOpen && lastScanResult && lastScanResult.videos && lastScanResult.videos.length > 0 && (
         <FullscreenLoopPlayer
           isOpen={isFullscreenLoopOpen}
           videos={lastScanResult.videos}
@@ -861,10 +865,6 @@ export const PublicScanner: React.FC = () => {
           onClose={() => {
             setIsFullscreenLoopOpen(false);
             currentPlayingBarcodeRef.current = '';
-            // Restart camera after closing fullscreen video player
-            if (scanMode === 'camera') {
-              setTimeout(() => startCamera(), 400);
-            }
           }}
         />
       )}

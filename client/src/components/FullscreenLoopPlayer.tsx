@@ -334,11 +334,17 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
     }
   };
 
-  // Clean close: exit fullscreen if active, then onClose
-  const handleClose = () => {
+  // Clean close: exit fullscreen if active, WAIT for it to complete, then onClose
+  const handleClose = async () => {
     clearPhotoTimers();
     if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // ignore fullscreen exit errors
+      }
+      // Give browser extra time to finalize layout after fullscreen exit
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
     onClose();
   };
@@ -388,7 +394,6 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, fitMode, isMuted, isPlaying, isPinned, videos.length, handleUserActivity, isCurrentPhoto, photoCountdown, currentItem]);
 
-  if (!isOpen || !videos || videos.length === 0) return null;
 
   // Looping handler for videos
   const handleVideoEnded = () => {
@@ -474,6 +479,8 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
   const countdownProgress = isCurrentPhoto
     ? ((totalDuration - photoCountdown) / totalDuration) * 100
     : 0;
+
+  if (!isOpen || !videos || videos.length === 0) return null;
 
   // Render via React Portal directly into document.body to ensure zero stacking context leaks
   return createPortal(

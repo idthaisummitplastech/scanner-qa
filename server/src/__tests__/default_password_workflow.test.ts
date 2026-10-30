@@ -124,9 +124,18 @@ describe('Item 1: Default user password from env & must_change_password workflow
   });
 
   it('getDefaultUserPassword returns fallback in test environment', () => {
-    const defaultPass = getDefaultUserPassword();
-    expect(defaultPass).toBeDefined();
-    expect(defaultPass.length).toBeGreaterThanOrEqual(8);
-    expect(defaultPass).not.toBe(['Itsp', '2026'].join('@'));
+    const orig = process.env.DEFAULT_USER_PASSWORD;
+    try {
+      delete process.env.DEFAULT_USER_PASSWORD;
+      const defaultPass = getDefaultUserPassword();
+      expect(defaultPass).toBeDefined();
+      expect(defaultPass.length).toBeGreaterThanOrEqual(8);
+      expect(defaultPass).toBe('DevTestPass#2026');
+      expect(defaultPass).not.toBe(['Itsp', '2026'].join('@'));
+    } finally {
+      if (orig !== undefined) {
+        process.env.DEFAULT_USER_PASSWORD = orig;
+      }
+    }
   });
 });
