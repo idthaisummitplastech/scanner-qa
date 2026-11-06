@@ -3,17 +3,17 @@ import { apiRequest, getToken } from '../utils/api';
 import { User, Computer } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { 
-  Users, 
-  UserPlus, 
-  ShieldCheck, 
-  ShieldAlert, 
-  KeyRound, 
-  Trash2, 
-  Edit, 
-  X, 
-  AlertCircle, 
-  CheckCircle2, 
+import {
+  Users,
+  UserPlus,
+  ShieldCheck,
+  ShieldAlert,
+  KeyRound,
+  Trash2,
+  Edit,
+  X,
+  AlertCircle,
+  CheckCircle2,
   RefreshCw,
   Monitor,
   FileDown,
@@ -128,7 +128,7 @@ export const UserManagement: React.FC = () => {
       const res = await fetch('/api/users/template', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (!res.ok) throw new Error('Gagal mengunduh template Excel.');
+      if (!res.ok) throw new Error('Failed to download Excel template.');
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -139,7 +139,7 @@ export const UserManagement: React.FC = () => {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Gagal mengunduh template.');
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to download template.');
     } finally {
       setIsDownloadingTemplate(false);
     }
@@ -148,7 +148,7 @@ export const UserManagement: React.FC = () => {
   const handleBulkImport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bulkFile) {
-      setErrorMsg('Silakan pilih file Excel (.xlsx) terlebih dahulu.');
+      setErrorMsg('Please select an Excel file (.xlsx) first.');
       return;
     }
 
@@ -183,7 +183,7 @@ export const UserManagement: React.FC = () => {
         fetchUsers();
       }
     } catch (err: unknown) {
-      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Gagal mengimpor file Excel.');
+      setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to import Excel file.');
     } finally {
       setIsUploadingBulk(false);
     }
@@ -415,10 +415,10 @@ export const UserManagement: React.FC = () => {
             onClick={handleDownloadTemplate}
             disabled={isDownloadingTemplate}
             className="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-slate-200 rounded-xl text-xs font-semibold transition flex items-center gap-2 border border-slate-700 shadow-sm"
-            title="Download Template Excel (.xlsx) dengan petunjuk pengisian"
+            title="Download Excel Template (.xlsx) with fill-in guide"
           >
             <FileDown className="w-4 h-4 text-teal-400" />
-            <span>{isDownloadingTemplate ? 'Mengunduh...' : 'Template Excel'}</span>
+            <span>{isDownloadingTemplate ? 'Downloading...' : 'Excel Template'}</span>
           </button>
 
           <button
@@ -551,22 +551,20 @@ export const UserManagement: React.FC = () => {
                     </td>
                     <td className="py-3">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono ${
-                          u.role === 'admin'
-                            ? 'bg-purple-950 text-purple-300 border border-purple-800'
-                            : 'bg-slate-800 text-slate-300 border border-slate-700'
-                        }`}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono ${u.role === 'admin'
+                          ? 'bg-purple-950 text-purple-300 border border-purple-800'
+                          : 'bg-slate-800 text-slate-300 border border-slate-700'
+                          }`}
                       >
                         {u.role}
                       </span>
                     </td>
                     <td className="py-3">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono tracking-wider ${
-                          u.plant === 'GIIC'
-                            ? 'bg-amber-950/80 text-amber-300 border border-amber-800'
-                            : 'bg-cyan-950/80 text-cyan-300 border border-cyan-800'
-                        }`}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono tracking-wider ${u.plant === 'GIIC'
+                          ? 'bg-amber-950/80 text-amber-300 border border-amber-800'
+                          : 'bg-cyan-950/80 text-cyan-300 border border-cyan-800'
+                          }`}
                       >
                         {u.plant || 'KIIC'}
                       </span>
@@ -696,7 +694,7 @@ export const UserManagement: React.FC = () => {
                   <option value="GIIC">GIIC (Cikarang)</option>
                 </select>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Lokasi plant operasional user (terstandarisasi: KIIC atau GIIC).
+                  Operational user plant location (standardized: KIIC or GIIC).
                 </p>
               </div>
 
@@ -798,19 +796,19 @@ export const UserManagement: React.FC = () => {
                       onClick={() => setPassword('')}
                       className="text-[11px] text-slate-400 hover:text-rose-400 underline"
                     >
-                      Kosongkan untuk memakai password default sistem
+                      Leave blank to use system default password
                     </button>
                   )}
                 </div>
                 <input
                   type="text"
-                  placeholder="Kosongkan untuk memakai password default sistem"
+                  placeholder="Leave blank to use system default password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Kosongkan untuk memakai password default sistem. Pengguna wajib mengganti password saat login pertama.
+                  Leave blank to use the default system password. The user must change the password upon first login.
                 </p>
               </div>
 
@@ -943,7 +941,7 @@ export const UserManagement: React.FC = () => {
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Digunakan untuk login ke sistem.
+                  Used for logging into the system.
                 </p>
               </div>
 
@@ -1017,20 +1015,20 @@ export const UserManagement: React.FC = () => {
                       onClick={() => setNewPassword('')}
                       className="text-[11px] text-slate-400 hover:text-rose-400 underline"
                     >
-                      Kosongkan untuk memakai password default sistem
+                      Leave blank to use system default password
                     </button>
                   )}
                 </div>
                 <input
                   type="text"
                   autoFocus
-                  placeholder="Kosongkan untuk memakai password default sistem"
+                  placeholder="Leave blank to use system default password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-teal-500"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Kosongkan untuk memakai password default sistem. Pengguna wajib mengganti password saat login berikutnya.
+                  Leave blank to use the default system password. The user must change the password upon subsequent login.
                 </p>
               </div>
 
@@ -1087,7 +1085,7 @@ export const UserManagement: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-teal-300 flex items-center gap-1.5">
                     <FileDown className="w-3.5 h-3.5" />
-                    Belum punya format Excel-nya?
+                    Don't have the Excel format yet?
                   </span>
                   <button
                     type="button"
@@ -1099,19 +1097,19 @@ export const UserManagement: React.FC = () => {
                   </button>
                 </div>
                 <ul className="list-disc pl-4 space-y-1 text-slate-400 text-[11px]">
-                  <li><strong>Role:</strong> Isi <code>operator</code> atau <code>admin</code>.</li>
-                  <li><strong>Plant:</strong> Wajib diisi <code>KIIC</code> atau <code>GIIC</code>.</li>
-                  <li><strong>Assigned PC Line:</strong> Opsional. Boleh dikosongkan jika operator tidak dibatasi ke workstation tertentu.</li>
-                  <li><strong>Password:</strong> Wajib diisi (minimal 8 karakter, kombinasi huruf besar, huruf kecil, angka, dan karakter khusus).</li>
+                  <li><strong>Role:</strong> Enter <code>operator</code> or <code>admin</code>.</li>
+                  <li><strong>Plant:</strong> Required. Enter <code>KIIC</code> or <code>GIIC</code>.</li>
+                  <li><strong>Assigned PC Line:</strong> Optional. Leave blank if operator is not restricted to a specific workstation.</li>
+                  <li><strong>Password:</strong> Required (min 8 characters, mix of uppercase, lowercase, numbers, and special characters).</li>
                 </ul>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Pilih File Excel (.xlsx)</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-2">Select Excel File (.xlsx)</label>
                 <label className="border-2 border-dashed border-slate-700 hover:border-teal-500 rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer bg-slate-900/50 hover:bg-slate-900 transition">
                   <UploadCloud className="w-8 h-8 text-teal-400 mb-2" />
                   <span className="text-xs font-semibold text-white">
-                    {bulkFile ? bulkFile.name : 'Klik untuk memilih file Excel (.xlsx)'}
+                    {bulkFile ? bulkFile.name : 'Click to select an Excel file (.xlsx)'}
                   </span>
                   <span className="text-[11px] text-slate-500 mt-1">
                     {bulkFile ? `${(bulkFile.size / 1024).toFixed(1)} KB` : 'Format file Excel .xlsx atau .xls'}

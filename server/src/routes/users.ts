@@ -55,12 +55,12 @@ router.get('/template', async (_req: Request, res: Response) => {
     sheet.columns = [
       { header: 'Full Name *', key: 'name', width: 26 },
       { header: 'Employee ID * (Operator)', key: 'employee_id', width: 24 },
-      { header: 'Username (Admin / Khusus)', key: 'username', width: 24 },
+      { header: 'Username (Admin / Custom)', key: 'username', width: 24 },
       { header: 'Role * (operator / admin)', key: 'role', width: 24 },
       { header: 'Plant * (KIIC / GIIC)', key: 'plant', width: 20 },
-      { header: 'Email (Opsional)', key: 'email', width: 26 },
-      { header: 'Assigned PC Line (Opsional)', key: 'assigned_computer_code', width: 26 },
-      { header: 'Password * (Wajib: Min 8 char, kombinasi Besar, Kecil, Angka, Simbol)', key: 'password', width: 45 }
+      { header: 'Email (Optional)', key: 'email', width: 26 },
+      { header: 'Assigned PC Line (Optional)', key: 'assigned_computer_code', width: 26 },
+      { header: 'Password * (Required: Min 8 char, mix Upper, Lower, Number, Symbol)', key: 'password', width: 45 }
     ];
 
     const headerRow = sheet.getRow(1);
@@ -111,7 +111,7 @@ router.get('/template', async (_req: Request, res: Response) => {
     const compResult = await pool.query(
       `SELECT computer_code, name, location FROM computers ORDER BY computer_code ASC`
     );
-    const infoSheet = workbook.addWorksheet('Daftar Workstation & Petunjuk');
+    const infoSheet = workbook.addWorksheet('Workstation List & Guide');
     infoSheet.columns = [
       { header: 'Computer Code', key: 'computer_code', width: 22 },
       { header: 'Station Name', key: 'name', width: 32 },
@@ -129,8 +129,8 @@ router.get('/template', async (_req: Request, res: Response) => {
 
     if (compResult.rows.length === 0) {
       infoSheet.addRow({
-        computer_code: '(Belum ada komputer terdaftar)',
-        name: 'Dapat dikosongkan di template',
+        computer_code: '(No registered computers yet)',
+        name: 'Can be left blank in template',
         location: '-'
       });
     } else {
@@ -156,7 +156,7 @@ router.get('/template', async (_req: Request, res: Response) => {
     res.end();
   } catch (error) {
     console.error('Template export error:', error);
-    res.status(500).json({ success: false, message: 'Gagal membuat template Excel.' });
+    res.status(500).json({ success: false, message: 'Failed to generate Excel template.' });
   }
 });
 
@@ -164,7 +164,7 @@ router.get('/template', async (_req: Request, res: Response) => {
 router.post('/bulk-import', upload.single('file'), async (req: Request, res: Response) => {
   try {
     if (!req.file || (!req.file.path && !req.file.buffer)) {
-      return res.status(400).json({ success: false, message: 'File Excel (.xlsx) wajib diunggah.' });
+      return res.status(400).json({ success: false, message: 'Excel file (.xlsx) is required.' });
     }
 
     const workbook = new ExcelJS.Workbook();
@@ -176,7 +176,7 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
 
     const sheet = workbook.getWorksheet(1);
     if (!sheet) {
-      return res.status(400).json({ success: false, message: 'Sheet data tidak ditemukan di file Excel.' });
+      return res.status(400).json({ success: false, message: 'Data sheet not found in Excel file.' });
     }
 
     // Ambil daftar komputer valid untuk mencegah foreign key error
@@ -186,7 +186,7 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
     if (totalRows > MAX_DATA_ROWS + 1) {
       return res.status(400).json({
         success: false,
-        message: `Jumlah baris data Excel (${totalRows - 1} baris) melebihi batas maksimum 2.000 baris.`
+        message: `Excel data rows count (${totalRows - 1} rows) exceeds maximum limit of 2,000 rows.`
       });
     }
 
@@ -215,12 +215,12 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
       const employee_id = rawEmployeeId || null;
       const username = (rawUsername || employee_id || name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '')).toLowerCase();
       if (!rawPassword) {
-        errors.push(`Baris ${rowNumber} (${name}): Password wajib diisi.`);
+        errors.push(`Row ${rowNumber} (${name}): Password is required.`);
         return;
       }
       const complexity = validatePasswordComplexity(rawPassword);
       if (!complexity.valid) {
-        errors.push(`Baris ${rowNumber} (${name}): Password tidak memenuhi syarat (${complexity.message}).`);
+        errors.push(`Row ${rowNumber} (${name}): Password does not meet requirements (${complexity.message}).`);
         return;
       }
       const password = rawPassword;
@@ -231,12 +231,12 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
         if (validComputers.has(rawComp)) {
           assigned_computer_code = rawComp;
         } else {
-          errors.push(`Baris ${rowNumber} (${name}): Kode PC '${rawComp}' belum ada di master komputer, diatur ke Kosong (Bebas PC).`);
+          errors.push(`Row ${rowNumber} (${name}): PC code '${rawComp}' not found in computer master, set to Empty (Any PC).`);
         }
       }
 
       if (role === 'operator' && !employee_id) {
-        errors.push(`Baris ${rowNumber} (${name}): Employee ID wajib diisi untuk akun Operator.`);
+        errors.push(`Row ${rowNumber} (${name}): Employee ID is required for Operator accounts.`);
         return;
       }
 
@@ -256,7 +256,7 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
     if (rowsToInsert.length === 0) {
       return res.status(400).json({
         success: false,
-        message: 'Tidak ada baris data user yang valid untuk diimport.',
+        message: 'No valid user data rows to import.',
         errors
       });
     }
@@ -276,7 +276,7 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
 
       if (check.rows.length > 0) {
         skippedCount++;
-        errors.push(`Baris ${item.rowNumber}: User '${item.username}' (${item.name}) sudah ada di sistem (dilewati).`);
+        errors.push(`Row ${item.rowNumber}: User '${item.username}' (${item.name}) already exists in the system (skipped).`);
         continue;
       }
 
@@ -291,14 +291,14 @@ router.post('/bulk-import', upload.single('file'), async (req: Request, res: Res
 
     return res.json({
       success: true,
-      message: `Berhasil mengimpor ${insertedCount} user. ${skippedCount > 0 ? `(${skippedCount} user dilewati/duplikat)` : ''}`,
+      message: `Successfully imported ${insertedCount} user(s). ${skippedCount > 0 ? `(${skippedCount} user(s) skipped/duplicate)` : ''}`,
       inserted: insertedCount,
       skipped: skippedCount,
       errors
     });
   } catch (error: unknown) {
     console.error('Bulk import error:', error);
-    const message = error instanceof Error ? error.message : 'Gagal memproses file Excel.';
+    const message = error instanceof Error ? error.message : 'Failed to process Excel file.';
     return res.status(500).json({ success: false, message });
   } finally {
     if (req.file?.path) {

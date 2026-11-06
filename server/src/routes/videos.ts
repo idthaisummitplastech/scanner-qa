@@ -208,7 +208,7 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
     if (check.rows.length > 0) {
       return res.status(400).json({
         success: false,
-        message: `Folder barcode '${cleanBarcode}' sudah ada untuk Plant ${cleanPlant}.`
+        message: `Barcode folder '${cleanBarcode}' already exists for Plant ${cleanPlant}.`
       });
     }
 
@@ -285,7 +285,7 @@ router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
         [newPlant, newBarcode, folderId]
       );
       if (checkCollision.rows.length > 0) {
-        return res.status(400).json({ success: false, message: `Barcode '${newBarcode}' sudah digunakan di Plant ${newPlant}.` });
+        return res.status(400).json({ success: false, message: `Barcode '${newBarcode}' is already in use at Plant ${newPlant}.` });
       }
     }
 
