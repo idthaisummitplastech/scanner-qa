@@ -1,0 +1,54 @@
+{
+  "date": "2026-11-11",
+  "target": "isolated QA backend only",
+  "authenticated": [
+    {
+      "endpoint": "/api/me/menus",
+      "status": 200
+    },
+    {
+      "endpoint": "/api/roles/metadata",
+      "status": 200
+    },
+    {
+      "endpoint": "/api/roles",
+      "status": 200
+    },
+    {
+      "endpoint": "/api/users",
+      "status": 200
+    },
+    {
+      "endpoint": "/api/dashboard/stats",
+      "status": 200
+    },
+    {
+      "endpoint": "/api/videos/folders",
+      "status": 200
+    },
+    {
+      "endpoint": "/api/logs",
+      "status": 200
+    },
+    {
+      "endpoint": "/api/computers",
+      "status": 200
+    }
+  ],
+  "public_scanner": {
+    "status": "MATCH",
+    "media_count": 1,
+    "valid_signed_url": 200,
+    "unsigned_url": 403
+  },
+  "locked_station": "PC-LINE-01",
+  "super_admin_menu_keys": [
+    "dashboard",
+    "scanner",
+    "videos",
+    "scan_logs",
+    "workstations",
+    "user.manage",
+    "role.manage"
+  ]
+}

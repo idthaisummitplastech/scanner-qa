@@ -1,0 +1,76 @@
+{
+  "date": "2026-11-10",
+  "database": "system_qgate_stage2_404d035abd_test",
+  "target": "isolated fixture schema; never the application DB",
+  "dry_run": {
+    "mode": "dry-run",
+    "applied": false,
+    "mapping": [
+      {
+        "id": 1,
+        "role": "admin",
+        "target": "Super Admin"
+      },
+      {
+        "id": 2,
+        "role": "operator",
+        "target": "Operator Migrasi"
+      },
+      {
+        "id": 3,
+        "role": "operator",
+        "target": "Operator Migrasi"
+      },
+      {
+        "id": 4,
+        "role": "old-custom",
+        "target": null
+      },
+      {
+        "id": 5,
+        "role": "",
+        "target": null
+      }
+    ],
+    "unknown": [
+      {
+        "id": 4,
+        "role": "old-custom",
+        "target": null
+      },
+      {
+        "id": 5,
+        "role": "",
+        "target": null
+      }
+    ]
+  },
+  "dry_run_statements": [
+    "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'role_id'",
+    "SELECT id, role FROM users ORDER BY id",
+    "SELECT to_regclass(current_schema() || '.qgate_schema_migrations') AS history",
+    "SELECT to_regclass(current_schema() || '.roles') AS roles"
+  ],
+  "dry_run_select_only": true,
+  "dry_run_schema": {
+    "roles": null,
+    "history": null
+  },
+  "legacy_fields_unchanged": {
+    "dry_run": true,
+    "apply": true,
+    "rollback": true
+  },
+  "legacy_snapshot_sha256": "61f7d086b563a5311ffe8defb696f775a63887a05e4d288119589810125e44c8",
+  "apply_counts": {
+    "roles": 5,
+    "menus": 13,
+    "users": 5
+  },
+  "repeat_counts": {
+    "roles": 5,
+    "menus": 13,
+    "users": 5
+  },
+  "rollback": "passed"
+}

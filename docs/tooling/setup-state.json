@@ -1,0 +1,154 @@
+{
+  "version": "1.0",
+  "date": "2026-11-02",
+  "timezone": "Asia/Jakarta",
+  "project_root": "D:/Rifqi/kerja/scanner-quality",
+  "scope": "Tool installation, configuration, reference preparation and verification only",
+  "primary_workflow": "BMAD-METHOD stable",
+  "reference_root": "C:/Users/user/.codex/reference-repos",
+  "runtime": {
+    "node": "22.22.0",
+    "python": "3.13.0",
+    "uv": "0.13.6",
+    "uv_path": "C:/Users/user/.codex/tools/bmad-python/Scripts/uv.exe",
+    "user_path_added": [
+      "C:/Users/user/.codex/tools/bmad-python/Scripts",
+      "C:/Users/user/.local/bin"
+    ],
+    "fresh_terminal_path_tested": false
+  },
+  "components": [
+    {
+      "name": "BMAD-METHOD",
+      "version": "6.12.4",
+      "role": "primary project workflow",
+      "official_repository": "https://github.com/bmad-code-org/BMAD-METHOD",
+      "installation": ["_bmad", ".agents/skills/bmad-*"],
+      "method": "bmad-method@6.12.4 official installer; bmm module; codex integration; no shims",
+      "skills_discovered": 29,
+      "checks": ["manifest", "merged config resolver", "skill renderer", "native Codex discovery"],
+      "reference": {
+        "folder": "BMAD-METHOD",
+        "commit": "bab9082c3e884e0d72c759bcd1a6d90bcc01be84",
+        "branch": "V6.12",
+        "index_project": "ref-bmad-stable",
+        "index_status": "ready, limited fast coverage",
+        "nodes": 2599,
+        "edges": 3125
+      }
+    },
+    {
+      "name": "Superpowers",
+      "version": "7.0.1",
+      "role": "explicit support skills; no automatic lifecycle",
+      "official_repository": "https://github.com/obra/superpowers",
+      "method": "official Codex skill-installer GitHub helper, ref v7.0.1",
+      "installation_root": "C:/Users/user/.codex/skills",
+      "skills": ["systematic-debugging", "test-driven-development", "verification-before-completion", "requesting-code-review", "receiving-code-review"],
+      "implicit_invocation_policy": false,
+      "native_discovery": "5 enabled, no errors",
+      "reference": {
+        "folder": "superpowers",
+        "commit": "2ce8aa15d05bd57213e6f746f953aafb7ded7a8b",
+        "index_project": "ref-superpowers",
+        "index_status": "ready, limited fast coverage",
+        "nodes": 2033,
+        "edges": 3143
+      }
+    },
+    {
+      "name": "GitHub Spec Kit",
+      "version": "1.2.5",
+      "role": "optional CLI and local reference; project workflow not initialized",
+      "official_repository": "https://github.com/github/spec-kit",
+      "method": "uv tool from git+https://github.com/github/spec-kit.git@v1.2.5",
+      "executable": "C:/Users/user/.local/bin/specify.exe",
+      "checks": ["uv tool receipt", "--version", "--help"],
+      "reference": {
+        "folder": "spec-kit",
+        "commit": "4572a67fe0e72a6837e2d7bb0fda875bc41482e5",
+        "tag": "v1.2.5",
+        "index_project": "ref-spec-kit",
+        "index_status": "stale for stable checkout; refresh cancelled; use source directly",
+        "last_indexed_commit": "7370e592f3cd9c06e5b698983957e227c75b30e2",
+        "last_indexed_version": "1.2.6.dev0",
+        "last_indexed_at": "2026-11-02T02:16:10Z",
+        "nodes": 15783,
+        "edges": 81849
+      }
+    },
+    {
+      "name": "OpenSpec",
+      "version": "1.16.0",
+      "role": "optional CLI and local reference; project workflow not initialized",
+      "official_repository": "https://github.com/Fission-AI/OpenSpec",
+      "method": "global npm @fission-ai/openspec@1.16.0",
+      "installation": "C:/laragon/bin/nodejs/node-v22/node_modules/@fission-ai/openspec",
+      "command": "openspec.cmd",
+      "checks": ["npm global inventory", "--version", "--help"],
+      "reference": {
+        "folder": "OpenSpec",
+        "commit": "27c0515724decc633818c735ee596481eec78a8b",
+        "index_project": "ref-openspec",
+        "index_status": "ready, limited fast coverage",
+        "nodes": 12858,
+        "edges": 21942
+      }
+    },
+    {
+      "name": "Graphify",
+      "version": "0.9.100",
+      "role": "explicit secondary local code graph; codebase-memory remains primary",
+      "official_repository": "https://github.com/Graphify-Labs/graphify",
+      "method": "uv tool install graphifyy[sql]==0.9.100; graphify install --project --platform codex",
+      "executable": "C:/Users/user/.local/bin/graphify.exe",
+      "environment": "C:/Users/user/AppData/Roaming/uv/tools/graphifyy",
+      "project_skill": ".codex/skills/graphify",
+      "implicit_invocation_policy": false,
+      "hooks_watchers_mcp_enabled": false,
+      "backend": "none for verified extraction",
+      "graph": {
+        "path": "graphify-out",
+        "ignored_by_git": true,
+        "code_files": 85,
+        "nodes": 450,
+        "edges": 1090,
+        "communities": 35,
+        "excluded_path_audit_violations": 0,
+        "extraction_llm_tokens": {"input": 0, "output": 0},
+        "limitations": ["Partial TSX parse in client/src/pages/VideoManagement.tsx around line 599", "CSS/BAT and documents not covered"]
+      }
+    }
+  ],
+  "codex_discovery": {
+    "method": "app-server initialize and skills/list only; no model turn",
+    "total_relevant_skills": 35,
+    "errors": [],
+    "evidence": "C:/Users/user/.codex/reference-repos/codex-discovery-verification.json",
+    "implicit_invocation_behavior_tested": false
+  },
+  "integrity": {
+    "baseline_files_checked": 142,
+    "changed_baseline_files": 0,
+    "global_rules_unchanged": true,
+    "existing_user_source_diff_preserved": true,
+    "application_tests_run": false,
+    "database_migrations_run": false,
+    "deployment_publication_run": false
+  },
+  "known_gaps": [
+    "Spec Kit stable reference graph refresh unverified; use stable checkout source directly",
+    "Graphify partial TSX extraction",
+    "Existing codebase-memory partial parse of client/index.html line 7",
+    "Fresh terminal PATH and interactive model execution of every skill not tested"
+  ],
+  "hygiene": {
+    "discovery_scratch_removed": true,
+    "specific_bmad_render_smoke_snapshot_removed": true,
+    "graph_cache_retained_for_reuse_and_ignored": true,
+    "owned_spec_kit_refresh_processes_stopped": true,
+    "final_local_document_links_valid": true,
+    "gitignore_diff_check_passed": true
+  },
+  "quota_and_correctness": "No guaranteed quota savings or absence of defects"
+}

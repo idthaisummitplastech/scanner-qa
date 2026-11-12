@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { StationProvider } from './context/StationContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -14,13 +14,21 @@ import { VideoManagement } from './pages/VideoManagement';
 import { LogsPage } from './pages/LogsPage';
 import { UserManagement } from './pages/UserManagement';
 import { ComputerManagement } from './pages/ComputerManagement';
+import { Profile } from './pages/Profile';
+import { RoleManagement } from './pages/RoleManagement';
+import { AccessDenied } from './pages/AccessDenied';
+
+const AppNavbar: React.FC = () => {
+  const isProfile = ['/profile','/roles','/users','/access-denied'].includes(useLocation().pathname);
+  return <div className={isProfile ? 'w-full min-w-0 max-w-full overflow-x-auto md:overflow-visible [&>header>div]:min-w-[48rem]' : undefined} tabIndex={isProfile ? 0 : undefined} role={isProfile ? 'region' : undefined} aria-label={isProfile ? 'Navigasi akun' : undefined}><Navbar /></div>;
+};
 
 // Protected Route wrapper
-const ProtectedLayout: React.FC<{ children: React.ReactNode; requireAdmin?: boolean }> = ({ 
+const ProtectedLayout: React.FC<{ children: React.ReactNode; menuKey?: string }> = ({
   children, 
-  requireAdmin = false 
+  menuKey
 }) => {
-  const { user, isAuthenticated, isAdmin, isLoading, refreshUser, logout } = useAuth();
+  const { user, isAuthenticated, isLoading, refreshUser, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -50,14 +58,14 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode; requireAdmin?: bool
     );
   }
 
-  if (requireAdmin && !isAdmin) {
-    return <Navigate to="/logs" replace />;
+  if (menuKey && !user?.menus?.some(menu => menu.key === menuKey)) {
+    return <Navigate to="/access-denied" replace />;
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-4rem)]">
-      <Sidebar />
-      <main className="flex-1 overflow-y-auto bg-slate-100 dark:bg-[#090d16] transition-colors duration-200">
+    <div className="flex flex-col md:flex-row min-h-[calc(100vh-4rem)]">
+      <div className={menuKey ? 'contents' : 'hidden md:contents'}><Sidebar /></div>
+      <main className="min-w-0 flex-1 overflow-y-auto bg-slate-100 dark:bg-[#090d16] transition-colors duration-200">
         {children}
       </main>
     </div>
@@ -71,7 +79,7 @@ export function App() {
         <AuthProvider>
           <StationProvider>
             <div className="min-h-screen bg-slate-100 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors duration-200">
-              <Navbar />
+              <AppNavbar />
               <div className="flex-1">
               <Routes>
                 {/* 1. Public Scanner Routes (No Login Required) */}
@@ -85,7 +93,7 @@ export function App() {
                 <Route
                   path="/dashboard"
                   element={
-                    <ProtectedLayout requireAdmin={true}>
+                    <ProtectedLayout menuKey="dashboard">
                       <Dashboard />
                     </ProtectedLayout>
                   }
@@ -93,7 +101,7 @@ export function App() {
                 <Route
                   path="/videos"
                   element={
-                    <ProtectedLayout requireAdmin={true}>
+                    <ProtectedLayout menuKey="videos">
                       <VideoManagement />
                     </ProtectedLayout>
                   }
@@ -101,7 +109,7 @@ export function App() {
                 <Route
                   path="/logs"
                   element={
-                    <ProtectedLayout>
+                    <ProtectedLayout menuKey="scan_logs">
                       <LogsPage />
                     </ProtectedLayout>
                   }
@@ -109,7 +117,7 @@ export function App() {
                 <Route
                   path="/computers"
                   element={
-                    <ProtectedLayout requireAdmin={true}>
+                    <ProtectedLayout menuKey="workstations">
                       <ComputerManagement />
                     </ProtectedLayout>
                   }
@@ -117,11 +125,15 @@ export function App() {
                 <Route
                   path="/users"
                   element={
-                    <ProtectedLayout requireAdmin={true}>
+                    <ProtectedLayout menuKey="user.manage">
                       <UserManagement />
                     </ProtectedLayout>
                   }
                 />
+
+                <Route path="/roles" element={<ProtectedLayout menuKey="role.manage"><RoleManagement /></ProtectedLayout>} />
+                <Route path="/access-denied" element={<ProtectedLayout><AccessDenied /></ProtectedLayout>} />
+                <Route path="/profile" element={<ProtectedLayout><Profile /></ProtectedLayout>} />
 
                 {/* Catch all fallback */}
                 <Route path="*" element={<Navigate to="/" replace />} />

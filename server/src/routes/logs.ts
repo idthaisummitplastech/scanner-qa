@@ -13,7 +13,7 @@ interface LogExportRow {
 import { Router, Request, Response } from 'express';
 import ExcelJS from 'exceljs';
 import { pool } from '../db';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requirePermission } from '../middleware/auth';
 
 const router = Router();
 
@@ -77,21 +77,23 @@ function buildLogFilter(query: Record<string, unknown>) {
 }
 
 // 1. Get filtered logs for web UI
-router.get('/', requireAuth, async (req: Request, res: Response) => {
+router.get('/', requireAuth, requirePermission('scan_logs.view_own','scan_logs'), (req, res, next) => {
+  if (req.query.export === 'true') return requirePermission('scan_logs.export')(req, res, next);
+  return next();
+}, async (req: Request, res: Response) => {
   try {
     const effectiveQuery = { ...req.query };
 
     // Enforce PC line restriction for non-admin users (Item 2)
-    if (req.user?.role !== 'admin') {
-      const userCheck = await pool.query(`SELECT assigned_computer_code FROM users WHERE id = $1`, [req.user!.id]);
-      const assigned = userCheck.rows[0]?.assigned_computer_code;
+    if (!req.user!.permissions.includes('scan_logs.view_all')) {
+      const assigned = req.user!.assigned_computer_code;
       if (assigned) {
         // Force computer_code to strictly match assigned workstation (operator-supplied computer_code is ignored)
         effectiveQuery.computer_code = assigned;
       } else {
         // Operator without assigned_computer_code sees an empty list
         const page = Math.max(1, parseInt(effectiveQuery.page as string, 10) || 1);
-        const limit = Math.min(100, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 25));
+        const limit = Math.min(100, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 20));
         return res.json({
           success: true,
           data: [],
@@ -115,7 +117,7 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
     const { whereClause, params } = buildLogFilter(effectiveQuery);
     const page = Math.max(1, parseInt(effectiveQuery.page as string, 10) || 1);
     const maxLimit = effectiveQuery.export === 'true' ? 10000 : 100;
-    const limit = Math.min(maxLimit, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 25));
+    const limit = Math.min(maxLimit, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 20));
     const offset = (page - 1) * limit;
 
     const countQuery = `
@@ -142,7 +144,7 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
       FROM scan_logs l
       LEFT JOIN barcode_folders f ON l.folder_id = f.id
       ${whereClause}
-      ORDER BY l.created_at DESC
+      ORDER BY l.created_at DESC, l.id DESC
       LIMIT ${limit} OFFSET ${offset}
     `;
     const dataResult = await pool.query(dataQuery, params);
@@ -184,14 +186,13 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
 });
 
 // 2. Export logs to Excel (.xlsx) with multi-sheet per computer name
-router.get('/export', requireAuth, async (req: Request, res: Response) => {
+router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_logs'), async (req: Request, res: Response) => {
   try {
     const effectiveQuery = { ...req.query };
 
     // Enforce PC line restriction for non-admin users (Item 2)
-    if (req.user?.role !== 'admin') {
-      const userCheck = await pool.query(`SELECT assigned_computer_code FROM users WHERE id = $1`, [req.user!.id]);
-      const assigned = userCheck.rows[0]?.assigned_computer_code;
+    if (!req.user!.permissions.includes('scan_logs.view_all')) {
+      const assigned = req.user!.assigned_computer_code;
       if (assigned) {
         // Force computer_code to strictly match assigned workstation (operator-supplied computer_code is ignored)
         effectiveQuery.computer_code = assigned;
@@ -247,7 +248,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
       FROM scan_logs l
       LEFT JOIN barcode_folders f ON l.folder_id = f.id
       ${whereClause}
-      ORDER BY l.created_at DESC
+      ORDER BY l.created_at DESC, l.id DESC
     `;
 
     const result = await pool.query(exportQuery, params);

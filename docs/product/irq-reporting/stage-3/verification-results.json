@@ -1,0 +1,397 @@
+{
+  "date": "2026-11-11",
+  "scope": "Stage3 only",
+  "tests": {
+    "files": 35,
+    "total": 151,
+    "passed": 151,
+    "failed": 0,
+    "skipped": 0,
+    "suites": [
+      {
+        "file": "server/src/__tests__/access_administration.integration.test.ts",
+        "tests": 12,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/access_auth.test.ts",
+        "tests": 14,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/access_migration.integration.test.ts",
+        "tests": 10,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/administration_migration.test.ts",
+        "tests": 2,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug01.test.ts",
+        "tests": 2,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug02.test.ts",
+        "tests": 1,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug03.test.ts",
+        "tests": 1,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug04.test.ts",
+        "tests": 3,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug05.test.ts",
+        "tests": 2,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug05_db_integration.test.ts",
+        "tests": 3,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug06.test.ts",
+        "tests": 3,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/bug06_remainder.test.ts",
+        "tests": 4,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/default_password_workflow.test.ts",
+        "tests": 5,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/excel_limit.test.ts",
+        "tests": 2,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/iis_proxy.test.ts",
+        "tests": 3,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/jwt_expiry.test.ts",
+        "tests": 1,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/menu_visibility.test.ts",
+        "tests": 3,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/new01.test.ts",
+        "tests": 4,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/new02.test.ts",
+        "tests": 3,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/new03.test.ts",
+        "tests": 3,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/new06.test.ts",
+        "tests": 2,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/new07.test.ts",
+        "tests": 1,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/operator_logs_isolation.test.ts",
+        "tests": 5,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/rate_limit_station.test.ts",
+        "tests": 2,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/reserved_barcode_names.test.ts",
+        "tests": 15,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/reset_login_lockout.test.ts",
+        "tests": 2,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec01.test.ts",
+        "tests": 4,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec02.test.ts",
+        "tests": 6,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec03.test.ts",
+        "tests": 5,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec05.test.ts",
+        "tests": 4,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec06.test.ts",
+        "tests": 5,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec07.test.ts",
+        "tests": 5,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec08.test.ts",
+        "tests": 4,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/sec09.test.ts",
+        "tests": 6,
+        "status": "passed"
+      },
+      {
+        "file": "server/src/__tests__/xlsx_archive.test.ts",
+        "tests": 4,
+        "status": "passed"
+      }
+    ]
+  },
+  "browser": {
+    "fixtures": 13,
+    "real_backend_steps": 10,
+    "real_api_intercepted": false,
+    "mobile": {
+      "width": 390,
+      "scrollWidth": 390,
+      "overflow": false
+    }
+  },
+  "build": {
+    "server": "passed",
+    "client": "passed; main chunk1205.66kB/gzip356.24kB; existing chunk-size warning"
+  },
+  "lint": {
+    "server": {
+      "errors": 0,
+      "warnings": 89
+    },
+    "client": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "database": {
+    "name": "qgate_stage3_74773343c9_test",
+    "application_database_migrated": false,
+    "original_data_modified": false,
+    "cli004_dry_run": "passed",
+    "cli004_apply": "passed; test DB only",
+    "integration004": "repeat, CI conflict preflight, clean down, unsafe-down refusal and external writer lock tested"
+  },
+  "performance": {
+    "date": "2026-11-11",
+    "environment": {
+      "node": "v22.22.0",
+      "database": "qgate_stage3_74773343c9_test",
+      "user_count": 1004,
+      "host": "localhost Windows",
+      "concurrency": 1,
+      "warmup_login": 3,
+      "samples_per_path": 20
+    },
+    "boundary": "HTTP request start through full response body; includes DB reads and bcrypt for login; excludes browser rendering, WAN, cold start and external providers",
+    "login": {
+      "min_ms": 58,
+      "mean_ms": 66,
+      "p95_ms": 76,
+      "max_ms": 86
+    },
+    "lists": {
+      "/api/users?page=1&limit=20": {
+        "min_ms": 4,
+        "mean_ms": 6,
+        "p95_ms": 7,
+        "max_ms": 19
+      },
+      "/api/roles?page=1&limit=20": {
+        "min_ms": 2,
+        "mean_ms": 4,
+        "p95_ms": 5,
+        "max_ms": 7
+      }
+    }
+  },
+  "protected_files": {
+    "server/src/routes/videos.ts": {
+      "sha256": "b516519100acf523e3a107325a379e8aa70446df32df5d9367fba257d22b2b05",
+      "unchanged": true
+    },
+    "server/src/routes/scan.ts": {
+      "sha256": "7ef040bc7e6632bd007dcccfd6aa054f2cf9c0a0ccc976c09abc16326708b94b",
+      "unchanged": true
+    },
+    "server/scripts/migrations/003_access_foundation.up.sql": {
+      "sha256": "b820d378fecb9918379e5c15a0b4e3302a53bc82dc10002921959fa7a56e6726",
+      "unchanged": true
+    },
+    "server/scripts/migrations/003_access_foundation.down.sql": {
+      "sha256": "fcd7fbb1488e6c2b2965ad057d79ccbf73f8164d9e6f0deb74691eaa0db290e5",
+      "unchanged": true
+    },
+    ".gitignore": {
+      "sha256": "02e4508aa7a7a8c51bb6aa01e127e44316041fbee1d47947dee1d01486226f42",
+      "unchanged": true
+    }
+  },
+  "git_diff_check": {
+    "exit_code": 0,
+    "stdout": "",
+    "stderr": "warning: in the working copy of 'client/package.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/App.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/components/Navbar.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/components/Sidebar.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/context/AuthContext.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/pages/Login.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/pages/UserManagement.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/pages/VideoManagement.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/types.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/utils/api.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/package.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/__tests__/bug05.test.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/__tests__/bug06_remainder.test.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/__tests__/default_password_workflow.test.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/__tests__/new06.test.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/__tests__/reset_login_lockout.test.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/__tests__/sec09.test.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/config.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/db.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/index.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/middleware/auth.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/routes/auth.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/routes/computers.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/routes/logs.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/routes/users.ts', LF will be replaced by CRLF the next time Git touches it"
+  },
+  "git_index": {
+    "exit_code": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "ignore_check": {
+    "exit_code": 0,
+    "stdout": ".gitignore:53:tmp/\ttmp/stage-3/test-uploads/example.png\n.gitignore:7:**/.env\tserver/.env\n.gitignore:12:**/dist/\tclient/dist/index.html\n.gitignore:12:**/dist/\tserver/dist/index.js\n.gitignore:3:**/node_modules/\tserver/node_modules/pg",
+    "stderr": ""
+  },
+  "code_and_test_files_changed": [
+    "client/scripts/access-smoke.cjs",
+    "client/scripts/access-stage3.cjs",
+    "client/src/App.tsx",
+    "client/src/components/Navbar.tsx",
+    "client/src/components/Sidebar.tsx",
+    "client/src/components/UserImport.tsx",
+    "client/src/context/AuthContext.tsx",
+    "client/src/hooks/useDialogFocus.ts",
+    "client/src/pages/AccessDenied.tsx",
+    "client/src/pages/RoleManagement.tsx",
+    "client/src/pages/UserManagement.tsx",
+    "client/src/pages/VideoManagement.tsx",
+    "client/src/types.ts",
+    "client/src/utils/api.ts",
+    "server/package.json",
+    "server/scripts/migrations/004_access_administration.down.sql",
+    "server/scripts/migrations/004_access_administration.up.sql",
+    "server/scripts/migrations/run-administration.ts",
+    "server/src/__tests__/access_administration.integration.test.ts",
+    "server/src/__tests__/access_auth.test.ts",
+    "server/src/__tests__/access_migration.integration.test.ts",
+    "server/src/__tests__/administration_migration.test.ts",
+    "server/src/__tests__/bug05.test.ts",
+    "server/src/__tests__/bug06_remainder.test.ts",
+    "server/src/__tests__/default_password_workflow.test.ts",
+    "server/src/__tests__/fixtures/administration.ts",
+    "server/src/__tests__/menu_visibility.test.ts",
+    "server/src/__tests__/new06.test.ts",
+    "server/src/__tests__/reset_login_lockout.test.ts",
+    "server/src/__tests__/sec09.test.ts",
+    "server/src/__tests__/xlsx_archive.test.ts",
+    "server/src/access/administration.ts",
+    "server/src/access/administrationMigration.ts",
+    "server/src/access/catalog.ts",
+    "server/src/access/menus.ts",
+    "server/src/access/repository.ts",
+    "server/src/access/userImport.ts",
+    "server/src/access/userPolicy.ts",
+    "server/src/access/xlsxArchive.ts",
+    "server/src/index.ts",
+    "server/src/middleware/auth.ts",
+    "server/src/routes/computers.ts",
+    "server/src/routes/dashboard.ts",
+    "server/src/routes/logs.ts",
+    "server/src/routes/me.ts",
+    "server/src/routes/roles.ts",
+    "server/src/routes/users.ts"
+  ],
+  "deliverables": [
+    "docs/product/irq-reporting/stage-3/approval.en.md",
+    "docs/product/irq-reporting/stage-3/approval.id.md",
+    "docs/product/irq-reporting/stage-3/operations.en.md",
+    "docs/product/irq-reporting/stage-3/operations.id.md",
+    "docs/product/irq-reporting/stage-3/qa/api-smoke.json",
+    "docs/product/irq-reporting/stage-3/qa/browser-results.json",
+    "docs/product/irq-reporting/stage-3/qa/fixtures/profile-1440.png",
+    "docs/product/irq-reporting/stage-3/qa/fixtures/profile-390.png",
+    "docs/product/irq-reporting/stage-3/qa/fixtures/ui-verification.json",
+    "docs/product/irq-reporting/stage-3/qa/import-preview-desktop.png",
+    "docs/product/irq-reporting/stage-3/qa/legacy-api.json",
+    "docs/product/irq-reporting/stage-3/qa/performance.json",
+    "docs/product/irq-reporting/stage-3/qa/role-form-desktop.png",
+    "docs/product/irq-reporting/stage-3/qa/role-form-mobile.png",
+    "docs/product/irq-reporting/stage-3/qa-report.en.md",
+    "docs/product/irq-reporting/stage-3/qa-report.id.md",
+    "docs/product/irq-reporting/stage-3/spec.en.md",
+    "docs/product/irq-reporting/stage-3/technical-plan.en.md",
+    "docs/product/irq-reporting/stage-3/technical-plan.id.md",
+    "docs/product/irq-reporting/stage-3/verification-results.json"
+  ],
+  "cleanup": {
+    "test_database_removed": true,
+    "qa_backend_stopped": true,
+    "scratch_removed": true,
+    "retained": [
+      "Maintained automated tests/browser smoke",
+      "EN/ID technical delivery documents",
+      "QA JSON and PNG evidence",
+      "Ignored standard builds and pre-existing shared workflow caches"
+    ]
+  },
+  "limits": [
+    "No production deployment or application database migration",
+    "Inspection/master screens remain unavailable",
+    "No physical scanner/device UAT or production-load test",
+    "Large2000-row commit latency not benchmarked; hashing moved outside administration lock",
+    "Current payload/operation only, never passwords, retained per actor in sessionStorage for recovery"
+  ],
+  "documentation": {
+    "links": "passed",
+    "qa_language_ids": [
+      "QA01",
+      "QA02",
+      "QA03",
+      "QA04",
+      "QA05",
+      "QA06",
+      "QA07",
+      "QA08",
+      "QA09",
+      "QA10",
+      "QA11",
+      "QA12"
+    ],
+    "review_rows": 23
+  }
+}

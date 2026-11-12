@@ -8,7 +8,9 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "access:migrate": "tsx scripts/migrations/run.ts",
+    "access:administration:migrate": "tsx scripts/migrations/run-administration.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

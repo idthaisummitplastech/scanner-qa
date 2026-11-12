@@ -21,8 +21,8 @@ if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
-export async function initDb() {
-  const client = await pool.connect();
+export async function initDb(databasePool: Pool = pool) {
+  const client = await databasePool.connect();
   try {
     console.log("Connecting to PostgreSQL database: system_qgate...");
 

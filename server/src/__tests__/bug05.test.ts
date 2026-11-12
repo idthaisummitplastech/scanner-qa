@@ -1,3 +1,4 @@
+vi.mock('../access/repository', async () => ({getAccessUser: vi.fn((await import('./fixtures/access')).legacyAccessUser), getRolePolicy: vi.fn((await import('./fixtures/access')).legacyRolePolicy), getTargetPermissions: vi.fn((await import('./fixtures/access')).legacyTargetPermissions)}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
@@ -7,14 +8,17 @@ import jwt from 'jsonwebtoken';
 vi.mock('../db', () => ({
   pool: {
     query: vi.fn(),
+    connect: vi.fn(),
   },
   UPLOAD_DIR: 'test-uploads',
 }));
 
 import usersRouter from '../routes/users';
+import { transactionFixture } from './fixtures/administration';
 import { pool } from '../db';
 import { JWT_SECRET } from '../config';
 
+vi.mocked(pool.connect).mockImplementation(transactionFixture(pool) as never);
 const app = express();
 app.use(express.json());
 
@@ -32,7 +36,7 @@ app.use((req, _res, next) => {
 app.use('/api/users', usersRouter);
 
 const adminToken = jwt.sign(
-  { id: 1, username: 'admin', role: 'admin', name: 'Admin' },
+  { id: 1, username: 'admin', role_id: 1, name: 'Admin' },
   JWT_SECRET,
   { expiresIn: '1h' }
 );
@@ -52,7 +56,7 @@ describe('BUG-05: support nullable email for user accounts without collision', (
         username: '153001',
         email: null,
         name: 'Operator One',
-        role: 'operator',
+        role_id: 4, assigned_computer_code: 'LINE-01',
         employee_id: '1530.01',
         assigned_computer_code: null,
         plant: 'KIIC',
@@ -67,7 +71,7 @@ describe('BUG-05: support nullable email for user accounts without collision', (
       .send({
         username: '153001',
         name: 'Operator One',
-        role: 'operator',
+        role_id: 4, assigned_computer_code: 'LINE-01',
         employee_id: '1530.01',
         plant: 'KIIC',
         // email intentionally omitted
@@ -89,7 +93,7 @@ describe('BUG-05: support nullable email for user accounts without collision', (
     (pool.query as any).mockResolvedValueOnce({
       rows: [{
         id: 11, username: 'user_a', email: null, name: 'User A',
-        role: 'operator', employee_id: '1530.02', plant: 'KIIC',
+        role_id: 4, employee_id: '1530.02', plant: 'KIIC',
         assigned_computer_code: null, mfa_enabled: false,
         created_at: new Date().toISOString(),
       }],
@@ -101,7 +105,7 @@ describe('BUG-05: support nullable email for user accounts without collision', (
       .send({
         username: 'user_a',
         name: 'User A',
-        role: 'operator',
+        role_id: 4, assigned_computer_code: 'LINE-01',
         employee_id: '1530.02',
         plant: 'KIIC',
       });
@@ -113,7 +117,7 @@ describe('BUG-05: support nullable email for user accounts without collision', (
     (pool.query as any).mockResolvedValueOnce({
       rows: [{
         id: 12, username: 'user_b', email: null, name: 'User B',
-        role: 'operator', employee_id: '1530.03', plant: 'KIIC',
+        role_id: 4, employee_id: '1530.03', plant: 'KIIC',
         assigned_computer_code: null, mfa_enabled: false,
         created_at: new Date().toISOString(),
       }],
@@ -125,7 +129,7 @@ describe('BUG-05: support nullable email for user accounts without collision', (
       .send({
         username: 'user_b',
         name: 'User B',
-        role: 'operator',
+        role_id: 4, assigned_computer_code: 'LINE-01',
         employee_id: '1530.03',
         plant: 'KIIC',
       });

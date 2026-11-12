@@ -12,6 +12,8 @@ import logsRouter from "./routes/logs";
 import usersRouter from "./routes/users";
 import computersRouter from "./routes/computers";
 import dashboardRouter from "./routes/dashboard";
+import rolesRouter from "./routes/roles";
+import meRouter from "./routes/me";
 
 dotenv.config();
 dotenv.config({ path: path.join(__dirname, "../.env") });
@@ -85,6 +87,8 @@ app.use("/api/logs", logsRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/computers", computersRouter);
 app.use("/api/dashboard", dashboardRouter);
+app.use("/api/roles", rolesRouter);
+app.use("/api/me", meRouter);
 
 // Note: /uploads is NOT statically exposed to prevent bypassing HMAC-signed URL authorization (NEW-01)
 

@@ -1,11 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
-import { requireAdmin } from '../middleware/auth';
+import { requireAuth, requirePermission } from '../middleware/auth';
 import { getClientIp, normalizeIp } from './scan';
 
 const router = Router();
 
-router.use(requireAdmin);
+router.use(requireAuth, requirePermission('workstations.manage','workstations'));
 
 // 1. Get all workstations with scan count and client's detected IP
 router.get('/', async (req: Request, res: Response) => {

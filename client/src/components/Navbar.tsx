@@ -9,12 +9,13 @@ import { ChangePasswordModal } from './ChangePasswordModal';
 import { ThemeToggle } from './ThemeToggle';
 
 export const Navbar: React.FC = () => {
-  const { user, isAuthenticated, isAdmin, logout } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   const { computerCode, clientIp, isLockedByIp, setIsModalOpen: openStationModal } = useStation();
   const [isMfaModalOpen, setIsMfaModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const navigate = useNavigate();
 
+  const canSelectStation = Boolean(user && !user.workstation_bound);
   const assignedStationCode = user?.assigned_computer_code || computerCode;
 
   const handleLogout = () => {
@@ -27,7 +28,7 @@ export const Navbar: React.FC = () => {
       <header className="sticky top-0 z-40 w-full bg-[#090d16]/90 backdrop-blur-md border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           {/* Logo & Brand */}
-          <Link to={isAdmin ? "/dashboard" : "/scan"} className="flex items-center gap-3 group">
+          <Link to={isAuthenticated ? (user?.landing_route || '/profile') : '/scan'} className="flex items-center gap-3 group">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center text-slate-950 shadow-lg shadow-teal-500/20 group-hover:scale-105 transition-transform">
               <QrCode className="w-6 h-6" />
             </div>
@@ -50,20 +51,20 @@ export const Navbar: React.FC = () => {
           <div className="flex items-center gap-3">
             <button
               onClick={() => {
-                if (isAdmin) {
+                if (canSelectStation) {
                   openStationModal(true);
                 }
               }}
-              disabled={!isAdmin}
+              disabled={!canSelectStation}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border transition group ${
-                isAdmin ? 'cursor-pointer hover:border-teal-500/50' : 'cursor-default'
+                canSelectStation ? 'cursor-pointer hover:border-teal-500/50' : 'cursor-default'
               } ${
                 isLockedByIp
                   ? 'bg-slate-900/90 border-amber-500/40 hover:border-amber-400/60'
                   : 'bg-slate-900 hover:bg-slate-800 border-slate-700/80'
               }`}
               title={
-                !isAdmin
+                !canSelectStation
                   ? `Assigned Workstation Line: ${assignedStationCode} (Locked)`
                   : isLockedByIp
                     ? `Workstation automatically locked to IP: ${clientIp}`
@@ -75,7 +76,7 @@ export const Navbar: React.FC = () => {
                   isLockedByIp ? 'bg-amber-400' : 'bg-teal-400 animate-pulse'
                 }`}
               ></div>
-              {!isAdmin ? (
+              {!canSelectStation ? (
                 <Lock className="w-3.5 h-3.5 text-teal-400" />
               ) : isLockedByIp ? (
                 <Lock className="w-3.5 h-3.5 text-amber-400" />
@@ -84,10 +85,10 @@ export const Navbar: React.FC = () => {
               )}
               <div className="text-left hidden sm:block">
                 <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-none">
-                  {!isAdmin ? 'Assigned Line' : isLockedByIp ? 'Locked Station' : 'Workstation'}
+                  {!canSelectStation ? 'Assigned Line' : isLockedByIp ? 'Locked Station' : 'Workstation'}
                 </span>
                 <span className="text-xs font-mono font-bold text-white group-hover:text-teal-300 transition-colors leading-tight">
-                  {isAdmin ? computerCode : assignedStationCode}
+                  {canSelectStation ? computerCode : assignedStationCode}
                 </span>
               </div>
             </button>
@@ -107,7 +108,7 @@ export const Navbar: React.FC = () => {
             {/* User or Login Section */}
             {isAuthenticated && user ? (
               <div className="flex items-center gap-2">
-                {isAdmin && (
+                {user.menus?.some(menu => menu.key === 'dashboard') && (
                   <Link
                     to="/dashboard"
                     className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition"

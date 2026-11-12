@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-11",
+  "legacy_login": "passed",
+  "role": "Operator Migrasi",
+  "own_logs_filter_tamper": "remains PC-LINE-01",
+  "export": 200,
+  "role_api": 403,
+  "user_api": 403,
+  "disabled_existing_token": 401,
+  "reactivated_existing_token": 200
+}

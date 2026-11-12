@@ -1,85 +1,76 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { User } from '../types';
 import { getToken, setToken, removeToken, apiRequest } from '../utils/api';
-
 interface AuthContextType {
-  user: User | null;
-  token: string | null;
-  isAuthenticated: boolean;
-  isAdmin: boolean;
-  isLoading: boolean;
-  login: (token: string, user: User) => void;
-  logout: () => void;
-  refreshUser: () => Promise<void>;
+    user: User | null;
+    token: string | null;
+    isAuthenticated: boolean;
+    isLoading: boolean;
+    can: (permission: string) => boolean;
+    login: (token: string, user: User) => void;
+    logout: () => void;
+    refreshUser: () => Promise<void>;
 }
-
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setTokenState] = useState<string | null>(getToken());
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-
-  const refreshUser = async () => {
-    const currentToken = getToken();
-    if (!currentToken) {
-      setUser(null);
-      setIsLoading(false);
-      return;
-    }
-
-    try {
-      const res = await apiRequest<{ success: boolean; user: User }>('/auth/me');
-      if (res.success && res.user) {
-        setUser(res.user);
-      } else {
-        logout();
-      }
-    } catch {
-      logout();
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    refreshUser();
-  }, []);
-
-  const login = (newToken: string, newUser: User) => {
-    setToken(newToken);
-    setTokenState(newToken);
-    setUser(newUser);
-  };
-
-  const logout = () => {
-    removeToken();
-    setTokenState(null);
-    setUser(null);
-  };
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        isAuthenticated: !!user,
-        isAdmin: user?.role === 'admin',
-        isLoading,
-        login,
-        logout,
-        refreshUser,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+export const AuthProvider: React.FC<{
+    children: React.ReactNode;
+}> = ({ children }) => {
+    const [user, setUser] = useState<User | null>(null), [token, setTokenState] = useState<string | null>(getToken()), [isLoading, setIsLoading] = useState(true);
+    const generation = useRef(0);
+    const { pathname } = useLocation();
+    const logout = useCallback(() => { generation.current++; removeToken(); setTokenState(null); setUser(null); setIsLoading(false); }, []);
+    const refreshUser = useCallback(async () => {
+        const current = getToken(), request = ++generation.current;
+        if(!current) {
+            setUser(null);
+            setIsLoading(false);
+            return;
+        }
+        try {
+            const result = await apiRequest<{
+                success: boolean;
+                user: User;
+            }>('/auth/me');
+            let next = result.user;
+            if(next && !next.must_change_password) {
+                const menus = await apiRequest<{
+                    menus: User['menus'];
+                    permissions: string[];
+                    landing_route: string;
+                    role_id: number;
+                    role_name: string;
+                    workstation_bound: boolean;
+                    requires_employee_id: boolean;
+                }>('/me/menus');
+                next = { ...next, ...menus };
+            }
+            if(request === generation.current && getToken() === current) {
+                if(!next)
+                    logout();
+                else
+                    setUser(next);
+            }
+        }
+        catch {
+            if(request === generation.current) {
+                if(!getToken())
+                    logout();
+                else
+                    setUser(previous => previous ? { ...previous, permissions: [], menus: [], landing_route: '/profile' } : null);
+            }
+        }
+        finally {
+            if(request === generation.current)
+                setIsLoading(false);
+        }
+    }, [logout]);
+    useEffect(() => { void refreshUser(); const focus = () => { void refreshUser(); }; window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus); }, [pathname, refreshUser]);
+    const login = (value: string, next: User) => { generation.current++; setToken(value); setTokenState(value); setUser(next); setIsLoading(false); };
+    const can = (permission: string) => Boolean(user?.permissions?.includes(permission));
+    return <AuthContext.Provider value={{ user, token, isAuthenticated: !!user, isLoading, can, login, logout, refreshUser }}>{children}</AuthContext.Provider>;
 };
-
 export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+    const value = useContext(AuthContext); if(!value)
+        throw new Error('useAuth must be used within an AuthProvider'); return value;
 }

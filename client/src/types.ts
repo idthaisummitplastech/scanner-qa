@@ -3,7 +3,16 @@ export interface User {
   username: string;
   email: string;
   name: string;
-  role: 'admin' | 'operator';
+  role: 'admin' | 'operator'; // Temporary compatibility field; never an access decision.
+  role_id: number;
+  is_active?: boolean;
+  role_active?: boolean;
+  role_name: string;
+  permissions: string[];
+  menus: { key: string; label: string; route: string; parent_key?: string | null }[];
+  landing_route: string;
+  workstation_bound: boolean;
+  requires_employee_id: boolean;
   employee_id?: string;
   plant?: 'KIIC' | 'GIIC' | string;
   assigned_computer_code?: string;

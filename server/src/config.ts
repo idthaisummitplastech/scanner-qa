@@ -65,10 +65,17 @@ export function getDatabaseUrl(): string {
   return url;
 }
 
+export function getTestDatabaseUrl(): string {
+  const url = process.env.TEST_DATABASE_URL?.trim();
+  if (!url) return 'postgresql://unit:unit@127.0.0.1:1/qgate_unit_test';
+  if (!decodeURIComponent(new URL(url).pathname).endsWith('_test')) throw new Error('Test database name must end with _test.');
+  return url;
+}
+
 // Centralized DATABASE_URL
 export const DATABASE_URL: string =
   process.env.NODE_ENV === 'test'
-    ? (process.env.DATABASE_URL?.trim() || 'postgresql://postgres:postgres@localhost:5432/system_qgate_test')
+    ? getTestDatabaseUrl()
     : getDatabaseUrl();
 
 // Centralized JWT_SECRET

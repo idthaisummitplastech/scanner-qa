@@ -1,5 +1,5 @@
 import { User } from '../types';
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../utils/api';
@@ -16,11 +16,13 @@ export const Login: React.FC = () => {
   const [step, setStep] = useState<'credentials' | 'mfa'>('credentials');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const pendingRequest = useRef(false);
 
   // Step 1: Submit Username & Password
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password) return;
+    if (pendingRequest.current || !username.trim() || !password) return;
+    pendingRequest.current = true;
 
     setIsLoading(true);
     setErrorMsg('');
@@ -43,11 +45,12 @@ export const Login: React.FC = () => {
         setStep('mfa');
       } else if (res.token && res.user) {
         login(res.token, res.user);
-        navigate(res.user.role === 'admin' ? '/dashboard' : '/logs');
+        navigate(res.user.landing_route || '/profile', { replace: true });
       }
     } catch (err: unknown) {
       setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Invalid username or password.');
     } finally {
+      pendingRequest.current = false;
       setIsLoading(false);
     }
   };
@@ -55,7 +58,8 @@ export const Login: React.FC = () => {
   // Step 2: Submit 6-digit MFA OTP
   const handleMfaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!otpCode || otpCode.length < 6 || !tempToken) return;
+    if (pendingRequest.current || !otpCode || otpCode.length < 6 || !tempToken) return;
+    pendingRequest.current = true;
 
     setIsLoading(true);
     setErrorMsg('');
@@ -75,11 +79,12 @@ export const Login: React.FC = () => {
 
       if (res.token && res.user) {
         login(res.token, res.user);
-        navigate(res.user.role === 'admin' ? '/dashboard' : '/logs');
+        navigate(res.user.landing_route || '/profile', { replace: true });
       }
     } catch (err: unknown) {
       setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Invalid MFA verification code.');
     } finally {
+      pendingRequest.current = false;
       setIsLoading(false);
     }
   };

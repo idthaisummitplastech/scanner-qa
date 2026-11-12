@@ -1,664 +1,187 @@
-interface UserImportRow {
-  name: string;
-  employee_id: string | null;
-  username: string;
-  role: 'operator' | 'admin';
-  plant: 'KIIC' | 'GIIC';
-  email: string | null;
-  assigned_computer_code: string | null;
-  password: string;
-  rowNumber: number;
-}
 import { validatePasswordComplexity } from '../utils/password';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import ExcelJS from 'exceljs';
-import multer from 'multer';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
 import { pool } from '../db';
-import { requireAdmin } from '../middleware/auth';
+import { requireAuth, requirePermission } from '../middleware/auth';
+import { assertTarget, audit, errorResponse, fail, mutation, pageParams, positiveId, userFields } from '../access/administration';
+import { normalizeUser, validateUser, insertUser } from '../access/userPolicy';
+import { activeRoles, userTemplate, previewImport, commitImport } from '../access/userImport';
+import multer from 'multer';
 import { getDefaultUserPassword } from '../config';
 import { resetLockout, resetAllAuthLockouts, getActiveLockouts } from '../middleware/rateLimit';
-
 const router = Router();
+// Import and account actions have separate permissions, sharing the same menu entry.
+router.use(requireAuth);
+const manage = requirePermission('user.manage', 'user.manage');
+const importing = requirePermission('user.import', 'user.manage');
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => {
-      const tempDir = path.join(os.tmpdir(), 'system_qgate_bulk_uploads');
-      if (!fs.existsSync(tempDir)) {
-        fs.mkdirSync(tempDir, { recursive: true });
-      }
-      cb(null, tempDir);
-    },
-    filename: (_req, file, cb) => {
-      const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-      cb(null, `import-${uniqueSuffix}-${path.basename(file.originalname)}`);
-    },
-  }),
-  limits: { fileSize: 15 * 1024 * 1024 } // 15MB limit
+    storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 }, fileFilter: (_req, file, cb) => {
+        if(!file.originalname.toLowerCase().endsWith('.xlsx'))
+            return cb(new Error('Hanya file .xlsx yang didukung.')); cb(null, true);
+    }
 });
-
-// All user management routes require ADMIN role
-router.use(requireAdmin);
-
-// 1. Download Excel Template for Bulk User Import
-router.get('/template', async (_req: Request, res: Response) => {
-  try {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'System-QGate';
-    workbook.created = new Date();
-
-    const sheet = workbook.addWorksheet('Template User');
-
-    sheet.columns = [
-      { header: 'Full Name *', key: 'name', width: 26 },
-      { header: 'Employee ID * (Operator)', key: 'employee_id', width: 24 },
-      { header: 'Username (Admin / Custom)', key: 'username', width: 24 },
-      { header: 'Role * (operator / admin)', key: 'role', width: 24 },
-      { header: 'Plant * (KIIC / GIIC)', key: 'plant', width: 20 },
-      { header: 'Email (Optional)', key: 'email', width: 26 },
-      { header: 'Assigned PC Line (Optional)', key: 'assigned_computer_code', width: 26 },
-      { header: 'Password * (Required: Min 8 char, mix Upper, Lower, Number, Symbol)', key: 'password', width: 45 }
-    ];
-
-    const headerRow = sheet.getRow(1);
-    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    headerRow.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FF0D9488' }
-    };
-    headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
-    headerRow.height = 28;
-
-    // Contoh baris
-    sheet.addRow({
-      name: 'Budi Santoso',
-      employee_id: '1530.01.01',
-      username: '',
-      role: 'operator',
-      plant: 'KIIC',
-      email: 'budi@thaisummit.co.id',
-      assigned_computer_code: 'PC-LINE-01',
-      password: 'Budi@2026!'
-    });
-
-    sheet.addRow({
-      name: 'Agus Pratama',
-      employee_id: '1530.01.02',
-      username: '',
-      role: 'operator',
-      plant: 'GIIC',
-      email: '',
-      assigned_computer_code: '', // Kosong = bebas di semua PC
-      password: 'Agus#2026$'
-    });
-
-    sheet.addRow({
-      name: 'Supervisor QA',
-      employee_id: '',
-      username: 'admin_spv',
-      role: 'admin',
-      plant: 'KIIC',
-      email: 'spv@thaisummit.co.id',
-      assigned_computer_code: '',
-      password: 'AdminPassword123!'
-    });
-
-    // Sheet 2: Daftar Workstation & Petunjuk
-    const compResult = await pool.query(
-      `SELECT computer_code, name, location FROM computers ORDER BY computer_code ASC`
-    );
-    const infoSheet = workbook.addWorksheet('Workstation List & Guide');
-    infoSheet.columns = [
-      { header: 'Computer Code', key: 'computer_code', width: 22 },
-      { header: 'Station Name', key: 'name', width: 32 },
-      { header: 'Location / Line', key: 'location', width: 26 }
-    ];
-
-    const infoHeader = infoSheet.getRow(1);
-    infoHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    infoHeader.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FF1E293B' }
-    };
-    infoHeader.height = 24;
-
-    if (compResult.rows.length === 0) {
-      infoSheet.addRow({
-        computer_code: '(No registered computers yet)',
-        name: 'Can be left blank in template',
-        location: '-'
-      });
-    } else {
-      compResult.rows.forEach(r => {
-        infoSheet.addRow({
-          computer_code: r.computer_code,
-          name: r.name,
-          location: r.location || '-'
+const respondError = (res: Response, e: unknown) => { const x = errorResponse(e); return res.status(x.status).json({ success: false, message: x.message }); };
+router.get('/roles', requirePermission(['user.manage', 'user.import'], 'user.manage'), async (_req, res) => {
+    try {
+            return res.json({ success: true, roles: await activeRoles() });
+        }
+    catch(e) {
+        return respondError(res, e);
+    }
+});
+router.get('/template', importing, async (_req, res) => {
+    try {
+        const workbook = await userTemplate();
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', 'attachment; filename="Template_User_QGate.xlsx"');
+        await workbook.xlsx.write(res);
+        res.end();
+    }
+    catch(e) {
+        if(!res.headersSent)
+            respondError(res, e);
+    }
+});
+router.post('/bulk-import', importing, (_req, res) => res.status(409).json({ success: false, code: 'template_migration_required', message: 'Template lama berisi password tidak didukung. Gunakan pratinjau dan konfirmasi impor tanpa password.' }));
+router.post('/import/preview', importing, (req, res, next) => upload.single('file')(req, res, error => {
+    if(error)
+        return res.status(400).json({ success: false, message: 'Hanya .xlsx maksimal 5 MB yang didukung.' }); next();
+}), async (req, res) => {
+    try {
+        if(!req.file)
+            fail(400, 'Pilih file .xlsx.');
+        res.json({ success: true, ...await previewImport(req.file!.buffer, req.user!) });
+    }
+    catch(e) {
+        respondError(res, e);
+    }
+});
+router.post('/import/commit', importing, async (req, res) => {
+    try {
+        res.json({ success: true, ...await commitImport(req.user!.id, req.body) });
+    }
+    catch(e) {
+        respondError(res, e);
+    }
+});
+router.get('/import/status/:operation', importing, async (req, res) => {
+    try {
+        const result = await pool.query('SELECT operation_id,inserted_count,completed_at FROM user_import_operations WHERE operation_id=$1 AND actor_user_id=$2', [req.params.operation, req.user!.id]);
+        res.json({ success: true, status: result.rowCount ? 'completed' : 'unknown', receipt: result.rows[0] || null });
+    }
+    catch(e) {
+        respondError(res, e);
+    }
+});
+router.get('/', manage, async (req, res) => {
+    try {
+        const { page, limit, offset } = pageParams(req.query);
+        const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
+        const result = await pool.query('SELECT ' + userFields.split(',').map(f => 'u.' + f).join(',') + ',r.name role_name,r.is_active role_active,r.workstation_bound,r.requires_employee_id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.name ILIKE $1 OR u.username ILIKE $1 ORDER BY u.id LIMIT $2 OFFSET $3', ['%' + search + '%', limit, offset]);
+        const total = (await pool.query('SELECT count(*)::int total FROM users WHERE name ILIKE $1 OR username ILIKE $1', ['%' + search + '%'])).rows[0].total;
+        res.json({ success: true, users: result.rows, page, limit, total });
+    }
+    catch(e) {
+        respondError(res, e);
+    }
+});
+router.post('/', manage, async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'user.manage', 'user.manage', async (db, actor) => {
+            const user = normalizeUser(req.body); const custom = typeof req.body.password === 'string' && Boolean(req.body.password.trim()); const password = custom ? req.body.password.trim() : getDefaultUserPassword(); if(custom) {
+                const complexity = validatePasswordComplexity(password);
+                if(!complexity.valid)
+                    fail(400, complexity.message || 'Password tidak valid.');
+            } const created = await insertUser(db, actor, user, await bcrypt.hash(password, 10), !custom); await audit(db, actor.id, 'user.create', 'user', created.id, null, created); return created;
         });
-      });
+        res.status(201).json({ success: true, user: result, message: result.must_change_password ? 'User berhasil dibuat. Password wajib diganti saat login pertama.' : 'User berhasil dibuat.' });
     }
-
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
-    res.setHeader(
-      'Content-Disposition',
-      'attachment; filename=Template_Bulk_User_QGate.xlsx'
-    );
-
-    await workbook.xlsx.write(res);
-    res.end();
-  } catch (error) {
-    console.error('Template export error:', error);
-    res.status(500).json({ success: false, message: 'Failed to generate Excel template.' });
-  }
+    catch(e) {
+        respondError(res, e);
+    }
 });
-
-// 2. Bulk Import Users via Excel
-router.post('/bulk-import', upload.single('file'), async (req: Request, res: Response) => {
-  try {
-    if (!req.file || (!req.file.path && !req.file.buffer)) {
-      return res.status(400).json({ success: false, message: 'Excel file (.xlsx) is required.' });
+router.put('/:id', manage, async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'user.manage', 'user.manage', async (db, actor) => { const id = positiveId(req.params.id); const before = await assertTarget(db, actor, id); const user = normalizeUser(req.body, before); const role = await validateUser(db, actor, user, id); const after = (await db.query('UPDATE users SET username=$1,email=$2,name=$3,role=$4,role_id=$5,employee_id=$6,assigned_computer_code=$7,plant=$8,is_active=$9,updated_at=now() WHERE id=$10 RETURNING ' + userFields, [user.username, user.email, user.name, role.permissions.includes('role.manage') ? 'admin' : 'operator', user.role_id, user.employee_id, user.assigned_computer_code, user.plant, user.is_active, id])).rows[0]; await audit(db, actor.id, 'user.update', 'user', id, before, after); return after; });
+        res.json({ success: true, user: result, message: 'User berhasil diperbarui.' });
     }
-
-    const workbook = new ExcelJS.Workbook();
-    if (req.file.path) {
-      await workbook.xlsx.readFile(req.file.path);
-    } else if (req.file.buffer) {
-      await workbook.xlsx.load(req.file.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    catch(e) {
+        respondError(res, e);
     }
-
-    const sheet = workbook.getWorksheet(1);
-    if (!sheet) {
-      return res.status(400).json({ success: false, message: 'Data sheet not found in Excel file.' });
-    }
-
-    // Ambil daftar komputer valid untuk mencegah foreign key error
-    // Limit maximum rows: 2,000 data rows (plus 1 header row = 2,001 rows total)
-    const MAX_DATA_ROWS = 2000;
-    const totalRows = Math.max(sheet.rowCount || 0, sheet.actualRowCount || 0);
-    if (totalRows > MAX_DATA_ROWS + 1) {
-      return res.status(400).json({
-        success: false,
-        message: `Excel data rows count (${totalRows - 1} rows) exceeds maximum limit of 2,000 rows.`
-      });
-    }
-
-    const computersRes = await pool.query(`SELECT computer_code FROM computers`);
-    const validComputers = new Set(computersRes.rows.map(r => r.computer_code.toUpperCase()));
-
-    const rowsToInsert: UserImportRow[] = [];
-    const errors: string[] = [];
-
-    sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1) return; // Skip baris header
-
-      const name = row.getCell(1).text?.trim();
-      const rawEmployeeId = row.getCell(2).text?.trim();
-      const rawUsername = row.getCell(3).text?.trim();
-      const rawRole = row.getCell(4).text?.trim().toLowerCase();
-      const rawPlant = row.getCell(5).text?.trim().toUpperCase();
-      const rawEmail = row.getCell(6).text?.trim().toLowerCase();
-      const rawComp = row.getCell(7).text?.trim().toUpperCase();
-      const rawPassword = row.getCell(8).text?.trim();
-
-      if (!name) return; // Baris kosong di-skip
-
-      const role = rawRole === 'admin' ? 'admin' : 'operator';
-      const plant = rawPlant === 'GIIC' ? 'GIIC' : 'KIIC';
-      const employee_id = rawEmployeeId || null;
-      const username = (rawUsername || employee_id || name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '')).toLowerCase();
-      if (!rawPassword) {
-        errors.push(`Row ${rowNumber} (${name}): Password is required.`);
-        return;
-      }
-      const complexity = validatePasswordComplexity(rawPassword);
-      if (!complexity.valid) {
-        errors.push(`Row ${rowNumber} (${name}): Password does not meet requirements (${complexity.message}).`);
-        return;
-      }
-      const password = rawPassword;
-      const email = rawEmail || null;
-
-      let assigned_computer_code: string | null = null;
-      if (rawComp && rawComp !== '-' && rawComp !== 'ALL') {
-        if (validComputers.has(rawComp)) {
-          assigned_computer_code = rawComp;
-        } else {
-          errors.push(`Row ${rowNumber} (${name}): PC code '${rawComp}' not found in computer master, set to Empty (Any PC).`);
-        }
-      }
-
-      if (role === 'operator' && !employee_id) {
-        errors.push(`Row ${rowNumber} (${name}): Employee ID is required for Operator accounts.`);
-        return;
-      }
-
-      rowsToInsert.push({
-        name,
-        employee_id,
-        username,
-        role,
-        plant,
-        email,
-        assigned_computer_code,
-        password,
-        rowNumber
-      });
-    });
-
-    if (rowsToInsert.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'No valid user data rows to import.',
-        errors
-      });
-    }
-
-    let insertedCount = 0;
-    let skippedCount = 0;
-
-    for (const item of rowsToInsert) {
-      // Cek apakah username atau employee_id sudah ada
-      const check = await pool.query(
-        `SELECT id, username FROM users 
-         WHERE username = $1 
-            OR (employee_id IS NOT NULL AND employee_id = $2)
-         LIMIT 1`,
-        [item.username, item.employee_id]
-      );
-
-      if (check.rows.length > 0) {
-        skippedCount++;
-        errors.push(`Row ${item.rowNumber}: User '${item.username}' (${item.name}) already exists in the system (skipped).`);
-        continue;
-      }
-
-      const passwordHash = await bcrypt.hash(item.password, 10);
-      await pool.query(
-        `INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, plant, mfa_enabled)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false)`,
-        [item.username, item.email, item.name, passwordHash, item.role, item.employee_id, item.assigned_computer_code, item.plant]
-      );
-      insertedCount++;
-    }
-
-    return res.json({
-      success: true,
-      message: `Successfully imported ${insertedCount} user(s). ${skippedCount > 0 ? `(${skippedCount} user(s) skipped/duplicate)` : ''}`,
-      inserted: insertedCount,
-      skipped: skippedCount,
-      errors
-    });
-  } catch (error: unknown) {
-    console.error('Bulk import error:', error);
-    const message = error instanceof Error ? error.message : 'Failed to process Excel file.';
-    return res.status(500).json({ success: false, message });
-  } finally {
-    if (req.file?.path) {
-      try {
-        if (fs.existsSync(req.file.path)) {
-          fs.unlinkSync(req.file.path);
-        }
-      } catch {
-        // best-effort cleanup
-      }
-    }
-  }
 });
-
-// 3. List all users
-router.get('/', async (_req: Request, res: Response) => {
-  try {
-    const result = await pool.query(`
-      SELECT id, username, email, name, role, employee_id, plant, assigned_computer_code, mfa_enabled, created_at, updated_at
-      FROM users
-      ORDER BY id ASC
-    `);
-    return res.json({ success: true, users: result.rows });
-  } catch (error) {
-    console.error('List users error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to retrieve users list.' });
-  }
+// Existing password/MFA controls retain their semantics and now audit atomically.
+router.put('/:id/reset-password', manage, async (req, res) => {
+    try {
+        await mutation(req.user!.id, 'user.manage', 'user.manage', async (db, actor) => {
+            const id = positiveId(req.params.id); await assertTarget(db, actor, id); if(req.body.new_password !== undefined && typeof req.body.new_password !== 'string')
+                fail(400, 'Password tidak valid.'); const custom = Boolean(req.body.new_password?.trim()); const password = custom ? req.body.new_password.trim() : getDefaultUserPassword(); if(custom) {
+                    const complexity = validatePasswordComplexity(password);
+                    if(!complexity.valid)
+                        fail(400, complexity.message || 'Password tidak valid.');
+                } await db.query('UPDATE users SET password_hash=$1,must_change_password=$2,updated_at=now() WHERE id=$3', [await bcrypt.hash(password, 10), !custom, id]); await audit(db, actor.id, 'user.reset_password', 'user', id, null, { must_change_password: !custom });
+        });
+        res.json({ success: true, message: 'Password user berhasil direset.' });
+    }
+    catch(e) {
+        respondError(res, e);
+    }
 });
-
-// 2. Create new user (Admin only)
-router.post('/', async (req: Request, res: Response) => {
-  try {
-    const { username, email, name, password, role, employee_id, assigned_computer_code, plant } = req.body;
-
-    const cleanRole = role === 'admin' ? 'admin' : 'operator';
-    const cleanPlant = plant === 'GIIC' ? 'GIIC' : 'KIIC';
-    const cleanEmployeeId = employee_id ? employee_id.trim() : null;
-    const cleanUsername = (username ? username.trim() : (cleanEmployeeId || '')).toLowerCase();
-    const cleanEmail = email && email.trim() ? email.trim().toLowerCase() : null;
-    const cleanName = name ? name.trim() : '';
-    const cleanAssignedComputer = assigned_computer_code ? assigned_computer_code.trim().toUpperCase() : null;
-
-    if (!cleanUsername || !cleanName) {
-      return res.status(400).json({ success: false, message: 'Name and Username / Employee ID are required.' });
+router.put('/:id/reset-mfa', manage, async (req, res) => {
+    try {
+        await mutation(req.user!.id, 'user.manage', 'user.manage', async (db, actor) => { const id = positiveId(req.params.id); await assertTarget(db, actor, id); await db.query('UPDATE users SET mfa_enabled=false,mfa_secret=NULL,updated_at=now() WHERE id=$1', [id]); await audit(db, actor.id, 'user.reset_mfa', 'user', id, null, { mfa_enabled: false }); });
+        res.json({ success: true, message: 'MFA user berhasil direset.' });
     }
-
-    if (cleanRole === 'operator' && !cleanEmployeeId) {
-      return res.status(400).json({ success: false, message: 'Employee ID is required for operator accounts (e.g. 1530.09.26).' });
+    catch(e) {
+        respondError(res, e);
     }
-
-    if (cleanUsername.length > 50) {
-      return res.status(400).json({ success: false, message: 'Username exceeds maximum allowed length of 50 characters.' });
-    }
-    if (cleanName.length > 100) {
-      return res.status(400).json({ success: false, message: 'Name exceeds maximum allowed length of 100 characters.' });
-    }
-    if (cleanEmployeeId && cleanEmployeeId.length > 50) {
-      return res.status(400).json({ success: false, message: 'Employee ID exceeds maximum allowed length of 50 characters.' });
-    }
-    if (cleanEmail && cleanEmail.length > 100) {
-      return res.status(400).json({ success: false, message: 'Email exceeds maximum allowed length of 100 characters.' });
-    }
-    if (cleanAssignedComputer && cleanAssignedComputer.length > 50) {
-      return res.status(400).json({ success: false, message: 'Assigned computer code exceeds maximum allowed length of 50 characters.' });
-    }
-
-    // If no password provided, use system default password from env and require change on first login
-    const hasCustomPassword = Boolean(password && password.trim());
-    const effectivePassword = hasCustomPassword ? password.trim() : getDefaultUserPassword();
-    const mustChangePassword = !hasCustomPassword;
-    if (hasCustomPassword) {
-      const complexity1 = validatePasswordComplexity(effectivePassword);
-      if (!complexity1.valid) {
-        return res.status(400).json({ success: false, message: complexity1.message });
-      }
-    }
-
-    // Check duplicate username, email, or employee_id
-    const check = await pool.query(
-      `SELECT id FROM users 
-       WHERE username = $1 
-          OR (email = $2 AND $2 IS NOT NULL AND $2 != '') 
-          OR (employee_id IS NOT NULL AND employee_id = $3) 
-       LIMIT 1`,
-      [cleanUsername, cleanEmail, cleanEmployeeId]
-    );
-
-    if (check.rows.length > 0) {
-      return res.status(400).json({ success: false, message: 'Username, email, or Employee ID is already registered.' });
-    }
-
-    const passwordHash = await bcrypt.hash(effectivePassword, 10);
-
-    const insertResult = await pool.query(
-      `INSERT INTO users (username, email, name, password_hash, role, employee_id, assigned_computer_code, plant, mfa_enabled, must_change_password)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, $9)
-       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, plant, mfa_enabled, must_change_password, created_at`,
-      [cleanUsername, cleanEmail, cleanName, passwordHash, cleanRole, cleanEmployeeId, cleanAssignedComputer, cleanPlant, mustChangePassword]
-    );
-
-    const message = hasCustomPassword
-      ? `User '${cleanUsername}' (${cleanPlant}) successfully created.`
-      : `User '${cleanUsername}' (${cleanPlant}) successfully created with system default password (password change will be required on first login).`;
-
-    return res.status(201).json({
-      success: true,
-      message,
-      user: insertResult.rows[0]
-    });
-  } catch (error) {
-    console.error('Create user error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to create new user.' });
-  }
 });
-
-// 3. Update user details & role
-router.put('/:id', async (req: Request, res: Response) => {
-  try {
-    const userId = parseInt(req.params.id, 10);
-    const { username, email, name, role, employee_id, assigned_computer_code, plant } = req.body;
-
-    const existing = await pool.query(`SELECT id, username FROM users WHERE id = $1`, [userId]);
-    if (existing.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'User not found.' });
+router.delete('/:id', manage, async (req, res) => {
+    try {
+        await mutation(req.user!.id, 'user.manage', 'user.manage', async (db, actor) => {
+            const id = positiveId(req.params.id); if(id === actor.id)
+                fail(400, 'Anda tidak dapat menghapus akun sendiri.'); const before = await assertTarget(db, actor, id); await db.query('DELETE FROM users WHERE id=$1', [id]); await audit(db, actor.id, 'user.delete', 'user', id, before, null);
+        });
+        res.json({ success: true, message: 'User dihapus.' });
     }
-
-    const cleanRole = role === 'admin' ? 'admin' : 'operator';
-    const cleanPlant = plant === 'GIIC' ? 'GIIC' : (plant === 'KIIC' ? 'KIIC' : undefined);
-    const cleanEmployeeId = employee_id !== undefined ? (employee_id ? employee_id.trim() : null) : undefined;
-    const cleanAssignedComputer = assigned_computer_code !== undefined ? (assigned_computer_code ? assigned_computer_code.trim().toUpperCase() : null) : undefined;
-    const cleanUsername = username ? username.trim().toLowerCase().replace(/\s+/g, '') : undefined;
-    const isEmailProvided = email !== undefined;
-    const cleanEmail = isEmailProvided ? (email && email.trim() ? email.trim().toLowerCase() : null) : undefined;
-
-    if (cleanUsername && cleanUsername.length > 50) {
-      return res.status(400).json({ success: false, message: 'Username exceeds maximum allowed length of 50 characters.' });
+    catch(e) {
+        respondError(res, e);
     }
-    if (name && typeof name === 'string' && name.trim().length > 100) {
-      return res.status(400).json({ success: false, message: 'Name exceeds maximum allowed length of 100 characters.' });
-    }
-    if (cleanEmployeeId && cleanEmployeeId.length > 50) {
-      return res.status(400).json({ success: false, message: 'Employee ID exceeds maximum allowed length of 50 characters.' });
-    }
-    if (cleanEmail && cleanEmail.length > 100) {
-      return res.status(400).json({ success: false, message: 'Email exceeds maximum allowed length of 100 characters.' });
-    }
-    if (assigned_computer_code && typeof assigned_computer_code === 'string' && assigned_computer_code.trim().length > 50) {
-      return res.status(400).json({ success: false, message: 'Assigned computer code exceeds maximum allowed length of 50 characters.' });
-    }
-
-    // Check duplicate username if being updated
-    if (cleanUsername) {
-      const dupUser = await pool.query(
-        `SELECT id FROM users WHERE username = $1 AND id != $2 LIMIT 1`,
-        [cleanUsername, userId]
-      );
-      if (dupUser.rows.length > 0) {
-        return res.status(400).json({ success: false, message: `Username '${cleanUsername}' is already taken.` });
-      }
-    }
-
-    // Check duplicate email if being updated
-    if (cleanEmail) {
-      const dupEmail = await pool.query(
-        `SELECT id FROM users WHERE email = $1 AND id != $2 LIMIT 1`,
-        [cleanEmail, userId]
-      );
-      if (dupEmail.rows.length > 0) {
-        return res.status(400).json({ success: false, message: `Email '${cleanEmail}' is already registered.` });
-      }
-    }
-
-    // Check duplicate employee_id if being updated
-    if (cleanEmployeeId) {
-      const dupCheck = await pool.query(
-        `SELECT id FROM users WHERE employee_id = $1 AND id != $2 LIMIT 1`,
-        [cleanEmployeeId, userId]
-      );
-      if (dupCheck.rows.length > 0) {
-        return res.status(400).json({ success: false, message: 'Employee ID is already in use by another user.' });
-      }
-    }
-
-    const result = await pool.query(
-      `UPDATE users 
-       SET username = COALESCE($1, username),
-           email = CASE WHEN $2::boolean THEN $3 ELSE email END,
-           name = COALESCE($4, name), 
-           role = $5,
-           employee_id = CASE WHEN $6::text IS NOT NULL THEN $7 ELSE employee_id END,
-           assigned_computer_code = CASE WHEN $8::text IS NOT NULL THEN $9 ELSE assigned_computer_code END,
-           plant = COALESCE($10, plant),
-           updated_at = NOW()
-       WHERE id = $11
-       RETURNING id, username, email, name, role, employee_id, assigned_computer_code, plant, mfa_enabled, updated_at`,
-      [
-        cleanUsername,
-        isEmailProvided,
-        cleanEmail || null,
-        name?.trim(),
-        cleanRole,
-        cleanEmployeeId !== undefined ? 'SET' : null,
-        cleanEmployeeId || null,
-        cleanAssignedComputer !== undefined ? 'SET' : null,
-        cleanAssignedComputer || null,
-        cleanPlant,
-        userId
-      ]
-    );
-
-    return res.json({
-      success: true,
-      message: 'User data successfully updated.',
-      user: result.rows[0]
-    });
-  } catch (error) {
-    console.error('Update user error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to update user.' });
-  }
 });
-
-// 4. Admin resets user password
-router.put('/:id/reset-password', async (req: Request, res: Response) => {
-  try {
-    const userId = parseInt(req.params.id, 10);
-    const { new_password } = req.body;
-
-    const hasCustomPassword = Boolean(new_password && new_password.trim());
-    const effectivePassword = hasCustomPassword ? new_password.trim() : getDefaultUserPassword();
-    const mustChangePassword = !hasCustomPassword;
-
-    if (hasCustomPassword) {
-      const complexity2 = validatePasswordComplexity(effectivePassword);
-      if (!complexity2.valid) {
-        return res.status(400).json({ success: false, message: complexity2.message });
-      }
-    }
-
-    const passwordHash = await bcrypt.hash(effectivePassword, 10);
-
-    const updateResult = await pool.query(
-      `UPDATE users SET password_hash = $1, must_change_password = $2, updated_at = NOW() WHERE id = $3 RETURNING id`,
-      [passwordHash, mustChangePassword, userId]
-    );
-
-    if (updateResult.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'User not found.' });
-    }
-
-    const message = hasCustomPassword
-      ? 'User password successfully reset to custom password.'
-      : 'User password successfully reset to system default password (password change will be required on next login).';
-
-    return res.json({
-      success: true,
-      message
-    });
-  } catch {
-    return res.status(500).json({ success: false, message: 'Failed to reset user password.' });
-  }
-});
-
-// 5. Admin resets / clears user MFA
-router.put('/:id/reset-mfa', async (req: Request, res: Response) => {
-  try {
-    const userId = parseInt(req.params.id, 10);
-    await pool.query(
-      `UPDATE users SET mfa_enabled = false, mfa_secret = NULL, updated_at = NOW() WHERE id = $1`,
-      [userId]
-    );
-    return res.json({ success: true, message: 'User MFA successfully disabled/reset.' });
-  } catch {
-    return res.status(500).json({ success: false, message: 'Failed to reset user MFA.' });
-  }
-});
-
-// 6. Delete user (prevent self-deletion)
-router.delete('/:id', async (req: Request, res: Response) => {
-  try {
-    const userId = parseInt(req.params.id, 10);
-    if (req.user?.id === userId) {
-      return res.status(400).json({ success: false, message: 'You cannot delete your own account while logged in.' });
-    }
-
-    const check = await pool.query(`SELECT username FROM users WHERE id = $1`, [userId]);
-    if (check.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'User not found.' });
-    }
-
-    await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
-
-    return res.json({ success: true, message: `User '${check.rows[0].username}' successfully deleted.` });
-  } catch {
-    return res.status(500).json({ success: false, message: 'Failed to delete user.' });
-  }
-});
-
 // 7. Get active lockout status
-router.get('/lockout-status', async (_req: Request, res: Response) => {
-  try {
-    const activeLockouts = await getActiveLockouts();
-    return res.json({
-      success: true,
-      lockouts: activeLockouts,
-    });
-  } catch {
-    return res.status(500).json({ success: false, message: 'Failed to retrieve lockout status.' });
-  }
-});
-
-// 8. Admin resets login lockout / rate limit for a user
-router.post('/:id/reset-lockout', async (req: Request, res: Response) => {
-  try {
-    const userId = parseInt(req.params.id, 10);
-    if (isNaN(userId)) {
-      return res.status(400).json({ success: false, message: 'Invalid user ID.' });
+router.get('/lockout-status', manage, async (_req: Request, res: Response) => {
+    try {
+        const activeLockouts = await getActiveLockouts();
+        return res.json({
+            success: true,
+            lockouts: activeLockouts,
+        });
     }
-
-    const check = await pool.query(
-      `SELECT u.id, u.username, u.email, u.employee_id, u.assigned_computer_code, c.ip_address
-       FROM users u
-       LEFT JOIN computers c ON u.assigned_computer_code = c.computer_code
-       WHERE u.id = $1`,
-      [userId]
-    );
-
-    if (check.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'User not found.' });
+    catch {
+        return res.status(500).json({ success: false, message: 'Failed to retrieve lockout status.' });
     }
-
-    const targetUser = check.rows[0];
-    const identifiers = [targetUser.username, targetUser.email, targetUser.employee_id].filter(Boolean);
-    const stationIp = targetUser.ip_address || req.body?.ip_address;
-
-    const result = await resetLockout({
-      ip: stationIp,
-      identifiers,
-    });
-
-    return res.json({
-      success: true,
-      message: `Login lockout for user '${targetUser.username}' has been successfully reset. The user can log in immediately.`,
-      reset_ips: result.resetIps,
-    });
-  } catch {
-    return res.status(500).json({ success: false, message: 'Failed to reset user login lockout.' });
-  }
 });
-
-// 9. Admin resets all active login lockouts & rate limits
-router.post('/reset-all-lockouts', async (_req: Request, res: Response) => {
-  try {
-    await resetAllAuthLockouts();
-    return res.json({
-      success: true,
-      message: 'All login rate limits and lockouts have been successfully reset. All users can log in immediately.',
-    });
-  } catch {
-    return res.status(500).json({ success: false, message: 'Failed to reset all login lockouts.' });
-  }
+// Lockout resets are idempotent memory-store actions; audit intent commits before the reset.
+router.post('/:id/reset-lockout', manage, async (req, res) => {
+    try {
+        const target = await mutation(req.user!.id, 'user.manage', 'user.manage', async (db, actor) => { const id = positiveId(req.params.id); const user = await assertTarget(db, actor, id); const workstation = (await db.query('SELECT ip_address FROM computers WHERE computer_code=$1', [user.assigned_computer_code])).rows[0]; await audit(db, actor.id, 'user.reset_lockout', 'user', id, null, { requested: true }); return { ...user, ip_address: workstation?.ip_address }; });
+        const result = await resetLockout({ ip: target.ip_address, identifiers: [target.username, target.email, target.employee_id].filter(Boolean) });
+        res.json({ success: true, message: 'Login lockout berhasil direset.', reset_ips: result.resetIps });
+    }
+    catch(e) {
+        respondError(res, e);
+    }
 });
-
+router.post('/reset-all-lockouts', manage, async (req, res) => {
+    try {
+        await mutation(req.user!.id, 'user.manage', 'user.manage', async (db, actor) => {
+            const accounts = (await db.query('SELECT id FROM users')).rows; for(const account of accounts)
+                await assertTarget(db, actor, account.id); await audit(db, actor.id, 'user.reset_all_lockouts', 'user', null, null, { requested: true });
+        });
+        await resetAllAuthLockouts();
+        res.json({ success: true, message: 'Semua login lockout berhasil direset.' });
+    }
+    catch(e) {
+        respondError(res, e);
+    }
+});
 export default router;

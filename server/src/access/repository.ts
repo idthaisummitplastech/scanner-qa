@@ -1,0 +1,71 @@
+import { Pool } from 'pg';
+import { DATABASE_URL } from '../config';
+import { visibleMenus } from './menus';
+// Kept separate from business repositories so auth reads have an explicit mock boundary.
+export const accessPool = new Pool({ connectionString: DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
+export interface AccessMenu {
+    key: string;
+    label: string;
+    route: string;
+    parent_key?: string | null;
+}
+export interface AccessUser {
+    id: number;
+    username: string;
+    email: string;
+    name: string;
+    role: 'admin' | 'operator';
+    employee_id?: string;
+    plant?: string;
+    assigned_computer_code?: string;
+    must_change_password?: boolean;
+    mfa_enabled?: boolean;
+    role_id: number;
+    role_name: string;
+    workstation_bound: boolean;
+    requires_employee_id: boolean;
+    permissions: string[];
+    menus: AccessMenu[];
+    landing_route: string;
+}
+export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = accessPool): Promise<AccessUser | null> {
+    const result = await database.query(`SELECT u.id,u.username,u.email,u.name,u.role,u.employee_id,u.plant,u.assigned_computer_code,
+   u.must_change_password,u.mfa_enabled,u.role_id,r.name AS role_name,r.workstation_bound,r.requires_employee_id,
+   COALESCE((SELECT json_agg(p.key ORDER BY p.key) FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=r.id),'[]') AS permissions,
+   COALESCE((SELECT json_agg(json_build_object('key',m.key,'label',m.label,'route',m.route,'parent_key',m.parent_key,'required_permission',m.required_permission,
+      'selected',EXISTS(SELECT 1 FROM role_menus rm WHERE rm.role_id=r.id AND rm.menu_key=m.key),
+      'has_children',EXISTS(SELECT 1 FROM menu_registry child WHERE child.parent_key=m.key AND child.is_active)) ORDER BY m.sort_order,m.key)
+    FROM menu_registry m WHERE m.is_active AND m.is_available),'[]') AS menus
+   FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1 AND u.is_active AND r.is_active`, [id]);
+    const user = result.rows[0];
+    if (!user)
+        return null;
+    user.menus = visibleMenus(user.menus, user.permissions);
+    const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));
+    user.landing_route = user.must_change_password ? '/profile' : user.menus.find((menu: AccessMenu) => !parentKeys.has(menu.key))?.route || '/profile';
+    return user;
+}
+export interface RolePolicy {
+    id: number;
+    workstation_bound: boolean;
+    requires_employee_id: boolean;
+    permissions: string[];
+    workstation_valid: boolean;
+}
+export async function getTargetPermissions(id: number): Promise<string[]> {
+    const result = await accessPool.query(`SELECT COALESCE((SELECT json_agg(p.key)
+      FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id
+      WHERE rp.role_id=u.role_id),'[]') AS permissions FROM users u WHERE u.id=$1`, [id]);
+    return result.rows[0]?.permissions || [];
+}
+export async function getRolePolicy(selector: {
+    legacy?: 'admin' | 'operator';
+    id?: number;
+    workstation?: string | null;
+}): Promise<RolePolicy | null> {
+    const result = await accessPool.query(`SELECT r.id,r.workstation_bound,r.requires_employee_id,
+ EXISTS(SELECT 1 FROM computers c WHERE c.computer_code=$3 AND c.is_active) workstation_valid,
+ COALESCE((SELECT json_agg(p.key) FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=r.id),'[]') permissions
+ FROM roles r WHERE r.is_active AND (( $1::integer IS NOT NULL AND r.id=$1) OR ($1::integer IS NULL AND r.is_system AND r.name=CASE $2::text WHEN 'admin' THEN 'Super Admin' WHEN 'operator' THEN 'Operator' END))`, [selector.id || null, selector.legacy || null, selector.workstation || null]);
+    return result.rows[0] || null;
+}

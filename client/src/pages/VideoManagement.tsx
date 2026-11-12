@@ -30,7 +30,8 @@ import {
 } from 'lucide-react';
 
 export const VideoManagement: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { can } = useAuth();
+  const canManageVideos = can('videos.manage');
   const [folders, setFolders] = useState<BarcodeFolder[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<BarcodeFolder | null>(null);
   const [folderVideos, setFolderVideos] = useState<FolderVideo[]>([]);
@@ -534,7 +535,7 @@ export const VideoManagement: React.FC = () => {
 
   // Open delete confirmation modal
   const openDeleteConfirm = (type: 'video' | 'folder', id: number, name: string, subtitle?: string) => {
-    if (!isAdmin) {
+    if (!canManageVideos) {
       setErrorMsg('Only administrators can perform deletions. Please contact an administrator.');
       return;
     }
@@ -764,7 +765,7 @@ export const VideoManagement: React.FC = () => {
                             {formatBytes(f.total_size_bytes)}
                           </span>
                         </div>
-                        {isAdmin && (
+                        {canManageVideos && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -839,7 +840,7 @@ export const VideoManagement: React.FC = () => {
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
-                    {isAdmin && (
+                    {canManageVideos && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -904,7 +905,7 @@ export const VideoManagement: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <RefreshCw className="w-3.5 h-3.5 text-teal-400 shrink-0" />
                       <span>
-                        Playback sequence (#1 &rarr; #{folderVideos.length}): {isAdmin ? 'Drag & drop or use arrows to change sequence.' : 'Media plays in this numbered order.'} Photos display for set duration, then videos play.
+                        Playback sequence (#1 &rarr; #{folderVideos.length}): {canManageVideos ? 'Drag & drop or use arrows to change sequence.' : 'Media plays in this numbered order.'} Photos display for set duration, then videos play.
                       </span>
                     </div>
                     {isReordering && (
@@ -924,7 +925,7 @@ export const VideoManagement: React.FC = () => {
                       return (
                         <div
                           key={vid.id}
-                          draggable={isAdmin && editingDuration?.id !== vid.id}
+                          draggable={canManageVideos && editingDuration?.id !== vid.id}
                           onDragStart={(e) => handleMediaDragStart(e, idx)}
                           onDragOver={(e) => handleMediaDragOver(e, idx)}
                           onDragEnd={handleMediaDragEnd}
@@ -940,7 +941,7 @@ export const VideoManagement: React.FC = () => {
                           <div className="flex items-center gap-3 overflow-hidden">
                             {/* Drag handle & sequence number badge */}
                             <div className="flex items-center gap-1.5 shrink-0">
-                              {isAdmin && (
+                              {canManageVideos && (
                                 <div
                                   className="text-slate-500 group-hover:text-slate-300 cursor-grab active:cursor-grabbing p-1 -ml-1 rounded hover:bg-slate-800 transition"
                                   title="Drag to rearrange playback order"
@@ -1032,7 +1033,7 @@ export const VideoManagement: React.FC = () => {
 
                           <div className="flex items-center gap-2 shrink-0">
                             {/* Quick move Up / Down buttons for Admin */}
-                            {isAdmin && folderVideos.length > 1 && (
+                            {canManageVideos && folderVideos.length > 1 && (
                               <div className="flex items-center gap-0.5 border-r border-slate-800 pr-2 mr-1">
                                 <button
                                   type="button"
@@ -1083,7 +1084,7 @@ export const VideoManagement: React.FC = () => {
                                 <span>Preview</span>
                               </button>
                             )}
-                            {isAdmin && (
+                            {canManageVideos && (
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();

@@ -1,0 +1,77 @@
+{
+  "date": "2026-11-11",
+  "backend": "real Express + isolated PostgreSQL; no API interception",
+  "steps": [
+    {
+      "step": "Create Operator Assembly with area, policy flags, warning/auto-permission and double-submit guard",
+      "result": "passed",
+      "role_id": 8
+    },
+    {
+      "step": "Create user through immediate dynamic role dropdown",
+      "result": "passed"
+    },
+    {
+      "step": "Download current workbook, fill, preview and import with one-time password",
+      "result": "passed",
+      "passwords_saved": false
+    },
+    {
+      "step": "Legacy UI /dashboard",
+      "result": "passed"
+    },
+    {
+      "step": "Legacy UI /videos",
+      "result": "passed"
+    },
+    {
+      "step": "Legacy UI /logs",
+      "result": "passed"
+    },
+    {
+      "step": "Legacy UI /computers",
+      "result": "passed"
+    },
+    {
+      "step": "Public Scanner manual search and locked station",
+      "result": "passed"
+    },
+    {
+      "step": "Imported Operator Assembly login, forced password change, profile fallback, hidden future menus and denied role URL",
+      "result": "passed"
+    },
+    {
+      "step": "Legacy operator login and live menu revoke/restore without relogin",
+      "result": "passed"
+    }
+  ],
+  "pageErrors": [],
+  "serverErrors": [],
+  "user_form_controls": [
+    {
+      "type": "text",
+      "placeholder": "1530.09.26"
+    },
+    {
+      "type": "text",
+      "placeholder": "e.g. John Doe / Line 1 Inspector"
+    },
+    {
+      "type": "text",
+      "placeholder": "admin_john"
+    },
+    {
+      "type": "email",
+      "placeholder": "operator@itsp.co.id (optional)"
+    },
+    {
+      "type": "text",
+      "placeholder": "Leave blank to use system default password"
+    }
+  ],
+  "mobile_role": {
+    "width": 390,
+    "scrollWidth": 390,
+    "overflow": false
+  }
+}

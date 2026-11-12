@@ -1,3 +1,4 @@
+vi.mock('../access/repository', async () => ({getAccessUser: vi.fn((await import('./fixtures/access')).legacyAccessUser), getRolePolicy: vi.fn((await import('./fixtures/access')).legacyRolePolicy), getTargetPermissions: vi.fn((await import('./fixtures/access')).legacyTargetPermissions)}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
@@ -8,28 +9,31 @@ import jwt from 'jsonwebtoken';
 vi.mock('../db', () => ({
   pool: {
     query: vi.fn(),
+    connect: vi.fn(),
   },
   UPLOAD_DIR: 'test-uploads',
 }));
 
 import authRouter from '../routes/auth';
 import usersRouter from '../routes/users';
+import { transactionFixture } from './fixtures/administration';
 import { pool } from '../db';
 import { JWT_SECRET } from '../config';
 
+vi.mocked(pool.connect).mockImplementation(transactionFixture(pool) as never);
 const app = express();
 app.use(express.json());
 app.use('/api/auth', authRouter);
 app.use('/api/users', usersRouter);
 
 const testUserToken = jwt.sign(
-  { id: 99, username: 'operator1', role: 'operator', name: 'Operator 1' },
+  { id: 99, username: 'operator1', role_id: 4, name: 'Operator 1' },
   JWT_SECRET,
   { expiresIn: '1h' }
 );
 
 const adminToken = jwt.sign(
-  { id: 1, username: 'admin', role: 'admin', name: 'Administrator' },
+  { id: 1, username: 'admin', role_id: 1, name: 'Administrator' },
   JWT_SECRET,
   { expiresIn: '1h' }
 );
@@ -37,6 +41,7 @@ const adminToken = jwt.sign(
 describe('SEC-09: Password complexity and password reuse prevention', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(pool.connect).mockImplementation(transactionFixture(pool) as never);
   });
 
   it('should reject weak new password on /change-password', async () => {
@@ -107,7 +112,7 @@ describe('SEC-09: Password complexity and password reuse prevention', () => {
           email: null,
           name: 'Legacy User',
           password_hash: legacyHash,
-          role: 'operator',
+          role_id: 4, assigned_computer_code: 'LINE-01',
           employee_id: 'EMP-050',
           plant: 'KIIC',
           assigned_computer_code: null,
@@ -135,7 +140,7 @@ describe('SEC-09: Password complexity and password reuse prevention', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         name: 'New Operator',
-        role: 'operator',
+        role_id: 4, assigned_computer_code: 'LINE-01',
         employee_id: 'EMP-999',
         plant: 'KIIC',
         password: 'weakpassword123', // missing uppercase and special char
@@ -147,6 +152,7 @@ describe('SEC-09: Password complexity and password reuse prevention', () => {
   });
 
   it('should reject weak password when resetting password in users route', async () => {
+    vi.mocked(pool.query).mockResolvedValue({rows:[{id:99,role_id:4}]} as never);
     const res = await request(app)
       .put('/api/users/99/reset-password')
       .set('Authorization', `Bearer ${adminToken}`)

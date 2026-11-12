@@ -1,0 +1,36 @@
+{
+  "date": "2026-11-10",
+  "api": "intercepted fixtures only",
+  "scenarios": [
+    {
+      "name": "password login without menus",
+      "result": "passed"
+    },
+    {
+      "name": "MFA login without menus",
+      "result": "passed"
+    },
+    {
+      "name": "forced password stays protected",
+      "result": "passed"
+    },
+    {
+      "name": "disabled login stays on login",
+      "result": "passed"
+    },
+    {
+      "name": "first allowed menu, sidebar, logo, supervisor scope/export and denied URL",
+      "result": "passed"
+    },
+    {
+      "name": "MFA uses first allowed menu and enforces page permissions",
+      "result": "passed"
+    },
+    {
+      "name": "repeated pending login sends once",
+      "result": "passed"
+    }
+  ],
+  "errors": [],
+  "unexpectedRequests": []
+}

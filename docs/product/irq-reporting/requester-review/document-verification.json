@@ -1,0 +1,42 @@
+{
+  "date": "2026-11-09",
+  "pdfs": {
+    "irq-explanation-pack.en.pdf": {
+      "pages": 16,
+      "fields": 0,
+      "outOfPageWords": 0,
+      "allPagesRendered": true,
+      "fillSaveReadback": false,
+      "sha256": "b88c82078dc50d4bc3475a30cf95ee340669a243b7d69952fbea3ed62d809787"
+    },
+    "paket-penjelasan-irq.id.pdf": {
+      "pages": 16,
+      "fields": 0,
+      "outOfPageWords": 0,
+      "allPagesRendered": true,
+      "fillSaveReadback": false,
+      "sha256": "37ead7eeea3f469bd36a9afe80e57930fdb630287f830db24c0b7900f8ef1423"
+    },
+    "questionnaire.en.pdf": {
+      "pages": 10,
+      "fields": 28,
+      "outOfPageWords": 0,
+      "allPagesRendered": true,
+      "fillSaveReadback": true,
+      "sha256": "f21546abb7baf41ef9013ad1557f92665636ac4f7e02e50909d898813b27517f"
+    },
+    "questionnaire.id.pdf": {
+      "pages": 10,
+      "fields": 28,
+      "outOfPageWords": 0,
+      "allPagesRendered": true,
+      "fillSaveReadback": true,
+      "sha256": "989613fb22981008e4e23e38242456a68bfb61c6166dc62d2743862451b28e54"
+    }
+  },
+  "parity": {
+    "prd-sederhana": true,
+    "flow-sederhana": true,
+    "questionnaire": true
+  }
+}

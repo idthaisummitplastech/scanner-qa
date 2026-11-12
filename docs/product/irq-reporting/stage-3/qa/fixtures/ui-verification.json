@@ -1,0 +1,60 @@
+{
+  "date": "2026-11-11",
+  "api": "intercepted fixtures only",
+  "scenarios": [
+    {
+      "name": "password login without menus",
+      "result": "passed"
+    },
+    {
+      "name": "MFA login without menus",
+      "result": "passed"
+    },
+    {
+      "name": "forced password stays protected",
+      "result": "passed"
+    },
+    {
+      "name": "disabled login stays on login",
+      "result": "passed"
+    },
+    {
+      "name": "first allowed menu, sidebar, logo, supervisor scope/export and denied URL",
+      "result": "passed"
+    },
+    {
+      "name": "MFA uses first allowed menu and enforces page permissions",
+      "result": "passed"
+    },
+    {
+      "name": "repeated pending login sends once",
+      "result": "passed"
+    },
+    {
+      "name": "import recovery lost-completed, actor isolation and keyboard dialog",
+      "result": "passed"
+    },
+    {
+      "name": "import recovery lost-before-write, actor isolation and keyboard dialog",
+      "result": "passed"
+    },
+    {
+      "name": "import recovery reopen-completed, actor isolation and keyboard dialog",
+      "result": "passed"
+    },
+    {
+      "name": "import recovery definite-rejection, actor isolation and keyboard dialog",
+      "result": "passed"
+    },
+    {
+      "name": "role latest detail response and delete dialog keyboard",
+      "result": "passed"
+    },
+    {
+      "name": "inactive assigned role remains visible and lockout confirmation matches action",
+      "result": "passed"
+    }
+  ],
+  "errors": [],
+  "unexpectedRequests": []
+}

@@ -1,0 +1,200 @@
+{
+  "version": "0.2",
+  "date": "2026-11-02",
+  "status": "Awaiting requester answers; not implementation approval",
+  "questions": [
+    {
+      "id": "Q01",
+      "topic": "Project and deployment",
+      "blocking": "Core integration",
+      "requirements": "C01, AC01, T02",
+      "question": "Is scanner-quality / System-QGate the exact application to extend? Identify the deployed branch/revision, application owner and staging environment.",
+      "guidance": "The inspected folder is scanner-quality and its package name is system-qgate. Confirm whether production differs or another repository must be used."
+    },
+    {
+      "id": "Q02",
+      "topic": "Rollout scope",
+      "blocking": "Scope-dependent",
+      "requirements": "FR01-FR04, AC08",
+      "question": "Which plants, departments and working areas are included in the first release? Is KIIC-only rollout correct, and how should GIIC or supplier-labelled parts be handled?",
+      "guidance": "List permitted scopes and cross-plant reporting exceptions. Supplier/manufacturer labels are not automatically access permissions."
+    },
+    {
+      "id": "Q03",
+      "topic": "Complete form and required fields",
+      "blocking": "Core form completeness",
+      "requirements": "C04, FR02, FR05, FR13",
+      "question": "Provide the full current Google Form or an export/screenshots of every section and conditional branch. Confirm all required/optional fields and dropdown dependencies.",
+      "guidance": "The supplied images show shared context plus method, part, OK, NG, instant repair and remarks only. Identify omitted fields and attach supporting materials separately if needed."
+    },
+    {
+      "id": "Q04",
+      "topic": "Dashboard baseline and source",
+      "blocking": "Dashboard parity and metric approval",
+      "requirements": "C07, FR10, AC07",
+      "question": "Provide dashboard screenshots/export and its Looker data-source configuration. Which workbook/sheet or live Google Sheet feeds each chart and KPI?",
+      "guidance": "The link could not be accessed. Confirm exact metrics, filters, formula definitions, date field, targets and an example period with trusted totals. S3 consolidated data is only a candidate."
+    },
+    {
+      "id": "Q05",
+      "topic": "OK, NG and repair definitions",
+      "blocking": "Core quantities and derived metrics",
+      "requirements": "FR06, FR10, AC02, AC03, AC07",
+      "question": "Does instant repair belong to the same initial NG population, refer to earlier reported NG, or represent a separate outcome? Approve formulas, count bounds and whether all-zero rows are valid.",
+      "guidance": "Example totals: OK 22, NG 5, repair 3. Under a subset model inspected=27, final OK=25, unresolved NG=2. Historical data has repair>NG; explain handling rather than assuming an error."
+    },
+    {
+      "id": "Q06",
+      "topic": "Initial checks and re-checks",
+      "blocking": "Aggregate correctness",
+      "requirements": "FR10, AC07",
+      "question": "Should initial internal, supplier, customer re-check and logistic re-check quantities be shown separately or combined? What does total inspected mean if the same physical part is checked again?",
+      "guidance": "Specify approved numerator/denominator and population for NG rate/yield. No serial/lot-level physical-piece identity was confirmed."
+    },
+    {
+      "id": "Q07",
+      "topic": "Dates and shifts",
+      "blocking": "Core reporting boundaries",
+      "requirements": "FR02, FR10, AC07",
+      "question": "Confirm reporting timezone, shift names/start/end times, the working-date rule for night shifts, and allowed past/future entry dates. How should historical date outliers be handled?",
+      "guidance": "Working date differs from submitted timestamp. Sources include dates in 2016, 2019 and 2028; do not assume all rows belong to 2026."
+    },
+    {
+      "id": "Q08",
+      "topic": "Role and scope permissions",
+      "blocking": "Core authorization",
+      "requirements": "FR01, AC08",
+      "question": "Approve or amend the PRD permission matrix for operator, staff and admin. Who may view, create, export, correct and administer data, and within which plants/areas?",
+      "guidance": "Clarify whether operators see only their own reports and whether staff can submit. Staff should receive no legacy administrator access unless explicitly authorized."
+    },
+    {
+      "id": "Q09",
+      "topic": "Inspector attribution",
+      "blocking": "Core identity integrity",
+      "requirements": "FR01, FR02, FR14",
+      "question": "Must Inspector Name always be the logged-in operator, or may users report on behalf of another inspector? How are inspector records linked to existing accounts?",
+      "guidance": "If on-behalf entry is permitted, identify authorized roles and audit requirements. Historical labels must not automatically become login accounts."
+    },
+    {
+      "id": "Q10",
+      "topic": "Catalog ownership and variants",
+      "blocking": "Catalog correctness",
+      "requirements": "FR03, FR04, AC04, AC12",
+      "question": "Is S2 DATABASE the approved current part catalog? Who maintains active parts and resolves duplicate part numbers, description/model variants and area-name mappings?",
+      "guidance": "There are 1,339 labels and 785 part numbers; even area+part has two duplicated combinations. Confirm selection/display rules and inactive historical reference handling."
+    },
+    {
+      "id": "Q11",
+      "topic": "Barcode content and devices",
+      "blocking": "Barcode feature",
+      "requirements": "FR04, AC04, AC11",
+      "question": "Provide several exact raw barcode scans, including an ambiguous part example. Confirm scanner type (USB/manual/camera), symbology, terminator, prefixes and alias rules.",
+      "guidance": "Does a scan contain PN only, a composite label, or a lot/serial code? Camera support needs device permissions and a compatible secure origin; existing deployment documentation describes HTTP."
+    },
+    {
+      "id": "Q12",
+      "topic": "Repeated part rows",
+      "blocking": "Row semantics",
+      "requirements": "FR05, FR07, AC02, AC05",
+      "question": "Can the same part appear twice within one batch or several times per shift/day? Should rows remain separate or be intentionally merged, and is lot/line/reason needed to distinguish them?",
+      "guidance": "Preventing accidental request replay must not reject legitimate repeated inspections. Specify any business uniqueness rule explicitly."
+    },
+    {
+      "id": "Q13",
+      "topic": "Batch limits and submission policy",
+      "blocking": "Core commit behavior",
+      "requirements": "FR05-FR08, AC02, AC03, AC05",
+      "question": "Approve a maximum of 50 part rows per submission, or specify another limit. Should one invalid row reject the entire batch (recommended proposal) or permit partial success?",
+      "guidance": "Confirm quantity/text bounds, review-before-submit behavior and receipt requirements. Partial success requires a separately designed retry contract."
+    },
+    {
+      "id": "Q14",
+      "topic": "Drafts and network interruptions",
+      "blocking": "Recovery scope",
+      "requirements": "FR08, FR13, AC05, AC06",
+      "question": "Must unfinished reports survive reload, logout, workstation changes or network outages? Are local drafts on shared PCs acceptable, or must drafts be stored per user on the server?",
+      "guidance": "Full offline synchronization is outside the proposed scope. Define draft expiry, shared-device privacy, storage unavailability and session-expiry recovery."
+    },
+    {
+      "id": "Q15",
+      "topic": "Corrections and review",
+      "blocking": "Correction feature",
+      "requirements": "FR09, FR14, AC07",
+      "question": "How are committed mistakes corrected: audited edits, amendment/void records, or staff-reviewed requests? Is staff approval required before a report contributes to dashboard totals?",
+      "guidance": "Specify allowed roles, time window, required reason and dashboard inclusion. No mandatory approval queue has been assumed."
+    },
+    {
+      "id": "Q16",
+      "topic": "Defect detail and Pareto",
+      "blocking": "Defect feature and charts",
+      "requirements": "FR05, FR10, AC07",
+      "question": "Must operators enter NG Type, NG Qty, per-defect repair and specified sub-part numbers as well as totals? Can one physical NG part have several defect types?",
+      "guidance": "S3 includes repeated defect fields and a separated detail sheet. Confirm requiredness, reconciliation, number of details, NG groups and whether 73 observed labels are the approved lookup."
+    },
+    {
+      "id": "Q17",
+      "topic": "Historical migration",
+      "blocking": "Historical import",
+      "requirements": "FR03, FR10, AC12",
+      "question": "Should history be imported? Identify the authoritative workbook/sheet, coverage dates, overlap between sources, cutoff, correction owner and signed-off control totals.",
+      "guidance": "Raw responses, conversion staging, consolidated facts and separated defect rows must not be blindly concatenated. Decide treatment of missing methods, quantities, dates and unmatched parts/inspectors."
+    },
+    {
+      "id": "Q18",
+      "topic": "Dashboard refresh and targets",
+      "blocking": "Dashboard behavior",
+      "requirements": "FR10, AC07, AC10",
+      "question": "Approve charts, drilldowns, reporting periods, default date range, data freshness and refresh behavior. Are yield/NG targets or alert thresholds required?",
+      "guidance": "Proposed filters use working date. Manual refresh is the baseline proposal; polling, targets and comparisons require explicit definitions. Attach a trusted sample period for reconciliation."
+    },
+    {
+      "id": "Q19",
+      "topic": "Export contract",
+      "blocking": "Export scope",
+      "requirements": "FR11, AC07, AC09",
+      "question": "Which Excel exports are required, with which sheets, columns, language, filters, row limits and expected maximum size? Are PDF report exports also required?",
+      "guidance": "Proposed Excel export covers authorized filtered rows, not only the visible page. Confirm large-export delivery and sensitive columns; this planning PDF package is separate from app export functionality."
+    },
+    {
+      "id": "Q20",
+      "topic": "Infrastructure and performance",
+      "blocking": "Performance and deployment design",
+      "requirements": "AC10, technical plan",
+      "question": "Confirm hosting/IIS/Node/PostgreSQL environment, execution/proxy limits, HTTPS availability, expected data growth, peak concurrent users and normal network/device conditions.",
+      "guidance": "Review proposed workload and latency budgets: login <=1s; lookup <=300ms API; list <=700ms; dashboard and 50-row commit <=1.5s API at p95 under stated conditions. No production measurements exist yet."
+    },
+    {
+      "id": "Q21",
+      "topic": "Part metadata mapping",
+      "blocking": "Metadata-dependent reporting",
+      "requirements": "FR03, FR10, AC07, AC12",
+      "question": "Approve mappings for Part Name, Model, Status Part, Manufactured By, Customer, DELIVERY BY and supplier fields. Which values may be missing, and should historical metadata be frozen?",
+      "guidance": "S2 supplier/delivery columns do not automatically equal S3 Manufactured By. Define authoritative mappings and whether renamed parts affect historical display."
+    },
+    {
+      "id": "Q22",
+      "topic": "User lifecycle and sessions",
+      "blocking": "Role integration",
+      "requirements": "FR01, AC01, AC08",
+      "question": "How should staff accounts be created/imported, assigned scopes, deactivated and updated? What must happen to existing sessions after a role/scope change?",
+      "guidance": "Preserve MFA and forced-password controls. Confirm whether existing accounts remain unchanged and who may administer users; do not convert all operators automatically."
+    },
+    {
+      "id": "Q23",
+      "topic": "UI, languages and UAT devices",
+      "blocking": "UI acceptance",
+      "requirements": "FR12, AC06, AC11",
+      "question": "Approve the proposed UI direction and new-feature-only localization boundary. Identify actual desktop/tablet/mobile devices, browsers, accessibility needs and EN/ID terminology reviewers.",
+      "guidance": "English defaults on first use; the toggle preserves form state. Confirm branding, preferred density and whether camera scanning is part of acceptance."
+    },
+    {
+      "id": "Q24",
+      "topic": "Ownership, retention and approval",
+      "blocking": "Final scope sign-off",
+      "requirements": "FR14, release gate",
+      "question": "Identify requirement owner, data owner, UAT approver and implementation approver. Specify report/audit/draft retention and sensitive-data access. List deferred items and acceptance blockers.",
+      "guidance": "Returning answers clarifies requirements; it does not approve implementation automatically. Use the final decision section to identify the reviewed version and explicit authorized scope."
+    }
+  ],
+  "language": "en"
+}

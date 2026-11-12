@@ -1,0 +1,20 @@
+{
+  "date": "2026-11-09",
+  "trackedBaselineFiles": 96,
+  "changedTrackedFiles": [],
+  "missingLocalLinks": [],
+  "archive": "system-qgate-irq-review-v0.2.zip",
+  "archiveEntries": 30,
+  "archiveBytes": 797578,
+  "archiveCRC": "passed",
+  "applicationImplementation": "not performed",
+  "cleanup": "completed",
+  "removedTaskScratch": true,
+  "removedGeneratedBytecode": true,
+  "ignoreChecks": {
+    "secrets": true,
+    "buildOutputs": true,
+    "scratch": true,
+    "deliverablesTrackable": true
+  }
+}

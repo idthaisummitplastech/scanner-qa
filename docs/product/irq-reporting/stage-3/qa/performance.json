@@ -1,0 +1,33 @@
+{
+  "date": "2026-11-11",
+  "environment": {
+    "node": "v22.22.0",
+    "database": "qgate_stage3_74773343c9_test",
+    "user_count": 1004,
+    "host": "localhost Windows",
+    "concurrency": 1,
+    "warmup_login": 3,
+    "samples_per_path": 20
+  },
+  "boundary": "HTTP request start through full response body; includes DB reads and bcrypt for login; excludes browser rendering, WAN, cold start and external providers",
+  "login": {
+    "min_ms": 58,
+    "mean_ms": 66,
+    "p95_ms": 76,
+    "max_ms": 86
+  },
+  "lists": {
+    "/api/users?page=1&limit=20": {
+      "min_ms": 4,
+      "mean_ms": 6,
+      "p95_ms": 7,
+      "max_ms": 19
+    },
+    "/api/roles?page=1&limit=20": {
+      "min_ms": 2,
+      "mean_ms": 4,
+      "p95_ms": 5,
+      "max_ms": 7
+    }
+  }
+}

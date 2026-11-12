@@ -1,3 +1,4 @@
+vi.mock('../access/repository', async () => ({getAccessUser: vi.fn((await import('./fixtures/access')).legacyAccessUser), getRolePolicy: vi.fn((await import('./fixtures/access')).legacyRolePolicy), getTargetPermissions: vi.fn((await import('./fixtures/access')).legacyTargetPermissions)}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -7,6 +8,7 @@ import jwt from 'jsonwebtoken';
 vi.mock('../db', () => ({
   pool: {
     query: vi.fn(),
+    connect: vi.fn(),
   },
   UPLOAD_DIR: '/tmp/test-uploads',
 }));
@@ -14,8 +16,10 @@ vi.mock('../db', () => ({
 import { pool } from '../db';
 import authRouter from '../routes/auth';
 import usersRouter from '../routes/users';
+import { transactionFixture } from './fixtures/administration';
 import { JWT_SECRET } from '../config';
 
+vi.mocked(pool.connect).mockImplementation(transactionFixture(pool) as never);
 const app = express();
 app.use(express.json());
 app.use('/api/auth', authRouter);
@@ -23,7 +27,7 @@ app.use('/api/users', usersRouter);
 
 describe('Admin reset login rate limit & lockout', () => {
   const adminToken = jwt.sign(
-    { id: 1, username: 'admin', role: 'admin' },
+    { id: 1, username: 'admin', role_id: 1 },
     JWT_SECRET,
     { expiresIn: '1h' }
   );
@@ -77,7 +81,7 @@ describe('Admin reset login rate limit & lockout', () => {
 
     expect(resetRes.status).toBe(200);
     expect(resetRes.body.success).toBe(true);
-    expect(resetRes.body.message).toMatch(/successfully reset/i);
+    expect(resetRes.body.message).toMatch(/berhasil direset/i);
 
     // 5. User tries to log in again immediately - should NOT be blocked by 429
     const afterResetRes = await request(app)

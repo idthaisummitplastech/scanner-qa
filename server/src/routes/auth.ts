@@ -6,6 +6,7 @@ import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { pool } from '../db';
 import { requireAuth } from '../middleware/auth';
+import { getAccessUser } from '../access/repository';
 import { loginLimiter, mfaLimiter, recordFailedLoginAttempt, clearFailedLoginAttempt } from '../middleware/rateLimit';
 import { getClientIp } from '../utils/ip';
 import { JWT_SECRET } from '../config';
@@ -43,6 +44,11 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     if (!isPasswordValid) {
       recordFailedLoginAttempt(username, getClientIp(req));
       return res.status(401).json({ success: false, message: 'Invalid username, employee ID, or password.' });
+    }
+    const access = await getAccessUser(user.id);
+    if (!access) {
+      recordFailedLoginAttempt(username, getClientIp(req));
+      return res.status(401).json({success:false,message:'Invalid username, employee ID, or password.'});
     }
 
     // Clear any failed attempts upon correct password
@@ -87,7 +93,9 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
       success: true,
       mfa_required: false,
       token,
+      landing_route: access.landing_route,
       user: {
+        ...access,
         id: user.id,
         username: user.username,
         email: user.email,
@@ -134,7 +142,9 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
     }
 
     const user = result.rows[0];
-    if (!user.mfa_secret) {
+    const access = await getAccessUser(user.id);
+    if (!access) return res.status(401).json({success:false,message:'Akun atau role tidak aktif. Hubungi administrator.'});
+    if (!user.mfa_enabled || !user.mfa_secret) {
       return res.status(400).json({ success: false, message: 'MFA is not configured for this user.' });
     }
 
@@ -165,7 +175,9 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
     return res.json({
       success: true,
       token,
+      landing_route: access.landing_route,
       user: {
+        ...access,
         id: user.id,
         username: user.username,
         email: user.email,
@@ -256,7 +268,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
-    return res.json({ success: true, user: result.rows[0] });
+    return res.json({ success: true, user: { ...result.rows[0], ...req.user }, landing_route: req.user!.landing_route });
   } catch {
     return res.status(500).json({ success: false, message: 'Failed to retrieve user profile information.' });
   }

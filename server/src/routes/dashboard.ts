@@ -1,10 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
-import { requireAdmin } from '../middleware/auth';
+import { requireAuth, requirePermission } from '../middleware/auth';
 
 const router = Router();
 
-router.use(requireAdmin);
+router.use(requireAuth, requirePermission('dashboard.view','dashboard'));
 
 router.get('/stats', async (_req: Request, res: Response) => {
   try {

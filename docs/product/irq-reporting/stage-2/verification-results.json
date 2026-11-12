@@ -1,0 +1,366 @@
+{
+  "date": "2026-11-10",
+  "scope": "Stage 2 only",
+  "tests": {
+    "command": "vitest run --config <absolute-server-config> --root <absolute-server-root> --reporter=json",
+    "isolated_database": "system_qgate_stage2_404d035abd_test",
+    "files": 31,
+    "total": 130,
+    "passed": 130,
+    "failed": 0,
+    "skipped": 0,
+    "suites": [
+      {
+        "file": "server/src/__tests__/access_auth.test.ts",
+        "status": "passed",
+        "tests": 14,
+        "duration_ms": 991
+      },
+      {
+        "file": "server/src/__tests__/access_migration.integration.test.ts",
+        "status": "passed",
+        "tests": 10,
+        "duration_ms": 3183
+      },
+      {
+        "file": "server/src/__tests__/bug01.test.ts",
+        "status": "passed",
+        "tests": 2,
+        "duration_ms": 211
+      },
+      {
+        "file": "server/src/__tests__/bug02.test.ts",
+        "status": "passed",
+        "tests": 1,
+        "duration_ms": 116
+      },
+      {
+        "file": "server/src/__tests__/bug03.test.ts",
+        "status": "passed",
+        "tests": 1,
+        "duration_ms": 272
+      },
+      {
+        "file": "server/src/__tests__/bug04.test.ts",
+        "status": "passed",
+        "tests": 3,
+        "duration_ms": 124
+      },
+      {
+        "file": "server/src/__tests__/bug05.test.ts",
+        "status": "passed",
+        "tests": 2,
+        "duration_ms": 587
+      },
+      {
+        "file": "server/src/__tests__/bug05_db_integration.test.ts",
+        "status": "passed",
+        "tests": 3,
+        "duration_ms": 33
+      },
+      {
+        "file": "server/src/__tests__/bug06.test.ts",
+        "status": "passed",
+        "tests": 3,
+        "duration_ms": 181
+      },
+      {
+        "file": "server/src/__tests__/bug06_remainder.test.ts",
+        "status": "passed",
+        "tests": 4,
+        "duration_ms": 181
+      },
+      {
+        "file": "server/src/__tests__/default_password_workflow.test.ts",
+        "status": "passed",
+        "tests": 5,
+        "duration_ms": 478
+      },
+      {
+        "file": "server/src/__tests__/excel_limit.test.ts",
+        "status": "passed",
+        "tests": 2,
+        "duration_ms": 501
+      },
+      {
+        "file": "server/src/__tests__/iis_proxy.test.ts",
+        "status": "passed",
+        "tests": 3,
+        "duration_ms": 250
+      },
+      {
+        "file": "server/src/__tests__/jwt_expiry.test.ts",
+        "status": "passed",
+        "tests": 1,
+        "duration_ms": 444
+      },
+      {
+        "file": "server/src/__tests__/new01.test.ts",
+        "status": "passed",
+        "tests": 4,
+        "duration_ms": 211
+      },
+      {
+        "file": "server/src/__tests__/new02.test.ts",
+        "status": "passed",
+        "tests": 3,
+        "duration_ms": 59
+      },
+      {
+        "file": "server/src/__tests__/new03.test.ts",
+        "status": "passed",
+        "tests": 3,
+        "duration_ms": 27
+      },
+      {
+        "file": "server/src/__tests__/new06.test.ts",
+        "status": "passed",
+        "tests": 2,
+        "duration_ms": 172
+      },
+      {
+        "file": "server/src/__tests__/new07.test.ts",
+        "status": "passed",
+        "tests": 1,
+        "duration_ms": 42
+      },
+      {
+        "file": "server/src/__tests__/operator_logs_isolation.test.ts",
+        "status": "passed",
+        "tests": 5,
+        "duration_ms": 262
+      },
+      {
+        "file": "server/src/__tests__/rate_limit_station.test.ts",
+        "status": "passed",
+        "tests": 2,
+        "duration_ms": 1119
+      },
+      {
+        "file": "server/src/__tests__/reserved_barcode_names.test.ts",
+        "status": "passed",
+        "tests": 15,
+        "duration_ms": 465
+      },
+      {
+        "file": "server/src/__tests__/reset_login_lockout.test.ts",
+        "status": "passed",
+        "tests": 2,
+        "duration_ms": 430
+      },
+      {
+        "file": "server/src/__tests__/sec01.test.ts",
+        "status": "passed",
+        "tests": 4,
+        "duration_ms": 432
+      },
+      {
+        "file": "server/src/__tests__/sec02.test.ts",
+        "status": "passed",
+        "tests": 6,
+        "duration_ms": 566
+      },
+      {
+        "file": "server/src/__tests__/sec03.test.ts",
+        "status": "passed",
+        "tests": 5,
+        "duration_ms": 152
+      },
+      {
+        "file": "server/src/__tests__/sec05.test.ts",
+        "status": "passed",
+        "tests": 4,
+        "duration_ms": 605
+      },
+      {
+        "file": "server/src/__tests__/sec06.test.ts",
+        "status": "passed",
+        "tests": 5,
+        "duration_ms": 275
+      },
+      {
+        "file": "server/src/__tests__/sec07.test.ts",
+        "status": "passed",
+        "tests": 5,
+        "duration_ms": 26
+      },
+      {
+        "file": "server/src/__tests__/sec08.test.ts",
+        "status": "passed",
+        "tests": 4,
+        "duration_ms": 251
+      },
+      {
+        "file": "server/src/__tests__/sec09.test.ts",
+        "status": "passed",
+        "tests": 6,
+        "duration_ms": 1415
+      }
+    ]
+  },
+  "builds": {
+    "server": "passed",
+    "client": "passed; main bundle 1181.32 kB, gzip 348.75 kB; chunk warning"
+  },
+  "lint": {
+    "server": {
+      "errors": 0,
+      "warnings": 89
+    },
+    "client": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "browser": {
+    "date": "2026-11-10",
+    "api": "intercepted fixtures only",
+    "scenarios": [
+      {
+        "name": "password login without menus",
+        "result": "passed"
+      },
+      {
+        "name": "MFA login without menus",
+        "result": "passed"
+      },
+      {
+        "name": "forced password stays protected",
+        "result": "passed"
+      },
+      {
+        "name": "disabled login stays on login",
+        "result": "passed"
+      },
+      {
+        "name": "first allowed menu, sidebar, logo, supervisor scope/export and denied URL",
+        "result": "passed"
+      },
+      {
+        "name": "MFA uses first allowed menu and enforces page permissions",
+        "result": "passed"
+      },
+      {
+        "name": "repeated pending login sends once",
+        "result": "passed"
+      }
+    ],
+    "errors": [],
+    "unexpectedRequests": []
+  },
+  "protected_file": {
+    "path": "server/src/routes/videos.ts",
+    "baseline_sha256": "b516519100acf523e3a107325a379e8aa70446df32df5d9367fba257d22b2b05",
+    "final_sha256": "b516519100acf523e3a107325a379e8aa70446df32df5d9367fba257d22b2b05",
+    "unchanged": true,
+    "user_diff": "2 additions / 2 deletions",
+    "staged": false
+  },
+  "git_diff_check": {
+    "exitCode": 0,
+    "stdout": "",
+    "stderr": "warning: in the working copy of 'client/package.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/App.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/components/Navbar.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/components/Sidebar.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/context/AuthContext.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/pages/Login.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'client/src/types.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/package.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/config.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/db.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/middleware/auth.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/routes/auth.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/routes/logs.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'server/src/routes/users.ts', LF will be replaced by CRLF the next time Git touches it"
+  },
+  "git_index": {
+    "exitCode": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "ignore_check": {
+    "exitCode": 0,
+    "stdout": ".gitignore:53:tmp/\ttmp/stage-2/final-tests.json\n.gitignore:7:**/.env\tserver/.env\n.gitignore:12:**/dist/\tserver/dist/index.js\n.gitignore:12:**/dist/\tclient/dist/index.html\n.gitignore:3:**/node_modules/\tserver/node_modules/pg",
+    "stderr": ""
+  },
+  "changed_files": [
+    "client/package.json",
+    "client/src/App.tsx",
+    "client/src/components/Navbar.tsx",
+    "client/src/components/Sidebar.tsx",
+    "client/src/context/AuthContext.tsx",
+    "client/src/pages/Login.tsx",
+    "client/src/pages/LogsPage.tsx",
+    "client/src/types.ts",
+    "server/package.json",
+    "server/src/__tests__/bug01.test.ts",
+    "server/src/__tests__/bug02.test.ts",
+    "server/src/__tests__/bug03.test.ts",
+    "server/src/__tests__/bug04.test.ts",
+    "server/src/__tests__/bug05.test.ts",
+    "server/src/__tests__/bug06_remainder.test.ts",
+    "server/src/__tests__/default_password_workflow.test.ts",
+    "server/src/__tests__/excel_limit.test.ts",
+    "server/src/__tests__/jwt_expiry.test.ts",
+    "server/src/__tests__/new06.test.ts",
+    "server/src/__tests__/operator_logs_isolation.test.ts",
+    "server/src/__tests__/reserved_barcode_names.test.ts",
+    "server/src/__tests__/reset_login_lockout.test.ts",
+    "server/src/__tests__/sec01.test.ts",
+    "server/src/__tests__/sec02.test.ts",
+    "server/src/__tests__/sec05.test.ts",
+    "server/src/__tests__/sec09.test.ts",
+    "server/src/config.ts",
+    "server/src/db.ts",
+    "server/src/middleware/auth.ts",
+    "server/src/routes/auth.ts",
+    "server/src/routes/logs.ts",
+    "server/src/routes/users.ts"
+  ],
+  "created_files": [
+    "client/scripts/access-smoke.cjs",
+    "client/src/pages/Profile.tsx",
+    "docs/product/deferred-work.md",
+    "docs/product/irq-reporting/stage-2/approval.en.md",
+    "docs/product/irq-reporting/stage-2/approval.id.md",
+    "docs/product/irq-reporting/stage-2/migration-fixture-results.json",
+    "docs/product/irq-reporting/stage-2/migration-readonly-results.json",
+    "docs/product/irq-reporting/stage-2/operations.en.md",
+    "docs/product/irq-reporting/stage-2/operations.id.md",
+    "docs/product/irq-reporting/stage-2/qa-report.en.md",
+    "docs/product/irq-reporting/stage-2/qa-report.id.md",
+    "docs/product/irq-reporting/stage-2/qa/profile-1440.png",
+    "docs/product/irq-reporting/stage-2/qa/profile-390.png",
+    "docs/product/irq-reporting/stage-2/qa/ui-verification.json",
+    "docs/product/irq-reporting/stage-2/spec.id.md",
+    "docs/product/irq-reporting/stage-2/technical-plan.en.md",
+    "docs/product/irq-reporting/stage-2/technical-plan.id.md",
+    "docs/product/irq-reporting/stage-2/verification-results.json",
+    "server/scripts/migrations/003_access_foundation.down.sql",
+    "server/scripts/migrations/003_access_foundation.up.sql",
+    "server/scripts/migrations/run.ts",
+    "server/src/__tests__/access_auth.test.ts",
+    "server/src/__tests__/access_migration.integration.test.ts",
+    "server/src/__tests__/fixtures/access.ts",
+    "server/src/access/catalog.ts",
+    "server/src/access/migration.ts",
+    "server/src/access/repository.ts"
+  ],
+  "original_database": {
+    "tests_run": false,
+    "ddl_dml": false,
+    "dry_run": "read-only transaction + SELECT-only adapter + ROLLBACK",
+    "mapped_planned": 2,
+    "unknown": 0
+  },
+  "cleanup": {
+    "test_database_removed": true,
+    "task_scratch_removed": true,
+    "task_preview_stopped": true,
+    "retained": [
+      "QA evidence and screenshots",
+      "Maintained automated tests and browser smoke",
+      "Ignored standard build outputs",
+      "Pre-existing shared workflow caches"
+    ]
+  },
+  "limitations": [
+    "Dynamic user/role/import UI is Stage 3",
+    "Legacy user list remains unpaginated",
+    "Production latency/load, device UAT and all-screen mobile/keyboard UAT not measured",
+    "Signed streaming/public scanner remain explicit unchanged exceptions"
+  ],
+  "documentation": {
+    "local_links": "passed",
+    "qa_language_ac_parity": "AC01–AC11 matched",
+    "review_triage_rows": 16
+  }
+}

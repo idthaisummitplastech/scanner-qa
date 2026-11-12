@@ -1,3 +1,4 @@
+vi.mock('../access/repository', async () => ({getAccessUser: vi.fn((await import('./fixtures/access')).legacyAccessUser), getRolePolicy: vi.fn((await import('./fixtures/access')).legacyRolePolicy), getTargetPermissions: vi.fn((await import('./fixtures/access')).legacyTargetPermissions)}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -8,19 +9,23 @@ import { JWT_SECRET } from '../config';
 vi.mock('../db', () => ({
   pool: {
     query: vi.fn(),
+    connect: vi.fn(),
   },
   UPLOAD_DIR: './uploads',
 }));
 
 import videosRouter from '../routes/videos';
 import usersRouter from '../routes/users';
+import { pool } from '../db';
+import { transactionFixture } from './fixtures/administration';
 import computersRouter from '../routes/computers';
 
 const adminToken = jwt.sign(
-  { id: 1, username: 'admin', role: 'admin', email: 'admin@qgate.local' },
+  { id: 1, username: 'admin', role_id: 1, email: 'admin@qgate.local' },
   JWT_SECRET
 );
 
+vi.mocked(pool.connect).mockImplementation(transactionFixture(pool) as never);
 const app = express();
 app.use(express.json());
 app.use('/api/videos', videosRouter);
@@ -62,12 +67,12 @@ describe('BUG-06 Remainder: Field length bounds across folders, users, and compu
       .send({
         username: longUsername,
         name: 'Valid Name',
-        role: 'admin',
+        role_id: 1,
         password: 'Password123!',
       });
 
     expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/exceeds maximum allowed length of 50 characters/i);
+    expect(res.body.message).toMatch(/username.*terlalu panjang|exceeds maximum allowed length of 50 characters/i);
   });
 
   it('FAIL BEFORE FIX: should reject computer_code exceeding 50 chars on POST /api/computers with 400', async () => {

@@ -1,0 +1,102 @@
+{
+  "date": "2026-11-09",
+  "pages": [
+    {
+      "file": "index.html",
+      "locales": [
+        "en",
+        "id"
+      ],
+      "widths": [
+        1440,
+        768,
+        390
+      ],
+      "overflow": false,
+      "missingKeys": 0
+    },
+    {
+      "file": "dashboard-irq.html",
+      "locales": [
+        "en",
+        "id"
+      ],
+      "widths": [
+        1440,
+        768,
+        390
+      ],
+      "overflow": false,
+      "missingKeys": 0
+    },
+    {
+      "file": "form-inspeksi.html",
+      "locales": [
+        "en",
+        "id"
+      ],
+      "widths": [
+        1440,
+        768,
+        390
+      ],
+      "overflow": false,
+      "missingKeys": 0
+    },
+    {
+      "file": "riwayat-inspeksi.html",
+      "locales": [
+        "en",
+        "id"
+      ],
+      "widths": [
+        1440,
+        768,
+        390
+      ],
+      "overflow": false,
+      "missingKeys": 0
+    },
+    {
+      "file": "manajemen-role.html",
+      "locales": [
+        "en",
+        "id"
+      ],
+      "widths": [
+        1440,
+        768,
+        390
+      ],
+      "overflow": false,
+      "missingKeys": 0
+    },
+    {
+      "file": "manajemen-user.html",
+      "locales": [
+        "en",
+        "id"
+      ],
+      "widths": [
+        1440,
+        768,
+        390
+      ],
+      "overflow": false,
+      "missingKeys": 0
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "localeChecks": {
+    "keyParity": true,
+    "defaultEnglish": true,
+    "tenSwitchesPreserveValues": true,
+    "stableControlIdentity": true,
+    "noDuplicateControls": true,
+    "reloadPersistence": true,
+    "navigationPersistence": true,
+    "storageFailureHandled": true,
+    "keyboardSkipLink": true
+  }
+}

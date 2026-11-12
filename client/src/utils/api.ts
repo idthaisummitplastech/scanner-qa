@@ -1,4 +1,7 @@
 const API_BASE = '/api';
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
 
 export function getToken(): string | null {
   return localStorage.getItem('qgate_token');
@@ -36,7 +39,7 @@ export async function apiRequest<T = unknown>(
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && getToken() === token) {
       removeToken();
       if (typeof window !== 'undefined' && window.location && window.location.pathname !== '/login') {
         window.location.href = '/login';
@@ -50,7 +53,7 @@ export async function apiRequest<T = unknown>(
     } catch {
       // Fallback
     }
-    throw new Error(errorMsg);
+    throw new ApiError(errorMsg, response.status);
   }
 
   return response.json();

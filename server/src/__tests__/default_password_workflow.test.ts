@@ -1,3 +1,4 @@
+vi.mock('../access/repository', async () => ({getAccessUser: vi.fn((await import('./fixtures/access')).legacyAccessUser), getRolePolicy: vi.fn((await import('./fixtures/access')).legacyRolePolicy), getTargetPermissions: vi.fn((await import('./fixtures/access')).legacyTargetPermissions)}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -8,20 +9,23 @@ import { JWT_SECRET, getDefaultUserPassword } from '../config';
 vi.mock('../db', () => ({
   pool: {
     query: vi.fn(),
+    connect: vi.fn(),
   },
 }));
 
 import { pool } from '../db';
 import usersRouter from '../routes/users';
+import { transactionFixture } from './fixtures/administration';
 import authRouter from '../routes/auth';
 
+vi.mocked(pool.connect).mockImplementation(transactionFixture(pool) as never);
 const app = express();
 app.use(express.json());
 app.use('/api/users', usersRouter);
 app.use('/api/auth', authRouter);
 
 const adminToken = jwt.sign(
-  { id: 1, username: 'admin', role: 'admin', email: 'admin@qgate.local' },
+  { id: 1, username: 'admin', role_id: 1, email: 'admin@qgate.local' },
   JWT_SECRET
 );
 
@@ -42,7 +46,7 @@ describe('Item 1: Default user password from env & must_change_password workflow
               id: 50,
               username: 'operator_baru',
               name: 'Operator Baru',
-              role: 'operator',
+              role_id: 4, assigned_computer_code: 'LINE-01',
               must_change_password: true,
             },
           ],
@@ -58,7 +62,7 @@ describe('Item 1: Default user password from env & must_change_password workflow
         username: 'operator_baru',
         name: 'Operator Baru',
         employee_id: '1530.09.99',
-        role: 'operator',
+        role_id: 4, assigned_computer_code: 'LINE-01',
         plant: 'KIIC',
         password: '', // empty -> should use system default and flag must_change_password: true
       });
@@ -66,13 +70,13 @@ describe('Item 1: Default user password from env & must_change_password workflow
     expect(res.status).toBe(201);
     // Response should NOT contain old default hardcoded string
     expect(res.body.message).not.toContain(['Itsp', '2026'].join('@'));
-    expect(res.body.message).toMatch(/password change will be required/i);
+    expect(res.body.message).toMatch(/wajib diganti|password change will be required|berhasil direset/i);
     expect(res.body.user.must_change_password).toBe(true);
   });
 
   it('FAIL BEFORE FIX: user with must_change_password=true should be blocked with 403 on protected routes', async () => {
     const forcedChangeToken = jwt.sign(
-      { id: 50, username: 'operator_baru', role: 'operator', must_change_password: true },
+      { id: 50, username: 'operator_baru', role_id: 4, must_change_password: true },
       JWT_SECRET
     );
 
@@ -86,7 +90,7 @@ describe('Item 1: Default user password from env & must_change_password workflow
 
   it('user with must_change_password=true CAN access /api/auth/me', async () => {
     const forcedChangeToken = jwt.sign(
-      { id: 50, username: 'operator_baru', role: 'operator', must_change_password: true },
+      { id: 50, username: 'operator_baru', role_id: 4, must_change_password: true },
       JWT_SECRET
     );
 
@@ -120,7 +124,7 @@ describe('Item 1: Default user password from env & must_change_password workflow
 
     expect(res.status).toBe(200);
     expect(res.body.message).not.toContain(['Itsp', '2026'].join('@'));
-    expect(res.body.message).toMatch(/password change will be required/i);
+    expect(res.body.message).toMatch(/berhasil direset/i);
   });
 
   it('getDefaultUserPassword returns fallback in test environment', () => {
