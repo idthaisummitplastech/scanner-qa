@@ -5,6 +5,6 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/uploads/**', 'server/scripts/**', 'docs/**', '.gemini/**']
+    ignores: ['**/dist/**', '**/dev-dist/**', '**/node_modules/**', '**/uploads/**', 'server/scripts/**', 'client/android/**', 'client/scripts/**', 'docs/**', '.gemini/**']
   }
 );

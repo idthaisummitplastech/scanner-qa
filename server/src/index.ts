@@ -20,6 +20,7 @@ import inspectionsRouter from "./routes/inspections";
 import importsRouter from "./routes/imports";
 import inspectionDashboardRouter from "./routes/inspectionDashboard";
 import auditRouter from "./routes/audit";
+import appReleaseRouter from "./routes/appRelease";
 
 dotenv.config();
 dotenv.config({ path: path.join(__dirname, "../.env") });
@@ -57,7 +58,14 @@ app.use(
       if (!origin) {
         return callback(null, true);
       }
-      const defaultOrigins = ['http://localhost:3010', 'http://localhost:5001', 'http://127.0.0.1:3010'];
+      const defaultOrigins = [
+        'http://localhost:3010',
+        'http://localhost:5001',
+        'http://127.0.0.1:3010',
+        'http://localhost',
+        'https://localhost',
+        'capacitor://localhost',
+      ];
       const envOrigins = (process.env.CORS_ORIGIN || '')
         .split(',')
         .map((o) => o.trim())
@@ -70,6 +78,7 @@ app.use(
       return callback(null, false);
     },
     credentials: true,
+    exposedHeaders: ['Content-Disposition'],
   }),
 );
 
@@ -101,6 +110,7 @@ app.use("/api/inspections", inspectionsRouter);
 app.use("/api/imports", importsRouter);
 app.use("/api/inspection-dashboard", inspectionDashboardRouter);
 app.use("/api/audit-logs", auditRouter);
+app.use("/api/app-release", appReleaseRouter);
 
 // Note: /uploads is NOT statically exposed to prevent bypassing HMAC-signed URL authorization (NEW-01)
 

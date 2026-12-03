@@ -2,17 +2,21 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
-import { QrCode, Monitor, Shield, LogOut, User as UserIcon, LayoutDashboard, Lock, KeyRound, ClipboardList, History } from 'lucide-react';
+import { QrCode, Monitor, Shield, LogOut, User as UserIcon, LayoutDashboard, Lock, KeyRound, ClipboardList, History, Server, Smartphone } from 'lucide-react';
 import { StationModal } from './StationModal';
 import { MfaModal } from './MfaModal';
 import { ChangePasswordModal } from './ChangePasswordModal';
+import { ServerUrlModal } from './ServerUrlModal';
 import { ThemeToggle } from './ThemeToggle';
+import { getServerOrigin, isNativeAndroid } from '../utils/api';
 
 export const Navbar: React.FC = () => {
   const { user, isAuthenticated, logout } = useAuth();
-  const { computerCode, clientIp, isLockedByIp, setIsModalOpen: openStationModal } = useStation();
+  const { computerCode, clientIp, isLockedByIp, setIsModalOpen: openStationModal, detectStationByIp, fetchStations } = useStation();
   const [isMfaModalOpen, setIsMfaModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const nativeAndroid = isNativeAndroid();
+  const [isServerModalOpen, setIsServerModalOpen] = useState(() => nativeAndroid && !getServerOrigin());
   const navigate = useNavigate();
 
   const canSelectStation = Boolean(user && !user.workstation_bound);
@@ -101,6 +105,27 @@ export const Navbar: React.FC = () => {
               <QrCode className="w-4 h-4" />
               <span className="hidden md:inline">Scan Mode</span>
             </Link>
+
+            {nativeAndroid ? (
+              <button
+                type="button"
+                onClick={() => setIsServerModalOpen(true)}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition"
+                title="Atur URL Server (Wi-Fi / Cloudflare)"
+              >
+                <Server className="w-4 h-4 text-teal-400" />
+                <span className="hidden sm:inline">Server</span>
+              </button>
+            ) : (
+              <Link
+                to="/download-app"
+                className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-teal-300 text-xs font-semibold flex items-center gap-1.5 transition"
+                title="Unduh Aplikasi Android / PWA"
+              >
+                <Smartphone className="w-4 h-4 text-teal-400" />
+                <span className="hidden xl:inline">Unduh App</span>
+              </Link>
+            )}
 
             {/* Dark/Light Mode Switcher */}
             <ThemeToggle />
@@ -192,6 +217,15 @@ export const Navbar: React.FC = () => {
       <StationModal />
       <MfaModal isOpen={isMfaModalOpen} onClose={() => setIsMfaModalOpen(false)} />
       <ChangePasswordModal isOpen={isPasswordModalOpen} onClose={() => setIsPasswordModalOpen(false)} />
+      <ServerUrlModal
+        isOpen={isServerModalOpen}
+        onClose={() => setIsServerModalOpen(false)}
+        requireConfig={nativeAndroid && !getServerOrigin()}
+        onSaved={() => {
+          void detectStationByIp();
+          void fetchStations();
+        }}
+      />
     </>
   );
 };

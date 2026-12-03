@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Factory Wi-Fi LAN servers run on private HTTP IPv4 (192.168.x.x / 10.x.x.x).
+        validateServerOrigin() inside the app strictly blocks http:// for public domains
+        and requires HTTPS for Cloudflare or internet hosts.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

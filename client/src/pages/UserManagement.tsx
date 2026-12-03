@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { apiRequest, getToken } from '../utils/api';
+import { apiRequest, downloadAuthenticatedFile } from '../utils/api';
 import { User, Computer } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -120,21 +120,7 @@ export const UserManagement: React.FC = () => {
         try {
             setIsDownloadingTemplate(true);
             setErrorMsg('');
-            const token = getToken();
-            const res = await fetch('/api/users/template', {
-                headers: token ? { Authorization: `Bearer ${token}` } : {},
-            });
-            if(!res.ok)
-                throw new Error('Failed to download Excel template.');
-            const blob = await res.blob();
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = 'Template_Bulk_User_QGate.xlsx';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(url);
+            await downloadAuthenticatedFile('/users/template', 'Template_Bulk_User_QGate.xlsx');
         }
         catch(err: unknown) {
             setErrorMsg((err instanceof Error ? err.message : String(err)) || 'Failed to download template.');

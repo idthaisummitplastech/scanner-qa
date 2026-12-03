@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderVideo } from '../types';
+import { resolveApiUrl } from '../utils/api';
 import { 
   X, 
   RefreshCw, 
@@ -67,7 +68,7 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
     if (videos && videos.length > 0) {
       const initial: Record<number, string> = {};
       videos.forEach(v => {
-        if (v.stream_url) initial[v.id] = v.stream_url;
+        if (v.stream_url) initial[v.id] = resolveApiUrl(v.stream_url);
       });
       setSignedUrls(initial);
     }
@@ -418,12 +419,12 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
       const currentUrl = signedUrls[videoId] || '';
       const queryIdx = currentUrl.indexOf('?');
       const queryStr = queryIdx !== -1 ? currentUrl.substring(queryIdx) : '';
-      const res = await fetch(`/api/videos/stream/${videoId}/renew${queryStr}`);
+      const res = await fetch(resolveApiUrl(`/videos/stream/${videoId}/renew${queryStr}`));
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.stream_url) {
-          setSignedUrls(prev => ({ ...prev, [videoId]: data.stream_url }));
-          return data.stream_url;
+          setSignedUrls(prev => ({ ...prev, [videoId]: resolveApiUrl(data.stream_url) }));
+          return resolveApiUrl(data.stream_url);
         }
       }
     } catch (err) {
@@ -464,7 +465,7 @@ export const FullscreenLoopPlayer: React.FC<FullscreenLoopPlayerProps> = ({
   };
 
   const mediaUrl = currentItem
-    ? (signedUrls[currentItem.id] || currentItem.stream_url || `/api/videos/stream/${currentItem.id}`)
+    ? resolveApiUrl(signedUrls[currentItem.id] || currentItem.stream_url || `/api/videos/stream/${currentItem.id}`)
     : '';
 
   // Fit class mapping

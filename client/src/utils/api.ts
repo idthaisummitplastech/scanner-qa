@@ -1,15 +1,76 @@
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+import { getServerOrigin, isNativeAndroid } from './serverOrigin';
+
 const API_BASE = '/api';
+
+export { getServerOrigin, isNativeAndroid, setServerOrigin, testServerConnection, validateServerOrigin } from './serverOrigin';
 
 export function resolveApiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  return normalized.startsWith('/api') ? normalized : `${API_BASE}${normalized}`;
+  const apiPath = normalized.startsWith('/api') ? normalized : `${API_BASE}${normalized}`;
+  const origin = getServerOrigin();
+  return origin ? `${origin}${apiPath}` : apiPath;
+}
+
+export function buildClientHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    ...(extra || {}),
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (isNativeAndroid()) {
+    headers['X-QGate-Client'] = 'capacitor-android';
+  }
+  return headers;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file unduhan.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function saveOrDownloadBlob(blob: Blob, filename: string): Promise<void> {
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'download.bin';
+
+  if (isNativeAndroid()) {
+    const base64 = await blobToBase64(blob);
+    const written = await Filesystem.writeFile({
+      path: `${Date.now()}_${safeName}`,
+      data: base64,
+      directory: Directory.Cache,
+    });
+    await Share.share({
+      title: safeName,
+      url: written.uri,
+      dialogTitle: `Simpan / Bagikan ${safeName}`,
+    });
+    return;
+  }
+
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
 }
 
 export async function downloadAuthenticatedFile(endpoint: string, fallbackName: string): Promise<void> {
-  const token = getToken();
-  const headers: Record<string, string> = {};
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const headers = buildClientHeaders();
   const response = await fetch(resolveApiUrl(endpoint), { headers });
   if (!response.ok) {
     let msg = 'Gagal mengunduh file dari server.';
@@ -28,15 +89,9 @@ export async function downloadAuthenticatedFile(endpoint: string, fallbackName: 
     if (matches && matches[1]) filename = matches[1].replace(/['"]/g, '');
   }
   const blob = await response.blob();
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.URL.revokeObjectURL(url);
+  await saveOrDownloadBlob(blob, filename);
 }
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -68,24 +123,35 @@ export async function apiRequest<T = unknown>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = getToken();
-  const headers: Record<string, string> = {
-    ...(options.headers as Record<string, string>),
-  };
-
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  if (isNativeAndroid() && !getServerOrigin()) {
+    throw new ApiError(
+      'Alamat server belum diatur. Tekan tombol "Server" untuk memasukkan IP Wi-Fi pabrik atau URL Cloudflare.',
+      0
+    );
   }
+
+  const token = getToken();
+  const headers = buildClientHeaders(options.headers as Record<string, string>);
 
   // If not FormData, default to application/json
   if (!(options.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(resolveApiUrl(endpoint), {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      isNativeAndroid()
+        ? 'Gagal terhubung ke server. Periksa Wi-Fi pabrik / Cloudflare atau tekan tombol "Server".'
+        : 'Gagal terhubung ke server backend.',
+      0
+    );
+  }
 
   if (!response.ok) {
     if (response.status === 401 && getToken() === token) {

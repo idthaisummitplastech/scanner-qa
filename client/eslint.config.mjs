@@ -19,6 +19,6 @@ export default tseslint.config(
     },
   },
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**']
+    ignores: ['dist/**', 'dev-dist/**', 'node_modules/**', 'coverage/**', 'android/**', 'scripts/**']
   }
 );

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { apiRequest, formatBytes } from '../utils/api';
+import { apiRequest, formatBytes, resolveApiUrl } from '../utils/api';
 import { BarcodeFolder, FolderVideo } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { VideoModal } from '../components/VideoModal';
@@ -1064,7 +1064,7 @@ export const VideoManagement: React.FC = () => {
 
                             {vid.media_type === 'image' ? (
                               <button
-                                onClick={() => window.open(vid.stream_url || `/api/videos/stream/${vid.id}`, '_blank')}
+                                onClick={() => window.open(resolveApiUrl(vid.stream_url || `/api/videos/stream/${vid.id}`), '_blank')}
                                 className="px-3 py-1.5 bg-violet-600 hover:bg-violet-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
                                 title="View Photo"
                               >

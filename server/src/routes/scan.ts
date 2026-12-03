@@ -20,19 +20,26 @@ const router = Router();
 router.get('/detect-station', stationLimiter, async (req: Request, res: Response) => {
   try {
     const clientIp = getClientIp(req);
+    const originHeader = String(req.headers.origin || '').toLowerCase();
+    const qgateClientHeader = String(req.headers['x-qgate-client'] || '').toLowerCase();
+    const isExternalOrMobile =
+      Boolean(req.headers['cf-ray']) ||
+      Boolean(req.headers['cf-connecting-ip']) ||
+      qgateClientHeader === 'capacitor-android' ||
+      originHeader === 'capacitor://localhost';
 
     // Look for active computer assigned with this IP
-    // Also check for 127.0.0.1 / localhost equivalence
+    // Only allow localhost/127.0.0.1 lock for direct desktop access (never for external proxy or mobile Capacitor clients)
     const result = await pool.query(
       `SELECT computer_code, name, location, ip_address, is_active, last_seen_at
        FROM computers 
        WHERE is_active = true 
          AND (
            ip_address = $1 
-           OR ($1 = '127.0.0.1' AND (ip_address = 'localhost' OR ip_address = '127.0.0.1'))
+           OR ($1 = '127.0.0.1' AND $2::boolean = false AND (ip_address = 'localhost' OR ip_address = '127.0.0.1'))
          )
        LIMIT 1`,
-      [clientIp]
+      [clientIp, isExternalOrMobile]
     );
 
     if (result.rows.length > 0) {

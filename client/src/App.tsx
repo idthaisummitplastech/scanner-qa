@@ -1,11 +1,13 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { App as CapApp } from '@capacitor/app';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { StationProvider } from './context/StationContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { isNativeAndroid } from './utils/api';
 
 import { PublicScanner } from './pages/PublicScanner';
 import { Login } from './pages/Login';
@@ -23,6 +25,38 @@ import { ExcelImportPage } from './pages/ExcelImportPage';
 import { InspectionDashboard } from './pages/InspectionDashboard';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { AccessDenied } from './pages/AccessDenied';
+import { DownloadApp } from './pages/DownloadApp';
+
+const AndroidBackButtonHandler: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let active = true;
+    const listenerPromise = CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (!active) return;
+      const openDialog = document.querySelector('[role="dialog"]');
+      if (openDialog) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return;
+      }
+      const isRootRoute = ['/', '/scan', '/login'].includes(location.pathname);
+      if (canGoBack && !isRootRoute) {
+        navigate(-1);
+      } else {
+        void CapApp.exitApp();
+      }
+    });
+
+    return () => {
+      active = false;
+      void listenerPromise.then((handle) => handle.remove());
+    };
+  }, [navigate, location.pathname]);
+
+  return null;
+};
 
 const AppNavbar: React.FC = () => {
   const isProfile = ['/profile','/roles','/users','/master','/inspections/new','/inspections','/imports','/inspection-dashboard','/audit','/access-denied'].includes(useLocation().pathname);
@@ -81,6 +115,7 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode; menuKey?: string }>
 export function App() {
   return (
     <BrowserRouter>
+      <AndroidBackButtonHandler />
       <ThemeProvider>
         <AuthProvider>
           <StationProvider>
@@ -92,8 +127,9 @@ export function App() {
                 <Route path="/" element={<PublicScanner />} />
                 <Route path="/scan" element={<PublicScanner />} />
 
-                {/* 2. Authentication Route */}
+                {/* 2. Authentication & Download Routes */}
                 <Route path="/login" element={<Login />} />
+                <Route path="/download-app" element={<DownloadApp />} />
 
                 {/* 3. Protected Dashboard & Management Routes */}
                 <Route

@@ -1,13 +1,20 @@
 import { User } from '../types';
 import React, { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest } from '../utils/api';
-import { QrCode, Lock, User as UserIcon, KeyRound, ShieldCheck, AlertCircle, Loader2, ArrowRight } from 'lucide-react';
+import { useStation } from '../context/StationContext';
+import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
+import { ServerUrlModal } from '../components/ServerUrlModal';
+import { QrCode, Lock, User as UserIcon, KeyRound, ShieldCheck, AlertCircle, Loader2, ArrowRight, Server, Smartphone } from 'lucide-react';
 
 export const Login: React.FC = () => {
   const { login } = useAuth();
+  const { detectStationByIp, fetchStations } = useStation();
   const navigate = useNavigate();
+
+  const nativeAndroid = isNativeAndroid();
+  const [serverOrigin, setServerOriginState] = useState(() => getServerOrigin());
+  const [isServerModalOpen, setIsServerModalOpen] = useState(false);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -107,6 +114,28 @@ export const Login: React.FC = () => {
               : 'Multi-Factor Security Verification (MFA)'}
           </p>
         </div>
+
+        {/* Server selector for Native Android APK */}
+        {nativeAndroid && (
+          <div className="p-3 rounded-2xl bg-slate-900/90 border border-slate-700/80 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
+                Server Tujuan
+              </span>
+              <span className={`text-xs font-mono truncate block ${serverOrigin ? 'text-teal-300' : 'text-amber-300'}`}>
+                {serverOrigin || 'Belum diatur (Wi-Fi / Cloudflare)'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsServerModalOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/40 text-teal-300 text-xs font-bold flex items-center gap-1.5 shrink-0 transition"
+            >
+              <Server className="w-3.5 h-3.5" />
+              <span>Atur Server</span>
+            </button>
+          </div>
+        )}
 
         {/* Error alert */}
         {errorMsg && (
@@ -254,7 +283,29 @@ export const Login: React.FC = () => {
             </button>
           </form>
         )}
+
+        {!nativeAndroid && (
+          <div className="pt-2 border-t border-slate-800 text-center">
+            <Link
+              to="/download-app"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-400 hover:text-teal-300 transition"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Pasang di HP Android (APK Gratis / Install PWA)</span>
+            </Link>
+          </div>
+        )}
       </div>
+
+      <ServerUrlModal
+        isOpen={isServerModalOpen}
+        onClose={() => setIsServerModalOpen(false)}
+        onSaved={(origin) => {
+          setServerOriginState(origin);
+          void detectStationByIp();
+          void fetchStations();
+        }}
+      />
     </div>
   );
 };

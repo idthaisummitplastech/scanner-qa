@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileSpreadsheet, Download, Upload, RefreshCw, X } from 'lucide-react';
-import { ApiError, apiRequest, getToken } from '../utils/api';
+import { ApiError, apiRequest, downloadAuthenticatedFile } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 interface Preview {
@@ -86,17 +86,7 @@ export const UserImport: React.FC<{
     const download = async () => {
         if(pending.current)
             return; pending.current = true; setBusy(true); setError(''); try {
-                const response = await fetch('/api/users/template', { headers: { Authorization: 'Bearer ' + getToken() } });
-                if(!response.ok) {
-                    const data = await response.json();
-                    throw Error(data.message);
-                }
-                const url = URL.createObjectURL(await response.blob());
-                const link = document.createElement('a');
-                link.href = url;
-                link.download = 'Template_User_QGate.xlsx';
-                link.click();
-                URL.revokeObjectURL(url);
+                await downloadAuthenticatedFile('/users/template', 'Template_User_QGate.xlsx');
             }
         catch(e) {
             setError((e as Error).message);

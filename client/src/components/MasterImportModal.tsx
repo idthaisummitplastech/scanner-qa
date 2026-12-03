@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileSpreadsheet, Download, Upload, RefreshCw, X } from 'lucide-react';
-import { ApiError, apiRequest, getToken } from '../utils/api';
+import { ApiError, apiRequest, downloadAuthenticatedFile } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 
@@ -137,22 +137,11 @@ export const MasterImportModal: React.FC<{
         setBusy(true);
         setError('');
         try {
-            const res = await fetch(`/api/master/import/template?target=${target}`, {
-                headers: { Authorization: `Bearer ${getToken()}` },
-            });
-            if (!res.ok) {
-                const body = await res.json();
-                throw new Error(body.message || 'Gagal mengunduh template.');
-            }
-            const url = URL.createObjectURL(await res.blob());
-            const a = document.createElement('a');
-            a.href = url;
-            a.download =
+            const fallbackName =
                 target === 'parts'
                     ? 'Template_Master_Part_QGate.xlsx'
                     : 'Template_Master_JenisNG_QGate.xlsx';
-            a.click();
-            URL.revokeObjectURL(url);
+            await downloadAuthenticatedFile(`/master/import/template?target=${target}`, fallbackName);
         } catch (e: unknown) {
             setError(e instanceof Error ? e.message : String(e));
         } finally {

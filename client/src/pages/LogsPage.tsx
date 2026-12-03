@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { apiRequest, getToken } from '../utils/api';
+import { apiRequest, downloadAuthenticatedFile, saveOrDownloadBlob } from '../utils/api';
 import { ScanLog, Computer } from '../types';
 import { 
   Calendar, 
@@ -167,36 +167,7 @@ export const LogsPage: React.FC = () => {
         params.append('search', search.trim());
       }
 
-      const token = getToken();
-      const response = await fetch(`/api/logs/export?${params.toString()}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to export Excel file.');
-      }
-
-      // Read Content-Disposition header to get generated filename
-      const disposition = response.headers.get('Content-Disposition');
-      let filename = `log_quality_${new Date().getTime()}.xlsx`;
-      if (disposition && disposition.indexOf('filename=') !== -1) {
-        const matches = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
-        if (matches != null && matches[1]) {
-          filename = matches[1].replace(/['"]/g, '');
-        }
-      }
-
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
+      await downloadAuthenticatedFile(`/logs/export?${params.toString()}`, `log_quality_${Date.now()}.xlsx`);
     } catch (err: unknown) {
       alert((err instanceof Error ? err.message : String(err)) || 'Failed to export logs.');
     } finally {
@@ -292,7 +263,7 @@ export const LogsPage: React.FC = () => {
       });
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      doc.save(`log_quality_${timestamp}.pdf`);
+      await saveOrDownloadBlob(doc.output('blob'), `log_quality_${timestamp}.pdf`);
     } catch (err: unknown) {
       alert((err instanceof Error ? err.message : String(err)) || 'Failed to export logs to PDF.');
     } finally {

@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { FolderVideo } from '../types';
 import { X, Play, Pause, RotateCcw, Maximize, Volume2, VolumeX, Eye } from 'lucide-react';
-import { formatBytes } from '../utils/api';
+import { formatBytes, resolveApiUrl } from '../utils/api';
 
 interface VideoModalProps {
   video: FolderVideo | null;
@@ -115,7 +115,7 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, isOpen, onClose }
         <div className="relative flex-1 bg-black flex items-center justify-center min-h-[300px] sm:min-h-[420px] overflow-hidden group">
           <video
             ref={videoRef}
-            src={video.stream_url}
+            src={resolveApiUrl(video.stream_url)}
             className="w-full h-full max-h-[60vh] object-contain cursor-pointer"
             onClick={togglePlay}
             onTimeUpdate={handleTimeUpdate}
