@@ -1,0 +1,376 @@
+name: Deploy System-QGate DEV to D PM2
+
+# Workflow mandiri khusus branch development -> D:\itsp-scanner-qa-dev (port 3011).
+# Terisolasi penuh dari production (main / D:\itsp-scanner-qa / port 3010 / DB system_qgate).
+
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-system-qgate-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    name: Pull + isolated build + migrate + PM2 reload :3011
+    runs-on: self-hosted
+    defaults:
+      run:
+        shell: powershell
+    env:
+      PM2_HOME: D:\itsp-scanner-qa-dev\.pm2
+    steps:
+      - name: Deploy & migrate D:\itsp-scanner-qa-dev
+        env:
+          DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $liveDir   = "D:\itsp-scanner-qa-dev"
+          $buildDir  = "D:\itsp-scanner-qa-dev-build-tmp"
+          $pm2Name   = "system-qgate-dev"
+          $port      = 3011
+          $branch    = "development"
+          $repoUrl   = "https://github.com/idthaisummitplastech/scanner-qa.git"
+
+          # --- Validasi Secret DB Dev & Cegah Tabrakan DB Prod ---
+          if ([string]::IsNullOrWhiteSpace($env:DEV_DATABASE_URL)) {
+            throw "GitHub Secret DEV_DATABASE_URL belum di-set."
+          }
+
+          $dbUrlRaw = $env:DEV_DATABASE_URL.Trim()
+          try {
+            $parsedDbUri = [System.Uri]$dbUrlRaw
+            $dbName = $parsedDbUri.AbsolutePath.Trim('/').ToLowerInvariant()
+            if ($dbName -eq "system_qgate") {
+              throw "Safety block: DEV_DATABASE_URL tidak boleh menunjuk ke database production 'system_qgate'!"
+            }
+            Write-Host "Target database dev terverifikasi (bukan DB prod)."
+          } catch {
+            if ($_.Exception.Message -like "Safety block:*") { throw }
+            Write-Host "Peringatan: format URI DEV_DATABASE_URL tidak standar, pastikan tidak mengarah ke DB production system_qgate."
+          }
+
+          try { Remove-Item -Path "$env:USERPROFILE\.gitconfig.lock" -Force -ErrorAction SilentlyContinue } catch {}
+          try { git config --global --add safe.directory '*' 2>$null } catch {}
+
+          Write-Host "--- VERSIONS ---"
+          node -v; npm.cmd -v; whoami
+
+          # --- Inisialisasi D:\itsp-scanner-qa-dev jika belum ada ---
+          if (!(Test-Path "$liveDir\.git")) {
+            Write-Host "--- FIRST DEPLOY: CLONE $branch KE $liveDir ---"
+            if (Test-Path $liveDir) {
+              Remove-Item -Recurse -Force $liveDir -ErrorAction Stop
+              Start-Sleep -Seconds 1
+            }
+            git clone --branch $branch $repoUrl $liveDir
+            if ($LASTEXITCODE -ne 0) { throw "git clone ke $liveDir gagal" }
+          }
+
+          New-Item -ItemType Directory -Force -Path $env:PM2_HOME | Out-Null
+
+          Set-Location $liveDir
+          Write-Host "--- PM2 VERSION ---"
+          npx pm2 -v
+
+          # --- Pastikan .env dev tersedia & terisolasi ---
+          $envPath = "$liveDir\server\.env"
+          $lanIps = @()
+          try {
+            $lanIps = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+              Where-Object {
+                $_.OperationalStatus -eq [System.Net.NetworkInformation.OperationalStatus]::Up -and
+                $_.NetworkInterfaceType -ne [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback
+              } |
+              ForEach-Object { $_.GetIPProperties().UnicastAddresses } |
+              Where-Object {
+                $_.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                $_.Address.ToString() -notlike "127.*" -and
+                $_.Address.ToString() -notlike "169.254.*"
+              } |
+              ForEach-Object { $_.Address.ToString() } |
+              Select-Object -Unique
+          } catch {}
+
+          $corsList = @("http://localhost:$port", "http://127.0.0.1:$port")
+          foreach ($ip in $lanIps) {
+            $corsList += "http://${ip}:${port}"
+          }
+          $corsOrigin = ($corsList | Select-Object -Unique) -join ","
+
+          if (!(Test-Path $envPath)) {
+            Write-Host "--- MEMBUAT server\.env DEV BARU ---"
+            $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+            function New-HexSecret {
+              $bytes = New-Object byte[] 32
+              $rng.GetBytes($bytes)
+              ([BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+            }
+
+            $jwtSecret    = New-HexSecret
+            $streamSecret = New-HexSecret
+            $defaultPass  = "QgateDev!9" + (New-HexSecret).Substring(0, 10)
+
+            $envContent = @(
+              "NODE_ENV=production"
+              "PORT=$port"
+              "DATABASE_URL=$dbUrlRaw"
+              "JWT_SECRET=$jwtSecret"
+              "STREAM_SECRET=$streamSecret"
+              "UPLOAD_DIR=./uploads"
+              "CORS_ORIGIN=$corsOrigin"
+              "TRUST_PROXY=false"
+              "DEFAULT_USER_PASSWORD=$defaultPass"
+            ) -join "`r`n"
+
+            [System.IO.File]::WriteAllText($envPath, ($envContent + "`r`n"), (New-Object System.Text.UTF8Encoding $false))
+            Write-Host "server\.env dev berhasil dibuat (CORS: $corsOrigin)."
+          } else {
+            Write-Host "--- MENYINKRONKAN DATABASE_URL & PORT DI server\.env DEV ---"
+            $existingLines = [System.IO.File]::ReadAllLines($envPath)
+            $updatedLines = New-Object System.Collections.Generic.List[string]
+            $hasDb = $false
+            $hasPort = $false
+            foreach ($line in $existingLines) {
+              if ($line.StartsWith("DATABASE_URL=")) {
+                $updatedLines.Add("DATABASE_URL=$dbUrlRaw")
+                $hasDb = $true
+              } elseif ($line.StartsWith("PORT=")) {
+                $updatedLines.Add("PORT=$port")
+                $hasPort = $true
+              } else {
+                $updatedLines.Add($line)
+              }
+            }
+            if (-not $hasPort) { $updatedLines.Add("PORT=$port") }
+            if (-not $hasDb) { $updatedLines.Add("DATABASE_URL=$dbUrlRaw") }
+            [System.IO.File]::WriteAllText($envPath, (($updatedLines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding $false))
+          }
+
+          # --- GIT FETCH ---
+          Write-Host "--- GIT FETCH ($branch) ---"
+          try { Remove-Item -Path .git\FETCH_HEAD -Force -ErrorAction SilentlyContinue } catch {}
+          git fetch origin $branch
+          if ($LASTEXITCODE -ne 0) {
+            try { Remove-Item -Path .git\FETCH_HEAD -Force -ErrorAction SilentlyContinue } catch {}
+            Start-Sleep -Seconds 2
+            git fetch origin $branch
+          }
+          if ($LASTEXITCODE -ne 0) { throw "git fetch $branch gagal - cek permission/network" }
+
+          $newCommit  = (git rev-parse "origin/$branch").Trim()
+          $liveCommit = (git rev-parse HEAD).Trim()
+          Write-Host "live=$liveCommit new=$newCommit"
+
+          # --- ISOLATED BUILD ---
+          Write-Host "--- ISOLATED BUILD ($buildDir) ---"
+          if (Test-Path $buildDir) {
+            Remove-Item -Recurse -Force $buildDir -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+
+          git clone --depth 1 --branch $branch $repoUrl $buildDir
+          if ($LASTEXITCODE -ne 0) { throw "git clone ke $buildDir gagal" }
+
+          Copy-Item $envPath "$buildDir\server\.env" -Force
+
+          # Install root dependencies
+          Set-Location $buildDir
+          Write-Host "npm install (root)..."
+          npm.cmd install --legacy-peer-deps
+          if ($LASTEXITCODE -ne 0) { throw "npm install root gagal" }
+
+          # Install + build server
+          Set-Location "$buildDir\server"
+          Write-Host "npm install (server)..."
+          npm.cmd install --legacy-peer-deps
+          if ($LASTEXITCODE -ne 0) { throw "npm install server gagal" }
+          Write-Host "tsc build server..."
+          npm.cmd run build
+          if ($LASTEXITCODE -ne 0) { throw "Server build (tsc) gagal" }
+          if (!(Test-Path "$buildDir\server\dist\index.js")) { throw "server/dist/index.js tidak ditemukan" }
+
+          # Install + build client
+          Set-Location "$buildDir\client"
+          Write-Host "npm install (client)..."
+          npm.cmd install --legacy-peer-deps
+          if ($LASTEXITCODE -ne 0) { throw "npm install client gagal" }
+          Write-Host "vite build client..."
+          npm.cmd run build
+          if ($LASTEXITCODE -ne 0) { throw "Client build (vite) gagal" }
+          if (!(Test-Path "$buildDir\client\dist\index.html")) { throw "client/dist/index.html tidak ditemukan" }
+
+          Write-Host "Build dev sukses - siap swap."
+
+          # --- SWAP KE LIVE DEV ---
+          Write-Host "--- SWAP KE $liveDir ---"
+          Set-Location $liveDir
+
+          $prevLockRoot  = Get-FileHash ".\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $prevLockSrv   = Get-FileHash "server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $buildLockRoot = Get-FileHash "$buildDir\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+          $buildLockSrv  = Get-FileHash "$buildDir\server\package-lock.json" -Algorithm SHA256 -ErrorAction SilentlyContinue
+
+          # Stop PM2 dev process jika sedang berjalan
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          try { npx pm2 stop $pm2Name 2>&1 | Out-String | Write-Host } catch {}
+          $ErrorActionPreference = $prevPref
+          Start-Sleep -Seconds 2
+
+          git reset --hard $newCommit
+          if ($LASTEXITCODE -ne 0) { throw "git reset gagal - file terkunci" }
+
+          if (Test-Path "server\dist") {
+            Remove-Item -Recurse -Force "server\dist" -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+          Copy-Item "$buildDir\server\dist" "server\dist" -Recurse -Force
+
+          if (Test-Path "client\dist") {
+            Remove-Item -Recurse -Force "client\dist" -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+          Copy-Item "$buildDir\client\dist" "client\dist" -Recurse -Force
+
+          function Invoke-Robocopy {
+            param([string]$Source, [string]$Dest)
+            Write-Host "robocopy $Source -> $Dest"
+            robocopy $Source $Dest /MIR /XJ /R:2 /W:1 /NP /NFL /NDL /NJH /NJS /MT:8
+            if ($LASTEXITCODE -ge 8) { throw "robocopy gagal (exit $LASTEXITCODE): $Source -> $Dest" }
+            $global:LASTEXITCODE = 0
+          }
+
+          $rootNeedSync = ($prevLockRoot.Hash -ne $buildLockRoot.Hash) -or (!(Test-Path "node_modules"))
+          if ($rootNeedSync) {
+            Write-Host "root node_modules perlu di-sync (robocopy /MIR)..."
+            Invoke-Robocopy "$buildDir\node_modules" ".\node_modules"
+          } else { Write-Host "root package-lock sama - skip." }
+
+          $srvNeedSync = ($prevLockSrv.Hash -ne $buildLockSrv.Hash) -or (!(Test-Path "server\node_modules"))
+          if ($srvNeedSync) {
+            Write-Host "server node_modules perlu di-sync (robocopy /MIR)..."
+            Invoke-Robocopy "$buildDir\server\node_modules" "server\node_modules"
+          } else { Write-Host "server package-lock sama - skip." }
+
+          Copy-Item "$buildDir\package.json" ".\package.json" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$buildDir\package-lock.json" ".\package-lock.json" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$buildDir\server\package.json" "server\package.json" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$buildDir\server\package-lock.json" "server\package-lock.json" -Force -ErrorAction SilentlyContinue
+
+          # Verifikasi deep require server dependencies
+          Write-Host "Verifikasi server dependencies (deep require)..."
+          Set-Location "$liveDir\server"
+          $verifyScript = "try { ['express','helmet','cors','dotenv','pg','jsonwebtoken','bcryptjs','multer','otplib','qrcode','exceljs','express-rate-limit','file-type'].forEach(d => { require(d); }); console.log('ALL_OK'); } catch(e) { console.log('MISSING:' + e.code + ':' + e.message); process.exit(1); }"
+          $verifyResult = node -e $verifyScript 2>&1 | Out-String
+          $verifyExit = $LASTEXITCODE
+
+          if ($verifyResult -notmatch "ALL_OK" -or $verifyExit -ne 0) {
+            Write-Host "Dependency verification gagal: $verifyResult"
+            Write-Host "Fallback: npm install di live server..."
+            npm.cmd install --legacy-peer-deps
+            if ($LASTEXITCODE -ne 0) { throw "npm install fallback gagal" }
+            node -e $verifyScript
+            if ($LASTEXITCODE -ne 0) { throw "Server dependencies masih gagal setelah npm install!" }
+          } else {
+            Write-Host "Semua server dependencies terverifikasi OK."
+          }
+
+          # --- INIT DB + MIGRASI BERURUTAN 003-009 ---
+          Write-Host "--- INIT DB DASAR (initDb) ---"
+          node -e "const { initDb, pool } = require('./dist/db'); initDb().then(() => pool.end()).catch(e => { console.error(e); process.exit(1); });"
+          if ($LASTEXITCODE -ne 0) { throw "initDb dev gagal" }
+
+          Write-Host "--- MIGRASI DATABASE DEV (003-009) ---"
+          $env:MIGRATION_DATABASE_URL = $dbUrlRaw
+          try {
+            $tsxBin = ".\node_modules\.bin\tsx.cmd"
+            $migrations = @(
+              "scripts/migrations/run.ts",
+              "scripts/migrations/run-administration.ts",
+              "scripts/migrations/run-masters.ts",
+              "scripts/migrations/run-inspections.ts",
+              "scripts/migrations/run-imports.ts",
+              "scripts/migrations/run-dashboard.ts",
+              "scripts/migrations/run-audit.ts"
+            )
+            foreach ($mig in $migrations) {
+              Write-Host "Applying $mig ..."
+              if (Test-Path $tsxBin) {
+                & $tsxBin $mig apply
+              } else {
+                npx tsx $mig apply
+              }
+              if ($LASTEXITCODE -ne 0) { throw "Migration dev gagal: $mig" }
+            }
+          } finally {
+            Remove-Item Env:MIGRATION_DATABASE_URL -ErrorAction SilentlyContinue
+          }
+
+          Set-Location $liveDir
+
+          # --- START / RESTART PM2 ---
+          Write-Host "--- START / RESTART PM2 ($pm2Name) ---"
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          $restartOut = npx pm2 restart $pm2Name 2>&1 | Out-String
+          $restartExit = $LASTEXITCODE
+          $ErrorActionPreference = $prevPref
+          Write-Host $restartOut
+
+          if ($restartExit -ne 0) {
+            Write-Host "PM2 belum ada / restart gagal - start baru..."
+            npx pm2 start "node server/dist/index.js" --name $pm2Name --cwd $liveDir
+            if ($LASTEXITCODE -ne 0) { throw "PM2 start $pm2Name gagal" }
+          }
+
+          npx pm2 save
+          npx pm2 list
+
+          # Cleanup build directory
+          try { Remove-Item -Recurse -Force $buildDir -ErrorAction SilentlyContinue } catch {}
+
+          Write-Host "=== DEPLOY DEV SELESAI (CORS_ORIGIN: $corsOrigin) ==="
+
+      - name: Health check :3011
+        run: |
+          Write-Host "Menunggu :3011 (polling 60s)..."
+          $maxAttempts = 20; $attempt = 0; $healthy = $false
+
+          while ($attempt -lt $maxAttempts) {
+            Start-Sleep -Seconds 3
+            $attempt++
+            Write-Host "Percobaan $attempt/$maxAttempts..."
+            try {
+              $res = Invoke-WebRequest -Uri "http://127.0.0.1:3011/api/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+              if ($res.StatusCode -eq 200) {
+                Write-Host ">>> DEV API Health OK $($res.StatusCode)"
+                $healthy = $true
+                break
+              }
+            } catch {
+              try {
+                $res = Invoke-WebRequest -Uri "http://localhost:3011/api/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+                if ($res.StatusCode -eq 200) {
+                  Write-Host ">>> DEV API Health OK (localhost) $($res.StatusCode)"
+                  $healthy = $true
+                  break
+                }
+              } catch {}
+              Write-Host "warmup..."
+            }
+          }
+
+          if (-not $healthy) {
+            Write-Host "=== DIAG DEV :3011 ==="
+            netstat -ano | findstr 3011
+            npx pm2 logs system-qgate-dev --lines 50 --nostream
+            throw "Health check dev :3011 gagal setelah 60s"
+          }
+
+          Write-Host "Cek client dev..."
+          $client = Invoke-WebRequest -Uri "http://127.0.0.1:3011/" -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
+          Write-Host "DEV Client OK: $($client.StatusCode)"
