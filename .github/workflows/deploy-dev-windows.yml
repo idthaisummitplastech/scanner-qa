@@ -316,15 +316,20 @@ jobs:
           Write-Host "--- START / RESTART PM2 ($pm2Name) ---"
           $prevPref = $ErrorActionPreference
           $ErrorActionPreference = "Continue"
-          $restartOut = npx pm2 restart $pm2Name 2>&1 | Out-String
+          $restartOut = npx pm2 restart $pm2Name --update-env 2>&1 | Out-String
           $restartExit = $LASTEXITCODE
           $ErrorActionPreference = $prevPref
           Write-Host $restartOut
 
           if ($restartExit -ne 0) {
             Write-Host "PM2 belum ada / restart gagal - start baru..."
-            npx pm2 start "node server/dist/index.js" --name $pm2Name --cwd $liveDir
-            if ($LASTEXITCODE -ne 0) { throw "PM2 start $pm2Name gagal" }
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            $startOut = npx pm2 start "server/dist/index.js" --name $pm2Name --cwd $liveDir 2>&1 | Out-String
+            $startExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevPref
+            Write-Host $startOut
+            if ($startExit -ne 0) { throw "PM2 start $pm2Name gagal" }
           }
 
           npx pm2 save
