@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
-import { QrCode, Monitor, Shield, LogOut, User as UserIcon, LayoutDashboard, Lock, KeyRound } from 'lucide-react';
+import { QrCode, Monitor, Shield, LogOut, User as UserIcon, LayoutDashboard, Lock, KeyRound, ClipboardList, History } from 'lucide-react';
 import { StationModal } from './StationModal';
 import { MfaModal } from './MfaModal';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -115,6 +115,27 @@ export const Navbar: React.FC = () => {
                     title="Dashboard"
                   >
                     <LayoutDashboard className="w-4 h-4" />
+                  </Link>
+                )}
+
+                {user.menus?.some(menu => menu.key === 'inspection.form') && (
+                  <Link
+                    to="/inspections/new"
+                    className="px-2.5 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 border border-teal-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
+                    title="Input Inspeksi"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" />
+                    <span className="hidden lg:inline">Input Inspeksi</span>
+                  </Link>
+                )}
+
+                {user.menus?.some(menu => menu.key === 'inspection.history') && (
+                  <Link
+                    to="/inspections"
+                    className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition"
+                    title="Riwayat Input Inspeksi"
+                  >
+                    <History className="w-4 h-4" />
                   </Link>
                 )}
 

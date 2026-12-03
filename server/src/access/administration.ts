@@ -7,6 +7,14 @@ export class AccessError extends Error {
 }
 export const fail = (status: number, message: string): never => { throw new AccessError(status, message); };
 export const areaReferences = ['KIIC Incoming Floor', 'KIIC Assembly 1st Floor', 'KIIC Assy and Bulb 2nd Floor', 'KIIC Painting and Buffing Floor', 'KIIC Injection Floor', 'KIIC Laser Scoring Floor', 'PT. Frina', 'PT. MJI', 'PT. Senopati', 'PT. MMKI'];
+export async function getKnownAreas(db: Pick<PoolClient, 'query'> = pool): Promise<{ id: number | null; name: string; is_active: boolean }[]> {
+    const tbl = await db.query("SELECT to_regclass(current_schema() || '.inspection_working_areas') AS tbl");
+    if (!tbl.rows[0]?.tbl) {
+        return areaReferences.map(name => ({ id: null, name, is_active: true }));
+    }
+    const res = await db.query('SELECT id, name, is_active FROM inspection_working_areas ORDER BY sort_order ASC, lower(name) ASC');
+    return res.rows;
+}
 export const userFields = 'id,username,email,name,role,role_id,employee_id,plant,assigned_computer_code,is_active,mfa_enabled,must_change_password,created_at,updated_at';
 export function pageParams(query: Record<string, unknown>) {
     const page = Number(query.page ?? 1), limit = Number(query.limit ?? 20); if(!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)

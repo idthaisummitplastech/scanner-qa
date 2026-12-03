@@ -10,7 +10,12 @@
     "test": "vitest run",
     "lint": "eslint .",
     "access:migrate": "tsx scripts/migrations/run.ts",
-    "access:administration:migrate": "tsx scripts/migrations/run-administration.ts"
+    "access:administration:migrate": "tsx scripts/migrations/run-administration.ts",
+    "irq:masters:migrate": "tsx scripts/migrations/run-masters.ts",
+    "irq:inspections:migrate": "tsx scripts/migrations/run-inspections.ts",
+    "irq:imports:migrate": "tsx scripts/migrations/run-imports.ts",
+    "irq:dashboard:migrate": "tsx scripts/migrations/run-dashboard.ts",
+    "irq:audit:migrate": "tsx scripts/migrations/run-audit.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

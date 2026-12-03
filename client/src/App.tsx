@@ -16,10 +16,16 @@ import { UserManagement } from './pages/UserManagement';
 import { ComputerManagement } from './pages/ComputerManagement';
 import { Profile } from './pages/Profile';
 import { RoleManagement } from './pages/RoleManagement';
+import { MasterData } from './pages/MasterData';
+import { InspectionForm } from './pages/InspectionForm';
+import { InspectionHistory } from './pages/InspectionHistory';
+import { ExcelImportPage } from './pages/ExcelImportPage';
+import { InspectionDashboard } from './pages/InspectionDashboard';
+import { AuditLogsPage } from './pages/AuditLogsPage';
 import { AccessDenied } from './pages/AccessDenied';
 
 const AppNavbar: React.FC = () => {
-  const isProfile = ['/profile','/roles','/users','/access-denied'].includes(useLocation().pathname);
+  const isProfile = ['/profile','/roles','/users','/master','/inspections/new','/inspections','/imports','/inspection-dashboard','/audit','/access-denied'].includes(useLocation().pathname);
   return <div className={isProfile ? 'w-full min-w-0 max-w-full overflow-x-auto md:overflow-visible [&>header>div]:min-w-[48rem]' : undefined} tabIndex={isProfile ? 0 : undefined} role={isProfile ? 'region' : undefined} aria-label={isProfile ? 'Navigasi akun' : undefined}><Navbar /></div>;
 };
 
@@ -132,6 +138,12 @@ export function App() {
                 />
 
                 <Route path="/roles" element={<ProtectedLayout menuKey="role.manage"><RoleManagement /></ProtectedLayout>} />
+                <Route path="/master" element={<ProtectedLayout menuKey="master"><MasterData /></ProtectedLayout>} />
+                <Route path="/inspections/new" element={<ProtectedLayout menuKey="inspection.form"><InspectionForm /></ProtectedLayout>} />
+                <Route path="/inspections" element={<ProtectedLayout menuKey="inspection.history"><InspectionHistory /></ProtectedLayout>} />
+                <Route path="/imports" element={<ProtectedLayout menuKey="import.excel"><ExcelImportPage /></ProtectedLayout>} />
+                <Route path="/inspection-dashboard" element={<ProtectedLayout menuKey="inspection.dashboard"><InspectionDashboard /></ProtectedLayout>} />
+                <Route path="/audit" element={<ProtectedLayout menuKey="audit.log"><AuditLogsPage /></ProtectedLayout>} />
                 <Route path="/access-denied" element={<ProtectedLayout><AccessDenied /></ProtectedLayout>} />
                 <Route path="/profile" element={<ProtectedLayout><Profile /></ProtectedLayout>} />
 

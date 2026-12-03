@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { requireAuth, requirePermission } from '../middleware/auth';
-import { areaReferences, assertAssignable, audit, errorResponse, fail, mutation, pageParams, positiveId, roleDetail } from '../access/administration';
+import { assertAssignable, audit, errorResponse, fail, getKnownAreas, mutation, pageParams, positiveId, roleDetail } from '../access/administration';
 const router = Router();
 router.use(requireAuth, requirePermission('role.manage', 'role.manage'));
 router.get('/metadata', async (_req, res) => {
     try {
-        const [p, m] = await Promise.all([pool.query('SELECT key,label,permission_group FROM permissions ORDER BY permission_group,key'), pool.query('SELECT * FROM menu_registry WHERE is_active ORDER BY sort_order,key')]);
-        res.json({ success: true, permissions: p.rows, menus: m.rows, area_references: areaReferences });
+        const [p, m, areas] = await Promise.all([pool.query('SELECT key,label,permission_group FROM permissions ORDER BY permission_group,key'), pool.query('SELECT * FROM menu_registry WHERE is_active ORDER BY sort_order,key'), getKnownAreas(pool)]);
+        res.json({ success: true, permissions: p.rows, menus: m.rows, area_references: areas.filter(a => a.is_active).map(a => a.name) });
     }
     catch(e) {
         const x = errorResponse(e);
@@ -66,7 +66,9 @@ for(const method of ['post', 'put'] as const)
                         fail(400, key + ' harus boolean.');
                 const permissions = strings(input.permissions ?? [], 'Permission'), menus = strings(input.menus ?? [], 'Menu'), area_scopes = strings(input.area_scopes ?? [], 'Area');
                 await assertAssignable(db, actor, { permissions, area_scopes });
-                if(area_scopes.some(a => !areaReferences.includes(a)))
+                const areas = await getKnownAreas(db);
+                const areaByName = new Map(areas.map(a => [a.name, a]));
+                if(area_scopes.some(a => !areaByName.has(a)))
                     fail(400, 'Referensi area tidak dikenal.');
                 const known = (await db.query('SELECT key FROM permissions')).rows.map(p => p.key);
                 if(permissions.some(p => !known.includes(p)))
@@ -96,8 +98,14 @@ for(const method of ['post', 'put'] as const)
                     await db.query('INSERT INTO role_permissions SELECT $1,id FROM permissions WHERE key=$2', [id, p]);
                 for(const m of menus)
                     await db.query('INSERT INTO role_menus VALUES($1,$2)', [id, m]);
-                for(const a of area_scopes)
-                    await db.query('INSERT INTO role_area_scopes VALUES($1,$2)', [id, a]);
+                const hasWorkingAreaIdCol = areaByName.size > 0 && Array.from(areaByName.values())[0]?.id !== null;
+                for(const a of area_scopes) {
+                    if (hasWorkingAreaIdCol) {
+                        await db.query('INSERT INTO role_area_scopes(role_id,area_reference,working_area_id) VALUES($1,$2,$3)', [id, a, areaByName.get(a)!.id]);
+                    } else {
+                        await db.query('INSERT INTO role_area_scopes(role_id,area_reference) VALUES($1,$2)', [id, a]);
+                    }
+                }
                 const after = await roleDetail(db, id);
                 await audit(db, actor.id, before ? 'role.update' : source ? 'role.copy' : 'role.create', 'role', id, before, after);
                 return after;

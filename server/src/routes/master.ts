@@ -1,0 +1,344 @@
+import { Router, Response } from 'express';
+import multer from 'multer';
+import { pool } from '../db';
+import { requireAuth, requirePermission } from '../middleware/auth';
+import { errorResponse, fail, mutation } from '../access/administration';
+import {
+    listWorkingAreas,
+    createWorkingArea,
+    updateWorkingArea,
+    syncWorkingAreaPartLinks,
+    listShifts,
+    createShift,
+    updateShift,
+    listInspectionTypes,
+    createInspectionType,
+    updateInspectionType,
+    listMethods,
+    createMethod,
+    updateMethod,
+    listNgTypes,
+    createNgType,
+    updateNgType,
+    listParts,
+    getPartDetail,
+    createPart,
+    updatePart,
+} from '../irq/masters';
+import {
+    commitMasterImport,
+    masterTemplate,
+    normalizeTarget,
+    previewMasterImport,
+} from '../irq/masterImport';
+
+const router = Router();
+router.use(requireAuth, requirePermission('master.manage', 'master'));
+
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_req, file, cb) => {
+        if (!file.originalname.toLowerCase().endsWith('.xlsx')) {
+            return cb(new Error('Hanya file .xlsx maksimal 5 MB yang didukung.'));
+        }
+        cb(null, true);
+    },
+});
+
+const respondError = (res: Response, e: unknown) => {
+    const x = errorResponse(e);
+    return res.status(x.status).json({ success: false, message: x.message });
+};
+
+/* ─── Working Areas ─── */
+router.get('/areas', async (_req, res) => {
+    try {
+        res.json({ success: true, items: await listWorkingAreas() });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/areas', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createWorkingArea(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'Area kerja ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/areas/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateWorkingArea(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'Area kerja diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/areas/:id/sync-parts', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const modeRaw = req.body?.mode;
+        const mode =
+            modeRaw === 'supplier' || modeRaw === 'customer' ? modeRaw : 'check_area';
+        const keyword = typeof req.body?.keyword === 'string' ? req.body.keyword : '';
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            syncWorkingAreaPartLinks(db, actor.id, idParam, mode, keyword)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: `${result.linked_count} part baru ditautkan ke area kerja ini.`,
+        });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── Shifts ─── */
+router.get('/shifts', async (_req, res) => {
+    try {
+        res.json({ success: true, items: await listShifts() });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/shifts', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createShift(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'Shift ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/shifts/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateShift(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'Shift diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── Inspection Types ─── */
+router.get('/inspection-types', async (_req, res) => {
+    try {
+        res.json({ success: true, items: await listInspectionTypes() });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/inspection-types', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createInspectionType(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'Jenis inspeksi ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/inspection-types/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateInspectionType(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'Jenis inspeksi diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── Inspection Methods ─── */
+router.get('/methods', async (_req, res) => {
+    try {
+        res.json({ success: true, items: await listMethods() });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/methods', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createMethod(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'Metode pemeriksaan ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/methods/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateMethod(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'Metode pemeriksaan diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── NG Types ─── */
+router.get('/ng-types', async (req, res) => {
+    try {
+        res.json({ success: true, ...(await listNgTypes(req.query)) });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/ng-types', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createNgType(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'Jenis NG ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/ng-types/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateNgType(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'Jenis NG diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── Part Variants ─── */
+router.get('/parts', async (req, res) => {
+    try {
+        res.json({ success: true, ...(await listParts(req.query)) });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.get('/parts/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        res.json({ success: true, item: await getPartDetail(pool, idParam) });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/parts', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createPart(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'Part master ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/parts/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updatePart(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'Part master diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── Master Excel Import ─── */
+router.get('/import/template', async (req, res) => {
+    try {
+        const target = normalizeTarget(req.query.target);
+        const workbook = await masterTemplate(target);
+        const filename =
+            target === 'parts'
+                ? 'Template_Master_Part_QGate.xlsx'
+                : 'Template_Master_JenisNG_QGate.xlsx';
+        res.setHeader(
+            'Content-Type',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        await workbook.xlsx.write(res);
+        res.end();
+    } catch (e) {
+        if (!res.headersSent) respondError(res, e);
+    }
+});
+
+router.post(
+    '/import/preview',
+    (req, res, next) =>
+        upload.single('file')(req, res, (err) => {
+            if (err) {
+                return res
+                    .status(400)
+                    .json({ success: false, message: 'Hanya .xlsx maksimal 5 MB yang didukung.' });
+            }
+            next();
+        }),
+    async (req, res) => {
+        try {
+            if (!req.file) fail(400, 'Pilih file .xlsx.');
+            const target = normalizeTarget(req.query.target || req.body?.target);
+            const result = await previewMasterImport(target, req.file!.buffer, req.user!);
+            res.json({ success: true, ...result });
+        } catch (e) {
+            respondError(res, e);
+        }
+    }
+);
+
+router.post('/import/commit', async (req, res) => {
+    try {
+        const result = await commitMasterImport(req.user!.id, req.body);
+        res.json({ success: true, ...result });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.get('/import/status/:operation', async (req, res) => {
+    try {
+        const result = await pool.query(
+            'SELECT operation_id, import_target, inserted_count, updated_count, completed_at FROM master_import_operations WHERE operation_id=$1 AND actor_user_id=$2',
+            [req.params.operation, req.user!.id]
+        );
+        res.json({
+            success: true,
+            status: result.rowCount ? 'completed' : 'unknown',
+            receipt: result.rows[0] || null,
+        });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+export default router;

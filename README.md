@@ -22,6 +22,13 @@
 - **Manajemen Stasiun Komputer & Pengguna:**
   - Pendaftaran stasiun workstation (Kode Komputer PK, IP, dan lokasi line).
   - Manajemen akun operator & admin dengan dukungan 2FA / MFA.
+- **Modul Inspeksi Kualitas (IRQ) & RBAC Dinamis (Tahap 2–8):**
+  - **Manajemen Role & Scope Area (`/roles`):** Pengaturan role, hak akses granular, menu sidebar dinamis, dan batas area kerja (`role_area_scopes`).
+  - **Data Master & Import Master (`/master`):** Pengelolaan Area Kerja, Shift, Jenis Inspeksi, Metode Cek, Jenis NG, Part Master + barcode aliases, serta dry-run & commit template Excel.
+  - **Form Input & Riwayat Inspeksi (`/inspections/new`, `/inspections`):** Validasi NG ketat (`Σ rincian NG = Total NG`), idempotensi `operation_id`, pengajuan edit 24 jam Operator ke **Antrean Approval Supervisor**, Soft Delete wajib alasan (`status = 'deleted'`), serta fitur Restore & kontrol penuh Super Admin.
+  - **Import Riwayat Excel & Rekonsiliasi (`/imports`):** Mendukung format *Record IRQ* & *Form Responses Wide*, penanda anomali historis (`historical_anomaly_flag`), pencegahan duplikasi baris, serta **Rekonsiliasi Nama Inspector** menuju tabel `users` existing.
+  - **Dashboard Inspeksi (`/inspection-dashboard`):** 8 KPI kualitas, tren NG Rate, Pareto Jenis NG, breakdown Area/Shift/Inspector/Customer/Supplier, drilldown tabel, dan ekspor `.xlsx` berproteksi formula injection.
+  - **Audit Log UI (`/audit`):** Pemantauan jejak aktivitas sistem berpaginasi beserta diff Before/After.
 
 ---
 
@@ -77,7 +84,22 @@ cd server && npm install && cd ..
 cd client && npm install && cd ..
 ```
 
-### 4. Menjalankan Aplikasi (Development)
+### 4. Migrasi Database Berversi (Urutan Wajib Sebelum Menjalankan Server)
+
+Jalankan skrip migrasi secara berurutan dengan variabel `MIGRATION_DATABASE_URL` (atau mode `dry-run` terlebih dahulu sebelum `apply`):
+
+```bash
+cd server
+npm run access:migrate -- dry-run && npm run access:migrate -- apply
+npm run access:administration:migrate -- dry-run && npm run access:administration:migrate -- apply
+npm run irq:masters:migrate -- dry-run && npm run irq:masters:migrate -- apply
+npm run irq:inspections:migrate -- dry-run && npm run irq:inspections:migrate -- apply
+npm run irq:imports:migrate -- dry-run && npm run irq:imports:migrate -- apply
+npm run irq:dashboard:migrate -- dry-run && npm run irq:dashboard:migrate -- apply
+npm run irq:audit:migrate -- dry-run && npm run irq:audit:migrate -- apply
+```
+
+### 5. Menjalankan Aplikasi (Development)
 
 Cukup jalankan file batch:
 

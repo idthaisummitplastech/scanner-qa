@@ -1,13 +1,33 @@
 import { inflateRawSync } from 'node:zlib';
 import { fail } from './administration';
 
-const maxFileBytes = 5 * 1024 * 1024;
-const maxEntryBytes = 8 * 1024 * 1024;
-const maxExpandedBytes = 24 * 1024 * 1024;
-const invalid = () => fail(400, 'Struktur atau ukuran isi XLSX tidak didukung. Unduh template terbaru (maksimal 5 MB, isi terurai 24 MB).');
+export interface XlsxArchiveLimits {
+    maxFileBytes?: number;
+    maxEntryBytes?: number;
+    maxExpandedBytes?: number;
+    maxEntryNodes?: number;
+    maxTotalNodes?: number;
+}
+
+const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_MAX_ENTRY_BYTES = 8 * 1024 * 1024;
+const DEFAULT_MAX_EXPANDED_BYTES = 24 * 1024 * 1024;
+const DEFAULT_MAX_ENTRY_NODES = 200000;
+const DEFAULT_MAX_TOTAL_NODES = 500000;
 
 /** Bound actual decompression before the workbook parser allocates XML/worksheet objects. */
-export function validateXlsxArchive(buffer: Buffer): void {
+export function validateXlsxArchive(buffer: Buffer, limits?: XlsxArchiveLimits): void {
+    const maxFileBytes = limits?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+    const maxEntryBytes = limits?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
+    const maxExpandedBytes = limits?.maxExpandedBytes ?? DEFAULT_MAX_EXPANDED_BYTES;
+    const maxEntryNodes = limits?.maxEntryNodes ?? DEFAULT_MAX_ENTRY_NODES;
+    const maxTotalNodes = limits?.maxTotalNodes ?? DEFAULT_MAX_TOTAL_NODES;
+    const invalid = (): never => {
+        const mbFile = Math.round(maxFileBytes / (1024 * 1024));
+        const mbExp = Math.round(maxExpandedBytes / (1024 * 1024));
+        throw fail(400, `Struktur atau ukuran isi XLSX tidak didukung. Maksimal ${mbFile} MB (isi terurai ${mbExp} MB).`);
+    };
+
     if (buffer.length < 22 || buffer.length > maxFileBytes) invalid();
     let end = -1;
     for (let offset = buffer.length - 22; offset >= Math.max(0, buffer.length - 65557); offset--) {
@@ -49,7 +69,7 @@ export function validateXlsxArchive(buffer: Buffer): void {
             let entryNodes = 0;
             for (const _node of decoded!.toString('utf8').matchAll(/<(?!!|\?|\/)[A-Za-z_]/g)) {
                 void _node;
-                if (++entryNodes > 200000 || ++xmlNodes > 500000) invalid();
+                if (++entryNodes > maxEntryNodes || ++xmlNodes > maxTotalNodes) invalid();
             }
         }
         position = next;

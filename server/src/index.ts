@@ -14,6 +14,12 @@ import computersRouter from "./routes/computers";
 import dashboardRouter from "./routes/dashboard";
 import rolesRouter from "./routes/roles";
 import meRouter from "./routes/me";
+import masterRouter from "./routes/master";
+import irqRouter from "./routes/irq";
+import inspectionsRouter from "./routes/inspections";
+import importsRouter from "./routes/imports";
+import inspectionDashboardRouter from "./routes/inspectionDashboard";
+import auditRouter from "./routes/audit";
 
 dotenv.config();
 dotenv.config({ path: path.join(__dirname, "../.env") });
@@ -89,6 +95,12 @@ app.use("/api/computers", computersRouter);
 app.use("/api/dashboard", dashboardRouter);
 app.use("/api/roles", rolesRouter);
 app.use("/api/me", meRouter);
+app.use("/api/master", masterRouter);
+app.use("/api/irq", irqRouter);
+app.use("/api/inspections", inspectionsRouter);
+app.use("/api/imports", importsRouter);
+app.use("/api/inspection-dashboard", inspectionDashboardRouter);
+app.use("/api/audit-logs", auditRouter);
 
 // Note: /uploads is NOT statically exposed to prevent bypassing HMAC-signed URL authorization (NEW-01)
 

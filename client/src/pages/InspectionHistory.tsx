@@ -1,0 +1,1454 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+    AlertCircle,
+    Check,
+    CheckCircle2,
+    ChevronLeft,
+    ChevronRight,
+    Clock,
+    Edit3,
+    Eye,
+    History,
+    Loader2,
+    Plus,
+    RotateCcw,
+    Search,
+    ShieldAlert,
+    Trash2,
+    X,
+    XCircle,
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { ApiError, apiRequest } from '../utils/api';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import type { IrqOptionsPayload } from './InspectionForm';
+import {
+    InspectionBatchDetail,
+    InspectionEditModal,
+    InspectionEditRequestRecord,
+} from '../components/InspectionEditModal';
+
+interface InspectionListItem {
+    id: number;
+    receipt_code: string;
+    working_date: string;
+    shift_id: number;
+    shift_name: string;
+    inspector_user_id: number | null;
+    inspector_name: string;
+    inspector_username: string | null;
+    inspection_type_id: number;
+    inspection_type_name: string;
+    working_area_id: number;
+    working_area_name: string;
+    status: 'active' | 'deleted';
+    delete_reason: string | null;
+    deleted_at: string | null;
+    created_at: string;
+    line_count: number;
+    total_ok: number;
+    total_ng: number;
+    total_instant_repair: number;
+    total_checked: number;
+    part_summary: string;
+    pending_edit_request_id: number | null;
+    can_request_edit: boolean;
+    can_edit_direct: boolean;
+    can_delete: boolean;
+    can_restore: boolean;
+}
+
+interface ActorCapabilities {
+    is_super_admin: boolean;
+    can_view_all: boolean;
+    can_approve: boolean;
+    can_delete: boolean;
+    can_edit_all: boolean;
+    can_edit_own: boolean;
+}
+
+function formatDateTime(iso?: string | null): string {
+    if (!iso) return '-';
+    try {
+        return new Date(iso).toLocaleString('id-ID', {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+        });
+    } catch {
+        return iso;
+    }
+}
+
+interface DiffSideData {
+    working_date?: string;
+    working_area_name_snapshot?: string;
+    shift_name_snapshot?: string;
+    inspection_type_name_snapshot?: string;
+    notes?: string;
+    totals?: { total_ok: number; total_ng: number; total_instant_repair: number; line_count: number };
+    lines?: {
+        part_number?: string;
+        part_name?: string;
+        method_name_snapshot?: string;
+        total_ok?: number;
+        total_ng?: number;
+        total_instant_repair?: number;
+        defects?: { ng_type_name_snapshot?: string; ng_qty?: number; repair_ok_qty?: number }[];
+    }[];
+}
+
+function extractProposedPreview(proposedPayload: Record<string, unknown>): DiffSideData {
+    const resolved = proposedPayload.resolved_preview;
+    if (resolved && typeof resolved === 'object') {
+        return resolved as DiffSideData;
+    }
+    return proposedPayload as unknown as DiffSideData;
+}
+
+export const InspectionHistory: React.FC = () => {
+    const { can } = useAuth();
+    const navigate = useNavigate();
+
+    const [activeTab, setActiveTab] = useState<'list' | 'approvals'>('list');
+    const [options, setOptions] = useState<IrqOptionsPayload | null>(null);
+    const [capabilities, setCapabilities] = useState<ActorCapabilities>({
+        is_super_admin: false,
+        can_view_all: false,
+        can_approve: false,
+        can_delete: false,
+        can_edit_all: false,
+        can_edit_own: false,
+    });
+
+    // List tab state
+    const [items, setItems] = useState<InspectionListItem[]>([]);
+    const [page, setPage] = useState(1);
+    const [totalPages, setTotalPages] = useState(1);
+    const [totalRows, setTotalRows] = useState(0);
+    const [loadingList, setLoadingList] = useState(true);
+
+    // Filters
+    const [fromDate, setFromDate] = useState('');
+    const [toDate, setToDate] = useState('');
+    const [filterAreaId, setFilterAreaId] = useState('');
+    const [filterShiftId, setFilterShiftId] = useState('');
+    const [filterPartQ, setFilterPartQ] = useState('');
+    const [filterInspectorQ, setFilterInspectorQ] = useState('');
+    const [filterHasNg, setFilterHasNg] = useState('');
+    const [filterPendingOnly, setFilterPendingOnly] = useState(false);
+    const [filterStatus, setFilterStatus] = useState<'active' | 'deleted' | 'all'>('active');
+
+    // Approval queue tab state
+    const [editRequests, setEditRequests] = useState<InspectionEditRequestRecord[]>([]);
+    const [reqStatusFilter, setReqStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>(
+        'pending'
+    );
+    const [reqPage, setReqPage] = useState(1);
+    const [reqTotalPages, setReqTotalPages] = useState(1);
+    const [reqTotalRows, setReqTotalRows] = useState(0);
+    const [loadingReqs, setLoadingReqs] = useState(false);
+
+    const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+    // Modals
+    const [detailModal, setDetailModal] = useState<InspectionBatchDetail | null>(null);
+    const [loadingDetail, setLoadingDetail] = useState(false);
+    const [editModalState, setEditModalState] = useState<{
+        mode: 'request_edit' | 'direct_edit';
+        batch: InspectionBatchDetail;
+    } | null>(null);
+
+    const [deleteTarget, setDeleteTarget] = useState<InspectionListItem | null>(null);
+    const [deleteReason, setDeleteReason] = useState('');
+    const [deleteBusy, setDeleteBusy] = useState(false);
+
+    const [restoreTarget, setRestoreTarget] = useState<InspectionListItem | null>(null);
+    const [restoreNote, setRestoreNote] = useState('');
+    const [restoreBusy, setRestoreBusy] = useState(false);
+
+    const [rejectTarget, setRejectTarget] = useState<InspectionEditRequestRecord | null>(null);
+    const [rejectNote, setRejectNote] = useState('');
+    const [reviewBusyId, setReviewBusyId] = useState<number | null>(null);
+
+    const detailRef = useRef<HTMLDivElement>(null);
+    const deleteRef = useRef<HTMLDivElement>(null);
+    const restoreRef = useRef<HTMLDivElement>(null);
+    const rejectRef = useRef<HTMLDivElement>(null);
+
+    useDialogFocus(detailRef, () => setDetailModal(null), false, Boolean(detailModal));
+    useDialogFocus(deleteRef, () => setDeleteTarget(null), deleteBusy, Boolean(deleteTarget));
+    useDialogFocus(restoreRef, () => setRestoreTarget(null), restoreBusy, Boolean(restoreTarget));
+    useDialogFocus(
+        rejectRef,
+        () => setRejectTarget(null),
+        reviewBusyId !== null,
+        Boolean(rejectTarget)
+    );
+
+    const loadOptions = useCallback(async () => {
+        try {
+            const res = await apiRequest<IrqOptionsPayload & { success: boolean }>('/irq/options');
+            setOptions(res);
+        } catch {
+            // ignore optional lookup errors here
+        }
+    }, []);
+
+    const fetchList = useCallback(async () => {
+        setLoadingList(true);
+        try {
+            const params = new URLSearchParams({ page: String(page), limit: '20' });
+            if (fromDate) params.set('from_date', fromDate);
+            if (toDate) params.set('to_date', toDate);
+            if (filterAreaId) params.set('working_area_id', filterAreaId);
+            if (filterShiftId) params.set('shift_id', filterShiftId);
+            if (filterPartQ.trim()) params.set('part_q', filterPartQ.trim());
+            if (filterInspectorQ.trim()) params.set('inspector_q', filterInspectorQ.trim());
+            if (filterHasNg) params.set('has_ng', filterHasNg);
+            if (filterPendingOnly) params.set('pending_approval', 'true');
+            if (filterStatus !== 'active') params.set('status', filterStatus);
+
+            const res = await apiRequest<{
+                items: InspectionListItem[];
+                pagination: { page: number; limit: number; total: number; total_pages: number };
+                actor_capabilities: ActorCapabilities;
+            }>(`/inspections?${params.toString()}`);
+
+            setItems(res.items || []);
+            setTotalPages(res.pagination?.total_pages || 1);
+            setTotalRows(res.pagination?.total || 0);
+            if (res.actor_capabilities) setCapabilities(res.actor_capabilities);
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Gagal memuat riwayat inspeksi.',
+            });
+        } finally {
+            setLoadingList(false);
+        }
+    }, [
+        page,
+        fromDate,
+        toDate,
+        filterAreaId,
+        filterShiftId,
+        filterPartQ,
+        filterInspectorQ,
+        filterHasNg,
+        filterPendingOnly,
+        filterStatus,
+    ]);
+
+    const fetchEditRequests = useCallback(async () => {
+        setLoadingReqs(true);
+        try {
+            const params = new URLSearchParams({
+                page: String(reqPage),
+                limit: '20',
+                status: reqStatusFilter,
+            });
+            const res = await apiRequest<{
+                items: InspectionEditRequestRecord[];
+                pagination: { page: number; total: number; total_pages: number };
+            }>(`/inspections/edit-requests?${params.toString()}`);
+            setEditRequests(res.items || []);
+            setReqTotalPages(res.pagination?.total_pages || 1);
+            setReqTotalRows(res.pagination?.total || 0);
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text:
+                    err instanceof Error
+                        ? err.message
+                        : 'Gagal memuat antrean pengajuan perubahan.',
+            });
+        } finally {
+            setLoadingReqs(false);
+        }
+    }, [reqPage, reqStatusFilter]);
+
+    useEffect(() => {
+        void loadOptions();
+    }, [loadOptions]);
+
+    useEffect(() => {
+        void fetchList();
+    }, [fetchList]);
+
+    useEffect(() => {
+        void fetchEditRequests();
+    }, [fetchEditRequests]);
+
+    const openDetail = async (id: number, targetMode?: 'request_edit' | 'direct_edit') => {
+        setLoadingDetail(true);
+        try {
+            const res = await apiRequest<{ item: InspectionBatchDetail }>(`/inspections/${id}`);
+            if (targetMode) {
+                if (!options) await loadOptions();
+                setEditModalState({ mode: targetMode, batch: res.item });
+            } else {
+                setDetailModal(res.item);
+            }
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Gagal mengambil detail inspeksi.',
+            });
+        } finally {
+            setLoadingDetail(false);
+        }
+    };
+
+    const handleSoftDelete = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!deleteTarget || deleteBusy) return;
+        if (deleteReason.trim().length < 5) {
+            setBanner({
+                type: 'error',
+                text: 'Alasan penghapusan wajib diisi minimal 5 karakter.',
+            });
+            return;
+        }
+        setDeleteBusy(true);
+        try {
+            await apiRequest(`/inspections/${deleteTarget.id}`, {
+                method: 'DELETE',
+                body: JSON.stringify({ reason: deleteReason.trim() }),
+            });
+            setBanner({
+                type: 'success',
+                text: `Data ${deleteTarget.receipt_code} dipindahkan ke status terhapus (soft delete) dengan jejak audit.`,
+            });
+            setDeleteTarget(null);
+            setDeleteReason('');
+            await Promise.all([fetchList(), fetchEditRequests()]);
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Gagal menghapus data inspeksi.',
+            });
+        } finally {
+            setDeleteBusy(false);
+        }
+    };
+
+    const handleRestore = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!restoreTarget || restoreBusy) return;
+        setRestoreBusy(true);
+        try {
+            await apiRequest(`/inspections/${restoreTarget.id}/restore`, {
+                method: 'POST',
+                body: JSON.stringify({ reason: restoreNote.trim() }),
+            });
+            setBanner({
+                type: 'success',
+                text: `Data ${restoreTarget.receipt_code} berhasil dipulihkan menjadi aktif.`,
+            });
+            setRestoreTarget(null);
+            setRestoreNote('');
+            await fetchList();
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Gagal memulihkan data inspeksi.',
+            });
+        } finally {
+            setRestoreBusy(false);
+        }
+    };
+
+    const handleApproveRequest = async (reqId: number) => {
+        if (reviewBusyId !== null) return;
+        setReviewBusyId(reqId);
+        try {
+            await apiRequest(`/inspections/edit-requests/${reqId}/approve`, {
+                method: 'POST',
+                body: JSON.stringify({}),
+            });
+            setBanner({
+                type: 'success',
+                text: 'Perubahan disetujui. Data aktif inspeksi dan audit log berhasil diperbarui.',
+            });
+            await Promise.all([fetchEditRequests(), fetchList()]);
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text:
+                    err instanceof ApiError
+                        ? err.message
+                        : 'Gagal menyetujui pengajuan perubahan.',
+            });
+        } finally {
+            setReviewBusyId(null);
+        }
+    };
+
+    const handleRejectRequest = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!rejectTarget || reviewBusyId !== null) return;
+        if (rejectNote.trim().length < 5) {
+            setBanner({
+                type: 'error',
+                text: 'Catatan penolakan wajib diisi minimal 5 karakter.',
+            });
+            return;
+        }
+        setReviewBusyId(rejectTarget.id);
+        try {
+            await apiRequest(`/inspections/edit-requests/${rejectTarget.id}/reject`, {
+                method: 'POST',
+                body: JSON.stringify({ review_note: rejectNote.trim() }),
+            });
+            setBanner({
+                type: 'success',
+                text: `Pengajuan untuk ${rejectTarget.receipt_code || '#' + rejectTarget.batch_id} ditolak. Data aktif tetap utuh.`,
+            });
+            setRejectTarget(null);
+            setRejectNote('');
+            await Promise.all([fetchEditRequests(), fetchList()]);
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Gagal menolak pengajuan.',
+            });
+        } finally {
+            setReviewBusyId(null);
+        }
+    };
+
+    const pendingCount = editRequests.filter((r) => r.status === 'pending').length;
+
+    return (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+            {/* Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+                        <History className="w-4 h-4" />
+                        Log & Persetujuan Inspeksi
+                    </div>
+                    <h1 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
+                        Riwayat Input Inspeksi
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                        {capabilities.can_view_all
+                            ? 'Pantau seluruh riwayat inspeksi di area akses Anda, setujui pengajuan edit, atau koreksi data.'
+                            : 'Lihat riwayat inspeksi Anda sendiri dan ajukan koreksi dalam batas waktu 24 jam.'}
+                    </p>
+                </div>
+                {can('inspection.create') && (
+                    <button
+                        type="button"
+                        onClick={() => navigate('/inspections/new')}
+                        className="inline-flex items-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors"
+                    >
+                        <Plus className="w-4 h-4" />
+                        Input Inspeksi Baru
+                    </button>
+                )}
+            </div>
+
+            {banner && (
+                <div
+                    role="status"
+                    className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 text-sm ${
+                        banner.type === 'success'
+                            ? 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                            : 'border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200'
+                    }`}
+                >
+                    <div className="flex items-center gap-2">
+                        {banner.type === 'success' ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        ) : (
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{banner.text}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setBanner(null)}
+                        className="p-1 opacity-70 hover:opacity-100"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
+            )}
+
+            {/* Tabs */}
+            <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                <button
+                    type="button"
+                    onClick={() => setActiveTab('list')}
+                    className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                        activeTab === 'list'
+                            ? 'bg-teal-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                >
+                    Daftar Inspeksi ({totalRows})
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setActiveTab('approvals')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                        activeTab === 'approvals'
+                            ? 'bg-teal-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                >
+                    <span>
+                        {capabilities.can_approve
+                            ? 'Antrean Approval Perubahan'
+                            : 'Status Pengajuan Edit Saya'}
+                    </span>
+                    {reqStatusFilter === 'pending' && reqTotalRows > 0 && (
+                        <span
+                            className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                                activeTab === 'approvals'
+                                    ? 'bg-white text-teal-700'
+                                    : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                            }`}
+                        >
+                            {pendingCount || reqTotalRows}
+                        </span>
+                    )}
+                </button>
+            </div>
+
+            {activeTab === 'list' ? (
+                <div className="space-y-4">
+                    {/* Filter Bar */}
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">
+                                Cari Receipt / Part Number
+                            </label>
+                            <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="text"
+                                    value={filterPartQ}
+                                    onChange={(e) => {
+                                        setFilterPartQ(e.target.value);
+                                        setPage(1);
+                                    }}
+                                    placeholder="INSP-... / part / model..."
+                                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">Area Kerja</label>
+                            <select
+                                value={filterAreaId}
+                                onChange={(e) => {
+                                    setFilterAreaId(e.target.value);
+                                    setPage(1);
+                                }}
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                            >
+                                <option value="">Semua Area Izin</option>
+                                {(options?.working_areas || []).map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                        {a.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">Dari Tanggal</label>
+                            <input
+                                type="date"
+                                value={fromDate}
+                                onChange={(e) => {
+                                    setFromDate(e.target.value);
+                                    setPage(1);
+                                }}
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">
+                                Sampai Tanggal
+                            </label>
+                            <input
+                                type="date"
+                                value={toDate}
+                                onChange={(e) => {
+                                    setToDate(e.target.value);
+                                    setPage(1);
+                                }}
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">Shift</label>
+                            <select
+                                value={filterShiftId}
+                                onChange={(e) => {
+                                    setFilterShiftId(e.target.value);
+                                    setPage(1);
+                                }}
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                            >
+                                <option value="">Semua Shift</option>
+                                {(options?.shifts || []).map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">Status NG</label>
+                            <select
+                                value={filterHasNg}
+                                onChange={(e) => {
+                                    setFilterHasNg(e.target.value);
+                                    setPage(1);
+                                }}
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                            >
+                                <option value="">Semua (OK & NG)</option>
+                                <option value="true">Ada NG (&gt; 0)</option>
+                                <option value="false">Zero NG</option>
+                            </select>
+                        </div>
+
+                        {capabilities.can_view_all && (
+                            <div className="space-y-1">
+                                <label className="text-[11px] font-medium text-slate-500">
+                                    Cari Inspector
+                                </label>
+                                <input
+                                    type="text"
+                                    value={filterInspectorQ}
+                                    onChange={(e) => {
+                                        setFilterInspectorQ(e.target.value);
+                                        setPage(1);
+                                    }}
+                                    placeholder="Nama / username..."
+                                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                                />
+                            </div>
+                        )}
+
+                        {capabilities.is_super_admin ? (
+                            <div className="space-y-1">
+                                <label className="text-[11px] font-medium text-slate-500">
+                                    Status Data (Super Admin)
+                                </label>
+                                <select
+                                    value={filterStatus}
+                                    onChange={(e) => {
+                                        setFilterStatus(
+                                            e.target.value as 'active' | 'deleted' | 'all'
+                                        );
+                                        setPage(1);
+                                    }}
+                                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                                >
+                                    <option value="active">Aktif Saja</option>
+                                    <option value="deleted">Terhapus (Soft Delete)</option>
+                                    <option value="all">Semua Status</option>
+                                </select>
+                            </div>
+                        ) : (
+                            <div className="flex items-end pb-1.5">
+                                <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={filterPendingOnly}
+                                        onChange={(e) => {
+                                            setFilterPendingOnly(e.target.checked);
+                                            setPage(1);
+                                        }}
+                                        className="rounded border-slate-400 text-teal-600 focus:ring-teal-500"
+                                    />
+                                    Hanya Menunggu Approval
+                                </label>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Table */}
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] overflow-hidden shadow-sm">
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                                        <th className="px-4 py-3 font-semibold">Kode & Tanggal</th>
+                                        <th className="px-4 py-3 font-semibold">Area & Shift</th>
+                                        <th className="px-4 py-3 font-semibold">Inspector</th>
+                                        <th className="px-4 py-3 font-semibold">Part Diperiksa</th>
+                                        <th className="px-4 py-3 font-semibold text-right">
+                                            OK / NG / Repair
+                                        </th>
+                                        <th className="px-4 py-3 font-semibold">Status</th>
+                                        <th className="px-4 py-3 font-semibold text-right">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                    {loadingList ? (
+                                        <tr>
+                                            <td colSpan={7} className="px-4 py-10 text-center">
+                                                <Loader2 className="w-5 h-5 animate-spin text-teal-500 inline-block mr-2" />
+                                                Memuat riwayat inspeksi...
+                                            </td>
+                                        </tr>
+                                    ) : items.length === 0 ? (
+                                        <tr>
+                                            <td
+                                                colSpan={7}
+                                                className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
+                                            >
+                                                Belum ada data inspeksi yang cocok dengan filter ini.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        items.map((row) => (
+                                            <tr
+                                                key={row.id}
+                                                className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 ${
+                                                    row.status === 'deleted' ? 'opacity-75' : ''
+                                                }`}
+                                            >
+                                                <td className="px-4 py-3 whitespace-nowrap">
+                                                    <div className="font-mono font-bold text-teal-700 dark:text-teal-300">
+                                                        {row.receipt_code}
+                                                    </div>
+                                                    <div className="text-slate-500 dark:text-slate-400">
+                                                        {row.working_date}
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <div className="font-medium text-slate-900 dark:text-slate-100">
+                                                        {row.working_area_name}
+                                                    </div>
+                                                    <div className="text-slate-500 dark:text-slate-400">
+                                                        {row.shift_name} · {row.inspection_type_name}
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3 whitespace-nowrap">
+                                                    <div className="font-medium text-slate-900 dark:text-slate-100">
+                                                        {row.inspector_name}
+                                                    </div>
+                                                    {row.inspector_username && (
+                                                        <div className="text-[11px] text-slate-400">
+                                                            @{row.inspector_username}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-3 max-w-xs">
+                                                    <div className="font-mono text-slate-800 dark:text-slate-200 truncate">
+                                                        {row.part_summary || '-'}
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-400">
+                                                        {row.line_count} baris part
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3 text-right whitespace-nowrap font-mono">
+                                                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                                        {row.total_ok}
+                                                    </span>
+                                                    {' / '}
+                                                    <span
+                                                        className={`font-semibold ${
+                                                            row.total_ng > 0
+                                                                ? 'text-rose-600 dark:text-rose-400'
+                                                                : 'text-slate-400'
+                                                        }`}
+                                                    >
+                                                        {row.total_ng}
+                                                    </span>
+                                                    {' / '}
+                                                    <span className="text-teal-600 dark:text-teal-400 font-semibold">
+                                                        {row.total_instant_repair}
+                                                    </span>
+                                                </td>
+                                                <td className="px-4 py-3 whitespace-nowrap">
+                                                    <div className="flex flex-col gap-1 items-start">
+                                                        {row.status === 'deleted' ? (
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                                                                Terhapus
+                                                            </span>
+                                                        ) : (
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                                                Aktif
+                                                            </span>
+                                                        )}
+                                                        {row.pending_edit_request_id && (
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                                                <Clock className="w-3 h-3" /> Menunggu Approval
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                                    <div className="inline-flex items-center gap-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void openDetail(row.id)}
+                                                            disabled={loadingDetail}
+                                                            title="Lihat Detail"
+                                                            className="rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                                        >
+                                                            <Eye className="w-4 h-4" />
+                                                        </button>
+                                                        {row.can_request_edit && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    void openDetail(row.id, 'request_edit')
+                                                                }
+                                                                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                                                            >
+                                                                <Edit3 className="w-3 h-3" /> Ajukan Ubah
+                                                            </button>
+                                                        )}
+                                                        {row.can_edit_direct && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    void openDetail(row.id, 'direct_edit')
+                                                                }
+                                                                className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 px-2 py-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                                                            >
+                                                                <Edit3 className="w-3 h-3" /> Edit Langsung
+                                                            </button>
+                                                        )}
+                                                        {row.can_delete && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setDeleteTarget(row);
+                                                                    setDeleteReason('');
+                                                                }}
+                                                                title="Hapus Data"
+                                                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                                                            >
+                                                                <Trash2 className="w-3 h-3" /> Hapus
+                                                            </button>
+                                                        )}
+                                                        {row.can_restore && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setRestoreTarget(row);
+                                                                    setRestoreNote('');
+                                                                }}
+                                                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 px-2 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                                                            >
+                                                                <RotateCcw className="w-3 h-3" /> Pulihkan
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Pagination */}
+                        <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-xs text-slate-500">
+                            <span>
+                                Halaman {page} dari {totalPages} · Total {totalRows} batch
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    disabled={page <= 1}
+                                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                                    className="rounded-lg border border-slate-300 dark:border-slate-700 p-1.5 disabled:opacity-40"
+                                >
+                                    <ChevronLeft className="w-4 h-4" />
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={page >= totalPages}
+                                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                                    className="rounded-lg border border-slate-300 dark:border-slate-700 p-1.5 disabled:opacity-40"
+                                >
+                                    <ChevronRight className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                            {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
+                                <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() => {
+                                        setReqStatusFilter(st);
+                                        setReqPage(1);
+                                    }}
+                                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold border transition-colors ${
+                                        reqStatusFilter === st
+                                            ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300'
+                                            : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                >
+                                    {st === 'pending'
+                                        ? 'Menunggu'
+                                        : st === 'approved'
+                                          ? 'Disetujui'
+                                          : st === 'rejected'
+                                            ? 'Ditolak'
+                                            : 'Semua'}
+                                </button>
+                            ))}
+                        </div>
+                        <span className="text-xs text-slate-500">Total {reqTotalRows} pengajuan</span>
+                    </div>
+
+                    {loadingReqs ? (
+                        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-10 text-center text-sm text-slate-500">
+                            <Loader2 className="w-5 h-5 animate-spin inline-block mr-2 text-teal-500" />
+                            Memuat antrean pengajuan perubahan...
+                        </div>
+                    ) : editRequests.length === 0 ? (
+                        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-10 text-center text-sm text-slate-500">
+                            Tidak ada pengajuan perubahan pada status ini.
+                        </div>
+                    ) : (
+                        <div className="space-y-4">
+                            {editRequests.map((reqItem) => {
+                                const before = reqItem.before_snapshot as unknown as DiffSideData;
+                                const after = extractProposedPreview(reqItem.proposed_payload);
+
+                                return (
+                                    <div
+                                        key={reqItem.id}
+                                        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-5 shadow-sm space-y-4"
+                                    >
+                                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+                                            <div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="font-mono text-sm font-bold text-teal-600 dark:text-teal-300">
+                                                        {reqItem.receipt_code || `Batch #${reqItem.batch_id}`}
+                                                    </span>
+                                                    <span
+                                                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                                            reqItem.status === 'pending'
+                                                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                                                : reqItem.status === 'approved'
+                                                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                                                  : reqItem.status === 'rejected'
+                                                                    ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                                                    : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                                        }`}
+                                                    >
+                                                        {reqItem.status === 'pending'
+                                                            ? 'Menunggu Approval'
+                                                            : reqItem.status === 'approved'
+                                                              ? 'Disetujui'
+                                                              : reqItem.status === 'rejected'
+                                                                ? 'Ditolak'
+                                                                : 'Dibatalkan'}
+                                                    </span>
+                                                </div>
+                                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                                    Pemohon:{' '}
+                                                    <strong className="text-slate-800 dark:text-slate-200">
+                                                        {reqItem.requester_name}
+                                                    </strong>{' '}
+                                                    · Area: {reqItem.batch_working_area_name || '-'} · Diajukan{' '}
+                                                    {formatDateTime(reqItem.created_at)}
+                                                </p>
+                                            </div>
+
+                                            {reqItem.can_review ? (
+                                                <div className="flex items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        disabled={reviewBusyId === reqItem.id}
+                                                        onClick={() => void handleApproveRequest(reqItem.id)}
+                                                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white transition-colors"
+                                                    >
+                                                        {reviewBusyId === reqItem.id ? (
+                                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                        ) : (
+                                                            <Check className="w-3.5 h-3.5" />
+                                                        )}
+                                                        Setujui Perubahan
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={reviewBusyId === reqItem.id}
+                                                        onClick={() => {
+                                                            setRejectTarget(reqItem);
+                                                            setRejectNote('');
+                                                        }}
+                                                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 px-3.5 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                                                    >
+                                                        <XCircle className="w-3.5 h-3.5" />
+                                                        Tolak
+                                                    </button>
+                                                </div>
+                                            ) : reqItem.self_approval_blocked && reqItem.status === 'pending' ? (
+                                                <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] text-slate-500">
+                                                    <ShieldAlert className="w-3.5 h-3.5" /> Pemohon tidak bisa menyetujui sendiri
+                                                </span>
+                                            ) : null}
+                                        </div>
+
+                                        <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 px-3.5 py-2.5 text-xs">
+                                            <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                                Alasan Operator:{' '}
+                                            </span>
+                                            <span className="text-slate-800 dark:text-slate-100">
+                                                {reqItem.reason}
+                                            </span>
+                                            {reqItem.review_note && (
+                                                <div className="mt-1 text-slate-600 dark:text-slate-300">
+                                                    <strong>Catatan Reviewer ({reqItem.reviewer_name || '-'}): </strong>
+                                                    {reqItem.review_note}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* Before vs After comparison */}
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                                            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
+                                                <div className="font-semibold text-slate-500 uppercase tracking-wider text-[11px]">
+                                                    Sebelum (Saat Ini Aktif)
+                                                </div>
+                                                <div className="text-slate-700 dark:text-slate-300">
+                                                    {before.working_date} · {before.shift_name_snapshot} ·{' '}
+                                                    {before.working_area_name_snapshot}
+                                                </div>
+                                                {before.totals && (
+                                                    <div className="font-mono text-slate-800 dark:text-slate-100">
+                                                        OK: {before.totals.total_ok} · NG: {before.totals.total_ng} ·
+                                                        Repair: {before.totals.total_instant_repair}
+                                                    </div>
+                                                )}
+                                                <div className="space-y-1.5 pt-1">
+                                                    {(before.lines || []).map((l, idx) => (
+                                                        <div
+                                                            key={idx}
+                                                            className="rounded-lg bg-slate-100 dark:bg-slate-900 p-2"
+                                                        >
+                                                            <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                                                {l.part_number} · OK {l.total_ok} / NG {l.total_ng} /
+                                                                Rep {l.total_instant_repair}
+                                                            </div>
+                                                            {(l.defects || []).length > 0 && (
+                                                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                                                    {(l.defects || [])
+                                                                        .map(
+                                                                            (d) =>
+                                                                                `${d.ng_type_name_snapshot}: ${d.ng_qty} (rep ${d.repair_ok_qty})`
+                                                                        )
+                                                                        .join(', ')}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div className="rounded-xl border border-teal-500/40 bg-teal-50/40 dark:bg-teal-950/15 p-3.5 space-y-2">
+                                                <div className="font-semibold text-teal-700 dark:text-teal-300 uppercase tracking-wider text-[11px]">
+                                                    Sesudah (Diajukan)
+                                                </div>
+                                                <div className="text-slate-700 dark:text-slate-300">
+                                                    {after.working_date} · {after.shift_name_snapshot} ·{' '}
+                                                    {after.working_area_name_snapshot}
+                                                </div>
+                                                {after.totals && (
+                                                    <div className="font-mono font-semibold text-teal-800 dark:text-teal-200">
+                                                        OK: {after.totals.total_ok} · NG: {after.totals.total_ng} ·
+                                                        Repair: {after.totals.total_instant_repair}
+                                                    </div>
+                                                )}
+                                                <div className="space-y-1.5 pt-1">
+                                                    {(after.lines || []).map((l, idx) => (
+                                                        <div
+                                                            key={idx}
+                                                            className="rounded-lg bg-white dark:bg-slate-900 p-2 border border-teal-500/20"
+                                                        >
+                                                            <div className="font-mono font-semibold text-slate-900 dark:text-white">
+                                                                {l.part_number} · OK {l.total_ok} / NG {l.total_ng} /
+                                                                Rep {l.total_instant_repair}
+                                                            </div>
+                                                            {(l.defects || []).length > 0 && (
+                                                                <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                                                                    {(l.defects || [])
+                                                                        .map(
+                                                                            (d) =>
+                                                                                `${d.ng_type_name_snapshot}: ${d.ng_qty} (rep ${d.repair_ok_qty})`
+                                                                        )
+                                                                        .join(', ')}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    {reqTotalPages > 1 && (
+                        <div className="flex items-center justify-between text-xs text-slate-500">
+                            <span>
+                                Halaman {reqPage} dari {reqTotalPages}
+                            </span>
+                            <div className="flex gap-1.5">
+                                <button
+                                    type="button"
+                                    disabled={reqPage <= 1}
+                                    onClick={() => setReqPage((p) => Math.max(1, p - 1))}
+                                    className="rounded-lg border border-slate-300 dark:border-slate-700 p-1.5 disabled:opacity-40"
+                                >
+                                    <ChevronLeft className="w-4 h-4" />
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={reqPage >= reqTotalPages}
+                                    onClick={() => setReqPage((p) => Math.min(reqTotalPages, p + 1))}
+                                    className="rounded-lg border border-slate-300 dark:border-slate-700 p-1.5 disabled:opacity-40"
+                                >
+                                    <ChevronRight className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Detail Modal */}
+            {detailModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+                    <div
+                        ref={detailRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="detail-dialog-title"
+                        tabIndex={-1}
+                        className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11192c] shadow-2xl focus:outline-none"
+                    >
+                        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+                            <div>
+                                <h2
+                                    id="detail-dialog-title"
+                                    className="text-lg font-bold text-slate-900 dark:text-white"
+                                >
+                                    Detail Inspeksi · {detailModal.receipt_code}
+                                </h2>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                    {detailModal.working_date} · {detailModal.working_area_name} ·{' '}
+                                    {detailModal.shift_name}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setDetailModal(null)}
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3.5">
+                                <div>
+                                    <span className="text-slate-500">Inspector</span>
+                                    <p className="font-semibold text-slate-900 dark:text-white">
+                                        {detailModal.inspector_name}
+                                    </p>
+                                </div>
+                                <div>
+                                    <span className="text-slate-500">Jenis</span>
+                                    <p className="font-semibold text-slate-900 dark:text-white">
+                                        {detailModal.inspection_type_name}
+                                    </p>
+                                </div>
+                                <div>
+                                    <span className="text-slate-500">Total OK / NG</span>
+                                    <p className="font-mono font-semibold text-slate-900 dark:text-white">
+                                        {detailModal.totals.total_ok} / {detailModal.totals.total_ng}
+                                    </p>
+                                </div>
+                                <div>
+                                    <span className="text-slate-500">Repair OK</span>
+                                    <p className="font-mono font-semibold text-teal-600 dark:text-teal-300">
+                                        {detailModal.totals.total_instant_repair}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {detailModal.status === 'deleted' && (
+                                <div className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 p-3 text-rose-800 dark:text-rose-200">
+                                    <strong>Status Terhapus:</strong> {detailModal.delete_reason} (oleh{' '}
+                                    {detailModal.deleted_by_name || '-'} pada{' '}
+                                    {formatDateTime(detailModal.deleted_at)})
+                                </div>
+                            )}
+
+                            {detailModal.notes && (
+                                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                                    <strong>Catatan Batch:</strong> {detailModal.notes}
+                                </div>
+                            )}
+
+                            <div className="space-y-3">
+                                <h3 className="font-semibold text-sm text-slate-900 dark:text-white">
+                                    Rincian Part ({detailModal.lines.length})
+                                </h3>
+                                {detailModal.lines.map((line) => (
+                                    <div
+                                        key={line.id}
+                                        className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <span className="font-mono font-bold text-teal-600 dark:text-teal-300">
+                                                    {line.part_number}
+                                                </span>{' '}
+                                                <span className="font-medium text-slate-900 dark:text-white">
+                                                    {line.part_name}
+                                                </span>
+                                            </div>
+                                            <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5">
+                                                {line.method_name}
+                                            </span>
+                                        </div>
+                                        <div className="text-slate-500">
+                                            Model: {line.model || '-'} · Customer: {line.customer || '-'}
+                                        </div>
+                                        <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                            OK: {line.total_ok} · NG: {line.total_ng} · Repair OK:{' '}
+                                            {line.total_instant_repair}
+                                        </div>
+                                        {line.defects.length > 0 && (
+                                            <div className="border-t border-slate-100 dark:border-slate-800 pt-2 space-y-1">
+                                                {line.defects.map((d) => (
+                                                    <div
+                                                        key={d.id}
+                                                        className="flex items-center justify-between text-slate-700 dark:text-slate-300"
+                                                    >
+                                                        <span>
+                                                            • {d.ng_type_name}
+                                                            {d.specified_ng_part
+                                                                ? ` (${d.specified_ng_part})`
+                                                                : ''}
+                                                        </span>
+                                                        <span className="font-mono">
+                                                            NG {d.ng_qty} · Repair {d.repair_ok_qty}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+
+                            {detailModal.capabilities.edit_block_reason && (
+                                <p className="text-amber-700 dark:text-amber-300">
+                                    Info edit: {detailModal.capabilities.edit_block_reason}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Edit Modal (Operator Request Edit OR Supervisor/Super Admin Direct Edit) */}
+            {editModalState && options && (
+                <InspectionEditModal
+                    mode={editModalState.mode}
+                    batch={editModalState.batch}
+                    options={options}
+                    onClose={() => setEditModalState(null)}
+                    onSaved={(msg) => {
+                        setEditModalState(null);
+                        setBanner({ type: 'success', text: msg });
+                        void Promise.all([fetchList(), fetchEditRequests()]);
+                    }}
+                />
+            )}
+
+            {/* Soft Delete Modal */}
+            {deleteTarget && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+                    <form
+                        ref={deleteRef as unknown as React.RefObject<HTMLFormElement>}
+                        onSubmit={(e) => void handleSoftDelete(e)}
+                        role="dialog"
+                        aria-modal="true"
+                        tabIndex={-1}
+                        className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11192c] p-5 shadow-2xl space-y-4 focus:outline-none"
+                    >
+                        <h3 className="text-base font-bold text-rose-600 dark:text-rose-400">
+                            Hapus Data Inspeksi · {deleteTarget.receipt_code}
+                        </h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                            Penghapusan bersifat <strong>soft delete</strong>: data akan hilang dari riwayat reguler dan dashboard, tetapi tetap tercatat di audit log dan dapat dilihat atau dipulihkan oleh Super Admin.
+                        </p>
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                Alasan Penghapusan <span className="text-rose-500">*</span>
+                            </label>
+                            <textarea
+                                rows={3}
+                                value={deleteReason}
+                                onChange={(e) => setDeleteReason(e.target.value)}
+                                placeholder="Tuliskan alasan penghapusan (minimal 5 karakter)..."
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setDeleteTarget(null)}
+                                disabled={deleteBusy}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={deleteBusy}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white"
+                            >
+                                {deleteBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                Konfirmasi Hapus
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Restore Modal (Super Admin Only) */}
+            {restoreTarget && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+                    <form
+                        ref={restoreRef as unknown as React.RefObject<HTMLFormElement>}
+                        onSubmit={(e) => void handleRestore(e)}
+                        role="dialog"
+                        aria-modal="true"
+                        tabIndex={-1}
+                        className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11192c] p-5 shadow-2xl space-y-4 focus:outline-none"
+                    >
+                        <h3 className="text-base font-bold text-indigo-600 dark:text-indigo-300">
+                            Pulihkan Data Inspeksi · {restoreTarget.receipt_code}
+                        </h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                            Data akan kembali berstatus aktif dan muncul di riwayat & dashboard inspeksi.
+                        </p>
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                Catatan Pemulihan (Opsional)
+                            </label>
+                            <input
+                                type="text"
+                                value={restoreNote}
+                                onChange={(e) => setRestoreNote(e.target.value)}
+                                placeholder="Catatan audit pemulihan..."
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setRestoreTarget(null)}
+                                disabled={restoreBusy}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={restoreBusy}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white"
+                            >
+                                {restoreBusy ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                )}
+                                Pulihkan Data
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Reject Edit Request Modal */}
+            {rejectTarget && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+                    <form
+                        ref={rejectRef as unknown as React.RefObject<HTMLFormElement>}
+                        onSubmit={(e) => void handleRejectRequest(e)}
+                        role="dialog"
+                        aria-modal="true"
+                        tabIndex={-1}
+                        className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11192c] p-5 shadow-2xl space-y-4 focus:outline-none"
+                    >
+                        <h3 className="text-base font-bold text-rose-600 dark:text-rose-400">
+                            Tolak Pengajuan · {rejectTarget.receipt_code || `#${rejectTarget.batch_id}`}
+                        </h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                            Data aktif saat ini akan dipertahankan. Catatan penolakan akan terlihat oleh Operator pemohon.
+                        </p>
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                Catatan Penolakan <span className="text-rose-500">*</span>
+                            </label>
+                            <textarea
+                                rows={3}
+                                value={rejectNote}
+                                onChange={(e) => setRejectNote(e.target.value)}
+                                placeholder="Tuliskan alasan penolakan (minimal 5 karakter)..."
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setRejectTarget(null)}
+                                disabled={reviewBusyId !== null}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={reviewBusyId !== null}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white"
+                            >
+                                {reviewBusyId !== null ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                    <XCircle className="w-3.5 h-3.5" />
+                                )}
+                                Tolak Pengajuan
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+        </div>
+    );
+};

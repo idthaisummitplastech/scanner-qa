@@ -13,7 +13,12 @@ import {
   LogOut,
   ShieldCheck,
   ChevronRight,
-  KeyRound
+  KeyRound,
+  Database,
+  ClipboardEdit,
+  History,
+  BarChart3,
+  ScrollText
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -28,7 +33,21 @@ export const Sidebar: React.FC = () => {
     navigate('/login');
   };
 
-  const iconByRoute: Record<string, typeof LayoutDashboard> = {'/dashboard':LayoutDashboard,'/scan':QrCode,'/videos':FileVideo,'/logs':FileSpreadsheet,'/computers':Monitor,'/users':Users,'/roles':KeyRound};
+  const iconByRoute: Record<string, typeof LayoutDashboard> = {
+    '/dashboard': LayoutDashboard,
+    '/scan': QrCode,
+    '/videos': FileVideo,
+    '/logs': FileSpreadsheet,
+    '/computers': Monitor,
+    '/users': Users,
+    '/roles': KeyRound,
+    '/master': Database,
+    '/inspections/new': ClipboardEdit,
+    '/inspections': History,
+    '/inspection-dashboard': BarChart3,
+    '/imports': FileSpreadsheet,
+    '/audit': ScrollText,
+  };
   const navItems = user?.menus || [];
   const renderNav = (item: (typeof navItems)[number]): React.ReactNode => {
     const children = navItems.filter(menu => menu.parent_key === item.key);
@@ -39,7 +58,7 @@ export const Sidebar: React.FC = () => {
       </div>
     );
     const Icon = iconByRoute[item.route] || LayoutDashboard;
-    return <NavLink key={item.key} to={item.route} className={({ isActive }) =>
+    return <NavLink key={item.key} to={item.route} end className={({ isActive }) =>
       `flex shrink-0 items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${isActive
         ? 'bg-teal-600 text-white shadow-lg shadow-teal-900/30'
         : 'text-slate-400 hover:text-white hover:bg-slate-800/60'}`}>

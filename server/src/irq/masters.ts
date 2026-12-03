@@ -1,0 +1,776 @@
+import type { PoolClient } from 'pg';
+import { pool } from '../db';
+import { AccessUser } from '../access/repository';
+import { audit, fail, pageParams, positiveId } from '../access/administration';
+
+export interface WorkingAreaInput {
+    code: string;
+    name: string;
+    area_type?: 'internal' | 'external';
+    plant?: string;
+    source_check_areas?: string[];
+    part_scope_mode?: 'mapped' | 'all_active';
+    is_active?: boolean;
+    sort_order?: number;
+}
+
+export interface ShiftInput {
+    code: string;
+    name: string;
+    start_time?: string | null;
+    end_time?: string | null;
+    is_active?: boolean;
+    sort_order?: number;
+}
+
+export interface InspectionTypeInput {
+    code: string;
+    name: string;
+    category?: 'initial' | 'recheck';
+    is_active?: boolean;
+    sort_order?: number;
+}
+
+export interface MethodInput {
+    code: string;
+    name: string;
+    is_active?: boolean;
+    sort_order?: number;
+}
+
+export interface NgTypeInput {
+    code: string;
+    name: string;
+    ng_group?: string;
+    is_active?: boolean;
+    sort_order?: number;
+}
+
+export interface PartVariantInput {
+    part_number: string;
+    check_area_code: string;
+    material_description?: string;
+    model?: string;
+    product_type?: string;
+    manufactured_by?: string;
+    customer?: string;
+    delivery_by?: string;
+    supplier_name?: string;
+    supplier_nick_name?: string;
+    unique_code?: string;
+    is_active?: boolean;
+    sort_order?: number;
+    working_area_ids?: number[];
+    barcode_aliases?: string[];
+}
+
+function cleanStr(value: unknown, maxLen: number): string {
+    if (typeof value !== 'string') return '';
+    return value.trim().slice(0, maxLen);
+}
+
+function cleanCode(value: unknown, maxLen = 50): string {
+    return cleanStr(value, maxLen).toUpperCase();
+}
+
+function cleanBool(value: unknown, fallback = true): boolean {
+    return typeof value === 'boolean' ? value : fallback;
+}
+
+function cleanInt(value: unknown, fallback = 0): number {
+    if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
+    if (typeof value === 'string' && value.trim() !== '') {
+        const parsed = Number(value.trim());
+        if (Number.isSafeInteger(parsed)) return parsed;
+    }
+    return fallback;
+}
+
+function cleanStringArray(value: unknown, upper = false): string[] {
+    if (!Array.isArray(value)) return [];
+    const items = value
+        .filter((v): v is string => typeof v === 'string')
+        .map((v) => (upper ? v.trim().toUpperCase() : v.trim()))
+        .filter(Boolean);
+    return [...new Set(items)];
+}
+
+/* ─── Working Areas ─── */
+
+export async function listWorkingAreas(db: Pick<PoolClient, 'query'> = pool) {
+    const res = await db.query(
+        `SELECT a.*,
+                (SELECT count(*)::int FROM part_variant_areas pva WHERE pva.working_area_id = a.id) AS linked_parts_count
+         FROM inspection_working_areas a
+         ORDER BY a.sort_order ASC, lower(a.name) ASC, a.id ASC`
+    );
+    return res.rows;
+}
+
+export async function createWorkingArea(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    const code = cleanCode(raw.code, 50);
+    const name = cleanStr(raw.name, 150);
+    if (!code || !name) fail(400, 'Kode dan nama area kerja wajib diisi.');
+    const areaType = raw.area_type === 'external' ? 'external' : 'internal';
+    const plant = cleanCode(raw.plant || 'KIIC', 30) || 'KIIC';
+    const checkAreas = cleanStringArray(raw.source_check_areas, true);
+    const partScopeMode = raw.part_scope_mode === 'all_active' ? 'all_active' : 'mapped';
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+
+    const inserted = await db.query(
+        `INSERT INTO inspection_working_areas(code, name, area_type, plant, source_check_areas, part_scope_mode, is_active, sort_order)
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING *`,
+        [code, name, areaType, plant, checkAreas, partScopeMode, isActive, sortOrder]
+    );
+    const area = inserted.rows[0];
+    await syncWorkingAreaPartLinks(db, actorId, area.id, 'check_area', '');
+    await audit(db, actorId, 'master.area.create', 'inspection_working_area', area.id, null, area);
+    return area;
+}
+
+export async function updateWorkingArea(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const id = positiveId(idValue);
+    const existing = await db.query('SELECT * FROM inspection_working_areas WHERE id=$1', [id]);
+    if (!existing.rowCount) fail(404, 'Area kerja tidak ditemukan.');
+    const before = existing.rows[0];
+
+    const code = raw.code !== undefined ? cleanCode(raw.code, 50) : before.code;
+    const name = raw.name !== undefined ? cleanStr(raw.name, 150) : before.name;
+    if (!code || !name) fail(400, 'Kode dan nama area kerja wajib diisi.');
+    const areaType = raw.area_type !== undefined ? (raw.area_type === 'external' ? 'external' : 'internal') : before.area_type;
+    const plant = raw.plant !== undefined ? cleanCode(raw.plant, 30) || before.plant : before.plant;
+    const checkAreas = raw.source_check_areas !== undefined ? cleanStringArray(raw.source_check_areas, true) : before.source_check_areas;
+    const partScopeMode = raw.part_scope_mode !== undefined ? (raw.part_scope_mode === 'all_active' ? 'all_active' : 'mapped') : before.part_scope_mode;
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+
+    const updated = await db.query(
+        `UPDATE inspection_working_areas
+         SET code=$1, name=$2, area_type=$3, plant=$4, source_check_areas=$5, part_scope_mode=$6, is_active=$7, sort_order=$8, updated_at=now()
+         WHERE id=$9
+         RETURNING *`,
+        [code, name, areaType, plant, checkAreas, partScopeMode, isActive, sortOrder, id]
+    );
+    const after = updated.rows[0];
+
+    if (before.name !== after.name) {
+        await db.query(
+            `UPDATE role_area_scopes SET area_reference=$1 WHERE working_area_id=$2 OR lower(area_reference)=lower($3)`,
+            [after.name, id, before.name]
+        );
+    }
+
+    await audit(db, actorId, 'master.area.update', 'inspection_working_area', id, before, after);
+    return after;
+}
+
+export async function syncWorkingAreaPartLinks(
+    db: PoolClient,
+    actorId: number,
+    areaIdValue: unknown,
+    mode: 'check_area' | 'supplier' | 'customer' = 'check_area',
+    keyword = ''
+) {
+    const areaId = positiveId(areaIdValue);
+    const areaRes = await db.query('SELECT * FROM inspection_working_areas WHERE id=$1', [areaId]);
+    if (!areaRes.rowCount) fail(404, 'Area kerja tidak ditemukan.');
+    const area = areaRes.rows[0];
+
+    let linkedCount = 0;
+    if (mode === 'check_area') {
+        const codes: string[] = Array.isArray(area.source_check_areas) ? area.source_check_areas : [];
+        if (codes.length) {
+            const res = await db.query(
+                `INSERT INTO part_variant_areas(part_variant_id, working_area_id)
+                 SELECT id, $1 FROM part_variants WHERE upper(check_area_code) = ANY($2::text[])
+                 ON CONFLICT DO NOTHING`,
+                [areaId, codes.map((c) => c.toUpperCase())]
+            );
+            linkedCount = res.rowCount || 0;
+        }
+    } else if (mode === 'supplier' || mode === 'customer') {
+        const term = cleanStr(keyword, 150) || cleanStr(area.name.replace(/^PT\.\s*/i, ''), 150);
+        if (!term) fail(400, 'Kata kunci pencocokan wajib diisi.');
+        const col = mode === 'supplier' ? 'supplier_name' : 'customer';
+        const res = await db.query(
+            `INSERT INTO part_variant_areas(part_variant_id, working_area_id)
+             SELECT id, $1 FROM part_variants WHERE ${col} ILIKE $2 OR manufactured_by ILIKE $2
+             ON CONFLICT DO NOTHING`,
+            [areaId, `%${term}%`]
+        );
+        linkedCount = res.rowCount || 0;
+    }
+
+    await audit(db, actorId, 'master.area.sync_parts', 'inspection_working_area', areaId, null, {
+        mode,
+        keyword,
+        linked_count: linkedCount,
+    });
+    return { area_id: areaId, linked_count: linkedCount };
+}
+
+/* ─── Shifts ─── */
+
+export async function listShifts(db: Pick<PoolClient, 'query'> = pool) {
+    return (await db.query('SELECT * FROM inspection_shifts ORDER BY sort_order ASC, lower(name) ASC, id ASC')).rows;
+}
+
+export async function createShift(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    const code = cleanCode(raw.code, 50);
+    const name = cleanStr(raw.name, 100);
+    if (!code || !name) fail(400, 'Kode dan nama shift wajib diisi.');
+    const startTime = cleanStr(raw.start_time, 10) || null;
+    const endTime = cleanStr(raw.end_time, 10) || null;
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+    const inserted = await db.query(
+        'INSERT INTO inspection_shifts(code, name, start_time, end_time, is_active, sort_order) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
+        [code, name, startTime, endTime, isActive, sortOrder]
+    );
+    await audit(db, actorId, 'master.shift.create', 'inspection_shift', inserted.rows[0].id, null, inserted.rows[0]);
+    return inserted.rows[0];
+}
+
+export async function updateShift(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const id = positiveId(idValue);
+    const existing = await db.query('SELECT * FROM inspection_shifts WHERE id=$1', [id]);
+    if (!existing.rowCount) fail(404, 'Shift tidak ditemukan.');
+    const before = existing.rows[0];
+    const code = raw.code !== undefined ? cleanCode(raw.code, 50) : before.code;
+    const name = raw.name !== undefined ? cleanStr(raw.name, 100) : before.name;
+    if (!code || !name) fail(400, 'Kode dan nama shift wajib diisi.');
+    const startTime = raw.start_time !== undefined ? (cleanStr(raw.start_time, 10) || null) : before.start_time;
+    const endTime = raw.end_time !== undefined ? (cleanStr(raw.end_time, 10) || null) : before.end_time;
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+    const updated = await db.query(
+        'UPDATE inspection_shifts SET code=$1, name=$2, start_time=$3, end_time=$4, is_active=$5, sort_order=$6, updated_at=now() WHERE id=$7 RETURNING *',
+        [code, name, startTime, endTime, isActive, sortOrder, id]
+    );
+    await audit(db, actorId, 'master.shift.update', 'inspection_shift', id, before, updated.rows[0]);
+    return updated.rows[0];
+}
+
+/* ─── Inspection Types ─── */
+
+export async function listInspectionTypes(db: Pick<PoolClient, 'query'> = pool) {
+    return (await db.query('SELECT * FROM inspection_types ORDER BY sort_order ASC, lower(name) ASC, id ASC')).rows;
+}
+
+export async function createInspectionType(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    const code = cleanCode(raw.code, 50);
+    const name = cleanStr(raw.name, 150);
+    if (!code || !name) fail(400, 'Kode dan nama jenis inspeksi wajib diisi.');
+    const category = raw.category === 'recheck' ? 'recheck' : 'initial';
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+    const inserted = await db.query(
+        'INSERT INTO inspection_types(code, name, category, is_active, sort_order) VALUES($1,$2,$3,$4,$5) RETURNING *',
+        [code, name, category, isActive, sortOrder]
+    );
+    await audit(db, actorId, 'master.type.create', 'inspection_type', inserted.rows[0].id, null, inserted.rows[0]);
+    return inserted.rows[0];
+}
+
+export async function updateInspectionType(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const id = positiveId(idValue);
+    const existing = await db.query('SELECT * FROM inspection_types WHERE id=$1', [id]);
+    if (!existing.rowCount) fail(404, 'Jenis inspeksi tidak ditemukan.');
+    const before = existing.rows[0];
+    const code = raw.code !== undefined ? cleanCode(raw.code, 50) : before.code;
+    const name = raw.name !== undefined ? cleanStr(raw.name, 150) : before.name;
+    if (!code || !name) fail(400, 'Kode dan nama jenis inspeksi wajib diisi.');
+    const category = raw.category !== undefined ? (raw.category === 'recheck' ? 'recheck' : 'initial') : before.category;
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+    const updated = await db.query(
+        'UPDATE inspection_types SET code=$1, name=$2, category=$3, is_active=$4, sort_order=$5, updated_at=now() WHERE id=$6 RETURNING *',
+        [code, name, category, isActive, sortOrder, id]
+    );
+    await audit(db, actorId, 'master.type.update', 'inspection_type', id, before, updated.rows[0]);
+    return updated.rows[0];
+}
+
+/* ─── Inspection Methods ─── */
+
+export async function listMethods(db: Pick<PoolClient, 'query'> = pool) {
+    return (await db.query('SELECT * FROM inspection_methods ORDER BY sort_order ASC, lower(name) ASC, id ASC')).rows;
+}
+
+export async function createMethod(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    const code = cleanCode(raw.code, 50);
+    const name = cleanStr(raw.name, 100);
+    if (!code || !name) fail(400, 'Kode dan nama cara pemeriksaan wajib diisi.');
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+    const inserted = await db.query(
+        'INSERT INTO inspection_methods(code, name, is_active, sort_order) VALUES($1,$2,$3,$4) RETURNING *',
+        [code, name, isActive, sortOrder]
+    );
+    await audit(db, actorId, 'master.method.create', 'inspection_method', inserted.rows[0].id, null, inserted.rows[0]);
+    return inserted.rows[0];
+}
+
+export async function updateMethod(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const id = positiveId(idValue);
+    const existing = await db.query('SELECT * FROM inspection_methods WHERE id=$1', [id]);
+    if (!existing.rowCount) fail(404, 'Metode pemeriksaan tidak ditemukan.');
+    const before = existing.rows[0];
+    const code = raw.code !== undefined ? cleanCode(raw.code, 50) : before.code;
+    const name = raw.name !== undefined ? cleanStr(raw.name, 100) : before.name;
+    if (!code || !name) fail(400, 'Kode dan nama cara pemeriksaan wajib diisi.');
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+    const updated = await db.query(
+        'UPDATE inspection_methods SET code=$1, name=$2, is_active=$3, sort_order=$4, updated_at=now() WHERE id=$5 RETURNING *',
+        [code, name, isActive, sortOrder, id]
+    );
+    await audit(db, actorId, 'master.method.update', 'inspection_method', id, before, updated.rows[0]);
+    return updated.rows[0];
+}
+
+/* ─── NG Types ─── */
+
+export async function listNgTypes(query: Record<string, unknown>, db: Pick<PoolClient, 'query'> = pool) {
+    const { page, limit, offset } = pageParams(query);
+    const search = cleanStr(query.search, 100);
+    const group = cleanStr(query.group, 100);
+    const active = query.active === 'true' ? true : query.active === 'false' ? false : null;
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (search) {
+        params.push(`%${search}%`);
+        conditions.push(`(name ILIKE $${params.length} OR code ILIKE $${params.length} OR ng_group ILIKE $${params.length})`);
+    }
+    if (group) {
+        params.push(group);
+        conditions.push(`lower(ng_group) = lower($${params.length})`);
+    }
+    if (active !== null) {
+        params.push(active);
+        conditions.push(`is_active = $${params.length}`);
+    }
+    const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+
+    const countRes = await db.query(`SELECT count(*)::int AS total FROM ng_types ${where}`, params);
+    const listParams = [...params, limit, offset];
+    const listRes = await db.query(
+        `SELECT * FROM ng_types ${where} ORDER BY sort_order ASC, lower(name) ASC, id ASC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        listParams
+    );
+    const groupsRes = await db.query('SELECT DISTINCT ng_group FROM ng_types ORDER BY ng_group ASC');
+    return {
+        items: listRes.rows,
+        groups: groupsRes.rows.map((r) => r.ng_group),
+        page,
+        limit,
+        total: countRes.rows[0].total,
+    };
+}
+
+export async function createNgType(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    const name = cleanStr(raw.name, 150);
+    if (!name) fail(400, 'Nama jenis NG wajib diisi.');
+    const autoCode = name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+    const code = cleanCode(raw.code, 80) || autoCode;
+    if (!code) fail(400, 'Kode jenis NG wajib diisi.');
+    const ngGroup = cleanStr(raw.ng_group, 100) || 'Umum';
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+
+    const inserted = await db.query(
+        'INSERT INTO ng_types(code, name, ng_group, is_active, sort_order) VALUES($1,$2,$3,$4,$5) RETURNING *',
+        [code, name, ngGroup, isActive, sortOrder]
+    );
+    await audit(db, actorId, 'master.ng_type.create', 'ng_type', inserted.rows[0].id, null, inserted.rows[0]);
+    return inserted.rows[0];
+}
+
+export async function updateNgType(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const id = positiveId(idValue);
+    const existing = await db.query('SELECT * FROM ng_types WHERE id=$1', [id]);
+    if (!existing.rowCount) fail(404, 'Jenis NG tidak ditemukan.');
+    const before = existing.rows[0];
+    const code = raw.code !== undefined ? cleanCode(raw.code, 80) : before.code;
+    const name = raw.name !== undefined ? cleanStr(raw.name, 150) : before.name;
+    if (!code || !name) fail(400, 'Kode dan nama jenis NG wajib diisi.');
+    const ngGroup = raw.ng_group !== undefined ? (cleanStr(raw.ng_group, 100) || 'Umum') : before.ng_group;
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+    const updated = await db.query(
+        'UPDATE ng_types SET code=$1, name=$2, ng_group=$3, is_active=$4, sort_order=$5, updated_at=now() WHERE id=$6 RETURNING *',
+        [code, name, ngGroup, isActive, sortOrder, id]
+    );
+    await audit(db, actorId, 'master.ng_type.update', 'ng_type', id, before, updated.rows[0]);
+    return updated.rows[0];
+}
+
+/* ─── Part Variants ─── */
+
+export function buildDefaultUniqueCode(partNumber: string, checkAreaCode: string, materialDescription: string, model: string): string {
+    const base = `${partNumber} (${checkAreaCode})`;
+    return [base, materialDescription || '-', model || '-'].join(' || ');
+}
+
+export async function listParts(query: Record<string, unknown>, db: Pick<PoolClient, 'query'> = pool) {
+    const { page, limit, offset } = pageParams(query);
+    const search = cleanStr(query.search, 120);
+    const checkArea = cleanCode(query.check_area, 50);
+    const customer = cleanStr(query.customer, 120);
+    const active = query.active === 'true' ? true : query.active === 'false' ? false : null;
+    const workingAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (search) {
+        params.push(`%${search}%`);
+        conditions.push(
+            `(p.part_number ILIKE $${params.length} OR p.material_description ILIKE $${params.length} OR p.model ILIKE $${params.length} OR p.unique_code ILIKE $${params.length} OR p.customer ILIKE $${params.length} OR EXISTS (SELECT 1 FROM part_barcode_aliases ba WHERE ba.part_variant_id = p.id AND ba.is_active AND ba.barcode_value ILIKE $${params.length}))`
+        );
+    }
+    if (checkArea) {
+        params.push(checkArea);
+        conditions.push(`upper(p.check_area_code) = $${params.length}`);
+    }
+    if (customer) {
+        params.push(customer);
+        conditions.push(`lower(p.customer) = lower($${params.length})`);
+    }
+    if (active !== null) {
+        params.push(active);
+        conditions.push(`p.is_active = $${params.length}`);
+    }
+    if (workingAreaId !== null) {
+        params.push(workingAreaId);
+        conditions.push(
+            `EXISTS (SELECT 1 FROM part_variant_areas pva WHERE pva.part_variant_id = p.id AND pva.working_area_id = $${params.length})`
+        );
+    }
+    const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+
+    const countRes = await db.query(`SELECT count(*)::int AS total FROM part_variants p ${where}`, params);
+    const listRes = await db.query(
+        `SELECT p.*,
+                COALESCE((SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'code', a.code) ORDER BY a.sort_order, a.id)
+                          FROM part_variant_areas pva JOIN inspection_working_areas a ON a.id = pva.working_area_id
+                          WHERE pva.part_variant_id = p.id), '[]') AS working_areas,
+                COALESCE((SELECT json_agg(ba.barcode_value ORDER BY ba.id)
+                          FROM part_barcode_aliases ba WHERE ba.part_variant_id = p.id AND ba.is_active), '[]') AS barcode_aliases
+         FROM part_variants p
+         ${where}
+         ORDER BY lower(p.part_number) ASC, p.sort_order ASC, p.id ASC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+    );
+    const checkAreasRes = await db.query(
+        'SELECT DISTINCT check_area_code FROM part_variants ORDER BY check_area_code ASC'
+    );
+    return {
+        items: listRes.rows,
+        check_areas: checkAreasRes.rows.map((r) => r.check_area_code),
+        page,
+        limit,
+        total: countRes.rows[0].total,
+    };
+}
+
+export async function getPartDetail(db: Pick<PoolClient, 'query'>, idValue: unknown) {
+    const id = positiveId(idValue);
+    const res = await db.query(
+        `SELECT p.*,
+                COALESCE((SELECT json_agg(pva.working_area_id ORDER BY pva.working_area_id) FROM part_variant_areas pva WHERE pva.part_variant_id = p.id), '[]') AS working_area_ids,
+                COALESCE((SELECT json_agg(ba.barcode_value ORDER BY ba.id) FROM part_barcode_aliases ba WHERE ba.part_variant_id = p.id AND ba.is_active), '[]') AS barcode_aliases
+         FROM part_variants p WHERE p.id = $1`,
+        [id]
+    );
+    if (!res.rowCount) fail(404, 'Part tidak ditemukan.');
+    return res.rows[0];
+}
+
+async function resolveWorkingAreaIdsForPart(db: PoolClient, checkAreaCode: string, explicitIds?: unknown): Promise<number[]> {
+    if (Array.isArray(explicitIds)) {
+        const ids = [...new Set(explicitIds.map((v) => positiveId(v)))];
+        if (ids.length) {
+            const valid = await db.query('SELECT id FROM inspection_working_areas WHERE id = ANY($1::int[])', [ids]);
+            if (valid.rowCount !== ids.length) fail(400, 'Salah satu area kerja tidak ditemukan.');
+        }
+        return ids;
+    }
+    const matching = await db.query(
+        'SELECT id FROM inspection_working_areas WHERE $1 = ANY(source_check_areas) ORDER BY id ASC',
+        [checkAreaCode.toUpperCase()]
+    );
+    return matching.rows.map((r: { id: number }) => r.id);
+}
+
+export async function createPart(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    // Preserve leading zeros & punctuation strictly: only trim outer spaces.
+    const partNumber = typeof raw.part_number === 'string' ? raw.part_number.trim().slice(0, 120) : '';
+    const checkAreaCode = cleanCode(raw.check_area_code, 50);
+    if (!partNumber || !checkAreaCode) {
+        fail(400, 'Part Number dan Check Area wajib diisi.');
+    }
+    const materialDescription = cleanStr(raw.material_description, 300);
+    const model = cleanStr(raw.model, 200);
+    const productType = cleanStr(raw.product_type, 100);
+    const manufacturedBy = cleanStr(raw.manufactured_by, 150);
+    const customer = cleanStr(raw.customer, 150);
+    const deliveryBy = cleanStr(raw.delivery_by, 150);
+    const supplierName = cleanStr(raw.supplier_name, 200);
+    const supplierNickName = cleanStr(raw.supplier_nick_name, 100);
+    const uniqueCode =
+        cleanStr(raw.unique_code, 500) ||
+        buildDefaultUniqueCode(partNumber, checkAreaCode, materialDescription, model);
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+
+    const inserted = await db.query(
+        `INSERT INTO part_variants(
+           part_number, check_area_code, material_description, model, product_type,
+           manufactured_by, customer, delivery_by, supplier_name, supplier_nick_name,
+           unique_code, is_active, sort_order
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         RETURNING id`,
+        [
+            partNumber,
+            checkAreaCode,
+            materialDescription,
+            model,
+            productType,
+            manufacturedBy,
+            customer,
+            deliveryBy,
+            supplierName,
+            supplierNickName,
+            uniqueCode,
+            isActive,
+            sortOrder,
+        ]
+    );
+    const partId = inserted.rows[0].id as number;
+    const areaIds = await resolveWorkingAreaIdsForPart(db, checkAreaCode, raw.working_area_ids);
+    for (const areaId of areaIds) {
+        await db.query('INSERT INTO part_variant_areas(part_variant_id, working_area_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [partId, areaId]);
+    }
+    const aliases = cleanStringArray(raw.barcode_aliases, false);
+    for (const alias of aliases) {
+        await db.query('INSERT INTO part_barcode_aliases(part_variant_id, barcode_value) VALUES($1,$2)', [partId, alias.slice(0, 200)]);
+    }
+
+    const detail = await getPartDetail(db, partId);
+    await audit(db, actorId, 'master.part.create', 'part_variant', partId, null, detail);
+    return detail;
+}
+
+export async function updatePart(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const before = await getPartDetail(db, idValue);
+    const partNumber = raw.part_number !== undefined
+        ? (typeof raw.part_number === 'string' ? raw.part_number.trim().slice(0, 120) : '')
+        : before.part_number;
+    const checkAreaCode = raw.check_area_code !== undefined ? cleanCode(raw.check_area_code, 50) : before.check_area_code;
+    if (!partNumber || !checkAreaCode) fail(400, 'Part Number dan Check Area wajib diisi.');
+
+    const materialDescription = raw.material_description !== undefined ? cleanStr(raw.material_description, 300) : before.material_description;
+    const model = raw.model !== undefined ? cleanStr(raw.model, 200) : before.model;
+    const productType = raw.product_type !== undefined ? cleanStr(raw.product_type, 100) : before.product_type;
+    const manufacturedBy = raw.manufactured_by !== undefined ? cleanStr(raw.manufactured_by, 150) : before.manufactured_by;
+    const customer = raw.customer !== undefined ? cleanStr(raw.customer, 150) : before.customer;
+    const deliveryBy = raw.delivery_by !== undefined ? cleanStr(raw.delivery_by, 150) : before.delivery_by;
+    const supplierName = raw.supplier_name !== undefined ? cleanStr(raw.supplier_name, 200) : before.supplier_name;
+    const supplierNickName = raw.supplier_nick_name !== undefined ? cleanStr(raw.supplier_nick_name, 100) : before.supplier_nick_name;
+    const uniqueCode = raw.unique_code !== undefined ? (cleanStr(raw.unique_code, 500) || before.unique_code) : before.unique_code;
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+
+    await db.query(
+        `UPDATE part_variants
+         SET part_number=$1, check_area_code=$2, material_description=$3, model=$4, product_type=$5,
+             manufactured_by=$6, customer=$7, delivery_by=$8, supplier_name=$9, supplier_nick_name=$10,
+             unique_code=$11, is_active=$12, sort_order=$13, updated_at=now()
+         WHERE id=$14`,
+        [
+            partNumber,
+            checkAreaCode,
+            materialDescription,
+            model,
+            productType,
+            manufacturedBy,
+            customer,
+            deliveryBy,
+            supplierName,
+            supplierNickName,
+            uniqueCode,
+            isActive,
+            sortOrder,
+            before.id,
+        ]
+    );
+
+    if (Array.isArray(raw.working_area_ids)) {
+        const areaIds = await resolveWorkingAreaIdsForPart(db, checkAreaCode, raw.working_area_ids);
+        await db.query('DELETE FROM part_variant_areas WHERE part_variant_id=$1', [before.id]);
+        for (const areaId of areaIds) {
+            await db.query('INSERT INTO part_variant_areas(part_variant_id, working_area_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [before.id, areaId]);
+        }
+    }
+
+    if (Array.isArray(raw.barcode_aliases)) {
+        const aliases = cleanStringArray(raw.barcode_aliases, false);
+        await db.query('DELETE FROM part_barcode_aliases WHERE part_variant_id=$1', [before.id]);
+        for (const alias of aliases) {
+            await db.query('INSERT INTO part_barcode_aliases(part_variant_id, barcode_value) VALUES($1,$2)', [before.id, alias.slice(0, 200)]);
+        }
+    }
+
+    const after = await getPartDetail(db, before.id);
+    await audit(db, actorId, 'master.part.update', 'part_variant', before.id, before, after);
+    return after;
+}
+
+/* ─── Read-Only Scoped Lookup for Inspection Form (No scan_logs side effects) ─── */
+
+export async function getActorAllowedAreas(actor: AccessUser, db: Pick<PoolClient, 'query'> = pool) {
+    const scopeRes = await db.query(
+        'SELECT area_reference, working_area_id FROM role_area_scopes WHERE role_id=$1',
+        [actor.role_id]
+    );
+    const scopes = scopeRes.rows as { area_reference: string; working_area_id: number | null }[];
+    if (!scopes.length) {
+        return (
+            await db.query(
+                'SELECT id, code, name, area_type, plant, source_check_areas, part_scope_mode FROM inspection_working_areas WHERE is_active ORDER BY sort_order ASC, lower(name) ASC, id ASC'
+            )
+        ).rows;
+    }
+    const refNames = scopes.map((s) => s.area_reference.toLowerCase());
+    const refIds = scopes.map((s) => s.working_area_id).filter((id): id is number => Boolean(id));
+    return (
+        await db.query(
+            `SELECT id, code, name, area_type, plant, source_check_areas, part_scope_mode
+             FROM inspection_working_areas
+             WHERE is_active AND (id = ANY($1::int[]) OR lower(name) = ANY($2::text[]))
+             ORDER BY sort_order ASC, lower(name) ASC, id ASC`,
+            [refIds, refNames]
+        )
+    ).rows;
+}
+
+export async function getIrqOptionsForActor(actor: AccessUser, db: Pick<PoolClient, 'query'> = pool) {
+    const [workingAreas, shifts, inspectionTypes, methods, ngTypes] = await Promise.all([
+        getActorAllowedAreas(actor, db),
+        db.query('SELECT id, code, name, start_time, end_time FROM inspection_shifts WHERE is_active ORDER BY sort_order ASC, id ASC'),
+        db.query('SELECT id, code, name, category FROM inspection_types WHERE is_active ORDER BY sort_order ASC, id ASC'),
+        db.query('SELECT id, code, name FROM inspection_methods WHERE is_active ORDER BY sort_order ASC, id ASC'),
+        db.query('SELECT id, code, name, ng_group FROM ng_types WHERE is_active ORDER BY sort_order ASC, lower(name) ASC, id ASC'),
+    ]);
+
+    return {
+        working_areas: workingAreas,
+        shifts: shifts.rows,
+        inspection_types: inspectionTypes.rows,
+        methods: methods.rows,
+        ng_types: ngTypes.rows,
+    };
+}
+
+function buildAreaFilterSql(
+    allowedAreas: { id: number; source_check_areas: string[]; part_scope_mode: string }[],
+    requestedAreaId: number | null,
+    params: unknown[]
+): string | null {
+    if (requestedAreaId !== null) {
+        const chosen = allowedAreas.find((a) => a.id === requestedAreaId);
+        if (!chosen) return fail(403, 'Anda tidak memiliki izin akses untuk area kerja tersebut.');
+        if (chosen.part_scope_mode === 'all_active') return null;
+        params.push(chosen.id, chosen.source_check_areas || []);
+        const idIdx = params.length - 1;
+        const codeIdx = params.length;
+        return `(EXISTS (SELECT 1 FROM part_variant_areas pva WHERE pva.part_variant_id = p.id AND pva.working_area_id = $${idIdx}) OR upper(p.check_area_code) = ANY($${codeIdx}::text[]))`;
+    }
+
+    if (!allowedAreas.length) return '1 = 0';
+    if (allowedAreas.some((a) => a.part_scope_mode === 'all_active')) return null;
+
+    const allIds = allowedAreas.map((a) => a.id);
+    const allCodes = [...new Set(allowedAreas.flatMap((a) => a.source_check_areas || []))];
+    params.push(allIds, allCodes);
+    const idIdx = params.length - 1;
+    const codeIdx = params.length;
+    return `(EXISTS (SELECT 1 FROM part_variant_areas pva WHERE pva.part_variant_id = p.id AND pva.working_area_id = ANY($${idIdx}::int[])) OR upper(p.check_area_code) = ANY($${codeIdx}::text[]))`;
+}
+
+export async function searchPartsForActor(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    db: Pick<PoolClient, 'query'> = pool
+) {
+    const q = cleanStr(query.q, 120);
+    const requestedAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
+    const limit = Math.min(50, Math.max(1, cleanInt(query.limit, 20)));
+    const allowedAreas = await getActorAllowedAreas(actor, db);
+
+    const conditions: string[] = ['p.is_active = true'];
+    const params: unknown[] = [];
+
+    const areaPredicate = buildAreaFilterSql(allowedAreas, requestedAreaId, params);
+    if (areaPredicate) conditions.push(areaPredicate);
+
+    if (q) {
+        params.push(`%${q}%`);
+        conditions.push(
+            `(p.part_number ILIKE $${params.length} OR p.material_description ILIKE $${params.length} OR p.model ILIKE $${params.length} OR p.unique_code ILIKE $${params.length} OR p.customer ILIKE $${params.length} OR p.supplier_name ILIKE $${params.length})`
+        );
+    }
+
+    params.push(limit);
+    const res = await db.query(
+        `SELECT p.id, p.part_number, p.check_area_code, p.material_description, p.model, p.product_type,
+                p.manufactured_by, p.customer, p.delivery_by, p.supplier_name, p.unique_code
+         FROM part_variants p
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY lower(p.part_number) ASC, p.sort_order ASC, p.id ASC
+         LIMIT $${params.length}`,
+        params
+    );
+    return res.rows;
+}
+
+export async function resolveBarcodeForActor(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    db: Pick<PoolClient, 'query'> = pool
+) {
+    // Preserve leading zeros & punctuation cleanly; only trim surrounding whitespace/control chars.
+    const rawBarcode = typeof query.barcode === 'string' ? query.barcode.trim().slice(0, 300) : '';
+    if (!rawBarcode) fail(400, 'Kode barcode wajib diisi.');
+    const requestedAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
+    const allowedAreas = await getActorAllowedAreas(actor, db);
+
+    const conditions: string[] = ['p.is_active = true'];
+    const params: unknown[] = [];
+    const areaPredicate = buildAreaFilterSql(allowedAreas, requestedAreaId, params);
+    if (areaPredicate) conditions.push(areaPredicate);
+
+    params.push(rawBarcode);
+    const bIdx = params.length;
+    conditions.push(
+        `(lower(p.part_number) = lower($${bIdx}) OR lower(p.unique_code) = lower($${bIdx}) OR EXISTS (SELECT 1 FROM part_barcode_aliases ba WHERE ba.part_variant_id = p.id AND ba.is_active AND lower(ba.barcode_value) = lower($${bIdx})))`
+    );
+
+    const res = await db.query(
+        `SELECT p.id, p.part_number, p.check_area_code, p.material_description, p.model,
+                p.product_type, p.manufactured_by, p.customer, p.delivery_by, p.supplier_name, p.unique_code
+         FROM part_variants p
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY lower(p.unique_code) ASC, p.id ASC
+         LIMIT 50`,
+        params
+    );
+
+    const items = res.rows;
+    const match_type = items.length === 0 ? 'none' : items.length === 1 ? 'exact' : 'multiple';
+    return { barcode: rawBarcode, match_type, items };
+}
