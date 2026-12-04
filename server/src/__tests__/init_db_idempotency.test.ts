@@ -17,7 +17,7 @@ describe('initDb idempotency when restored schema already exists', () => {
         if (normalized.startsWith('SELECT to_regclass(')) {
           return { rows: [{ tbl: String(params?.[0] || 'tbl') }], rowCount: 1 };
         }
-        if (normalized.startsWith('SELECT column_name FROM information_schema.columns')) {
+        if (normalized.startsWith('SELECT a.attname AS column_name FROM pg_attribute')) {
           const table = String(params?.[0] || '');
           const cols: Record<string, string[]> = {
             users: ['employee_id', 'assigned_computer_code', 'plant', 'must_change_password'],
@@ -71,7 +71,7 @@ describe('initDb idempotency when restored schema already exists', () => {
         if (normalized.startsWith('SELECT to_regclass(')) {
           return { rows: [{ tbl: String(params?.[0] || 'tbl') }], rowCount: 1 };
         }
-        if (normalized.startsWith('SELECT column_name FROM information_schema.columns')) {
+        if (normalized.startsWith('SELECT a.attname AS column_name FROM pg_attribute')) {
           const table = String(params?.[0] || '');
           if (table === 'users') {
             return {

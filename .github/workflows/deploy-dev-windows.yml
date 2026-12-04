@@ -281,7 +281,7 @@ jobs:
 
           # --- INIT DB + MIGRASI BERURUTAN 003-009 ---
           Write-Host "--- INIT DB DASAR (initDb) ---"
-          node -e "const { initDb, pool } = require('./dist/db'); initDb().then(() => pool.end()).catch(e => { console.error(e); process.exit(1); });"
+          node -e "const { initDb, pool } = require('./dist/db'); initDb().then(() => pool.end()).catch(e => { console.error('[initDb FATAL]', (e && e.code) || '', (e && e.message) || e); process.exit(1); });"
           if ($LASTEXITCODE -ne 0) { throw "initDb dev gagal" }
 
           Write-Host "--- MIGRASI DATABASE DEV (003-009) ---"

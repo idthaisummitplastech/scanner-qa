@@ -37,9 +37,14 @@ async function ensureColumns(
   columns: ColumnSpec[],
 ): Promise<void> {
   const res = await client.query<{ column_name: string }>(
-    `SELECT column_name
-     FROM information_schema.columns
-     WHERE table_schema = current_schema() AND table_name = $1`,
+    `SELECT a.attname AS column_name
+     FROM pg_attribute a
+     JOIN pg_class c ON c.oid = a.attrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = current_schema()
+       AND c.relname = $1
+       AND a.attnum > 0
+       AND NOT a.attisdropped`,
     [tableName],
   );
   const existing = new Set(res.rows.map((r) => r.column_name));
@@ -311,13 +316,17 @@ export async function initDb(databasePool: Pool = pool) {
       typeof error === "object" && error !== null && "code" in error
         ? String((error as { code?: unknown }).code)
         : "";
+    const pgMsg =
+      error instanceof Error ? error.message : String(error);
+    console.error("Error during database initialization:", error);
+    console.error(
+      `[initDb FAIL] db='${dbName}' user='${dbUser}' code='${pgCode}' message='${pgMsg}'`,
+    );
     if (pgCode === "42501") {
       console.error(
-        `Permission/ownership error on database '${dbName}' for user '${dbUser}'. ` +
-          `Ensure tables/objects in '${dbName}' are owned by '${dbUser}' or grant required privileges.`,
+        `[initDb HINT] Login pgAdmin sebagai 'postgres' di database '${dbName}', lalu jalankan GRANT + OWNER TO '${dbUser}'.`,
       );
     }
-    console.error("Error during database initialization:", error);
     throw error;
   } finally {
     client.release();
