@@ -15,6 +15,7 @@ import {
     X,
 } from 'lucide-react';
 import { apiRequest, getToken, resolveApiUrl } from '../utils/api';
+import { generateUuid } from '../utils/browser';
 
 interface ReconciliationTotals {
     source: {
@@ -103,17 +104,6 @@ interface UserOption {
     role_name: string | null;
 }
 
-function genUuid(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        return crypto.randomUUID();
-    }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === 'x' ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-    });
-}
-
 const ANOMALY_LABELS: Record<string, string> = {
     REPAIR_GT_NG: 'Instant Repair > Total NG',
     DATE_OUT_OF_RANGE: 'Tanggal di luar rentang (mis. <2020 / masa depan)',
@@ -137,7 +127,7 @@ export const ExcelImportPage: React.FC = () => {
     const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
     const [availableSheets, setAvailableSheets] = useState<string[]>([]);
     const [includeAnomalies, setIncludeAnomalies] = useState(true);
-    const [commitOpId, setCommitOpId] = useState<string>(() => genUuid());
+    const [commitOpId, setCommitOpId] = useState<string>(() => generateUuid());
     const [committedJob, setCommittedJob] = useState<ImportJob | null>(null);
 
     // Jobs tab
@@ -226,7 +216,7 @@ export const ExcelImportPage: React.FC = () => {
             fd.append('file', selectedFile);
             if (sourceFormat) fd.append('source_format', sourceFormat);
             if (sheetName.trim()) fd.append('sheet_name', sheetName.trim());
-            fd.append('operation_id', genUuid());
+            fd.append('operation_id', generateUuid());
 
             const token = getToken();
             const res = await fetch(resolveApiUrl('/imports/preview'), {
@@ -241,7 +231,7 @@ export const ExcelImportPage: React.FC = () => {
             setPreviewJob(data.job);
             setPreviewWarnings(data.warnings || []);
             setAvailableSheets(data.available_sheets || []);
-            setCommitOpId(genUuid());
+            setCommitOpId(generateUuid());
         } catch (err) {
             setBanner({
                 type: 'error',

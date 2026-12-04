@@ -170,6 +170,7 @@ export const InspectionHistory: React.FC = () => {
     const [rejectTarget, setRejectTarget] = useState<InspectionEditRequestRecord | null>(null);
     const [rejectNote, setRejectNote] = useState('');
     const [reviewBusyId, setReviewBusyId] = useState<number | null>(null);
+    const [modalError, setModalError] = useState<string | null>(null);
 
     const detailRef = useRef<HTMLDivElement>(null);
     const deleteRef = useRef<HTMLDivElement>(null);
@@ -186,12 +187,13 @@ export const InspectionHistory: React.FC = () => {
         Boolean(rejectTarget)
     );
 
-    const loadOptions = useCallback(async () => {
+    const loadOptions = useCallback(async (): Promise<IrqOptionsPayload | null> => {
         try {
             const res = await apiRequest<IrqOptionsPayload & { success: boolean }>('/irq/options');
             setOptions(res);
+            return res;
         } catch {
-            // ignore optional lookup errors here
+            return null;
         }
     }, []);
 
@@ -285,7 +287,14 @@ export const InspectionHistory: React.FC = () => {
         try {
             const res = await apiRequest<{ item: InspectionBatchDetail }>(`/inspections/${id}`);
             if (targetMode) {
-                if (!options) await loadOptions();
+                const loadedOptions = options || (await loadOptions());
+                if (!loadedOptions) {
+                    setBanner({
+                        type: 'error',
+                        text: 'Gagal memuat referensi master untuk form edit. Silakan coba lagi.',
+                    });
+                    return;
+                }
                 setEditModalState({ mode: targetMode, batch: res.item });
             } else {
                 setDetailModal(res.item);
@@ -303,11 +312,9 @@ export const InspectionHistory: React.FC = () => {
     const handleSoftDelete = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!deleteTarget || deleteBusy) return;
+        setModalError(null);
         if (deleteReason.trim().length < 5) {
-            setBanner({
-                type: 'error',
-                text: 'Alasan penghapusan wajib diisi minimal 5 karakter.',
-            });
+            setModalError('Alasan penghapusan wajib diisi minimal 5 karakter.');
             return;
         }
         setDeleteBusy(true);
@@ -322,12 +329,10 @@ export const InspectionHistory: React.FC = () => {
             });
             setDeleteTarget(null);
             setDeleteReason('');
+            setModalError(null);
             await Promise.all([fetchList(), fetchEditRequests()]);
         } catch (err) {
-            setBanner({
-                type: 'error',
-                text: err instanceof Error ? err.message : 'Gagal menghapus data inspeksi.',
-            });
+            setModalError(err instanceof Error ? err.message : 'Gagal menghapus data inspeksi.');
         } finally {
             setDeleteBusy(false);
         }
@@ -336,6 +341,7 @@ export const InspectionHistory: React.FC = () => {
     const handleRestore = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!restoreTarget || restoreBusy) return;
+        setModalError(null);
         setRestoreBusy(true);
         try {
             await apiRequest(`/inspections/${restoreTarget.id}/restore`, {
@@ -348,12 +354,10 @@ export const InspectionHistory: React.FC = () => {
             });
             setRestoreTarget(null);
             setRestoreNote('');
+            setModalError(null);
             await fetchList();
         } catch (err) {
-            setBanner({
-                type: 'error',
-                text: err instanceof Error ? err.message : 'Gagal memulihkan data inspeksi.',
-            });
+            setModalError(err instanceof Error ? err.message : 'Gagal memulihkan data inspeksi.');
         } finally {
             setRestoreBusy(false);
         }
@@ -388,11 +392,9 @@ export const InspectionHistory: React.FC = () => {
     const handleRejectRequest = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!rejectTarget || reviewBusyId !== null) return;
+        setModalError(null);
         if (rejectNote.trim().length < 5) {
-            setBanner({
-                type: 'error',
-                text: 'Catatan penolakan wajib diisi minimal 5 karakter.',
-            });
+            setModalError('Catatan penolakan wajib diisi minimal 5 karakter.');
             return;
         }
         setReviewBusyId(rejectTarget.id);
@@ -407,12 +409,10 @@ export const InspectionHistory: React.FC = () => {
             });
             setRejectTarget(null);
             setRejectNote('');
+            setModalError(null);
             await Promise.all([fetchEditRequests(), fetchList()]);
         } catch (err) {
-            setBanner({
-                type: 'error',
-                text: err instanceof Error ? err.message : 'Gagal menolak pengajuan.',
-            });
+            setModalError(err instanceof Error ? err.message : 'Gagal menolak pengajuan.');
         } finally {
             setReviewBusyId(null);
         }
@@ -829,6 +829,7 @@ export const InspectionHistory: React.FC = () => {
                                                             <button
                                                                 type="button"
                                                                 onClick={() => {
+                                                                    setModalError(null);
                                                                     setDeleteTarget(row);
                                                                     setDeleteReason('');
                                                                 }}
@@ -842,6 +843,7 @@ export const InspectionHistory: React.FC = () => {
                                                             <button
                                                                 type="button"
                                                                 onClick={() => {
+                                                                    setModalError(null);
                                                                     setRestoreTarget(row);
                                                                     setRestoreNote('');
                                                                 }}
@@ -991,6 +993,7 @@ export const InspectionHistory: React.FC = () => {
                                                         type="button"
                                                         disabled={reviewBusyId === reqItem.id}
                                                         onClick={() => {
+                                                            setModalError(null);
                                                             setRejectTarget(reqItem);
                                                             setRejectNote('');
                                                         }}
@@ -1303,6 +1306,15 @@ export const InspectionHistory: React.FC = () => {
                         <h3 className="text-base font-bold text-rose-600 dark:text-rose-400">
                             Hapus Data Inspeksi · {deleteTarget.receipt_code}
                         </h3>
+                        {modalError && (
+                            <div
+                                role="alert"
+                                className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 flex items-center gap-2"
+                            >
+                                <AlertCircle className="w-4 h-4 shrink-0" />
+                                <span>{modalError}</span>
+                            </div>
+                        )}
                         <p className="text-xs text-slate-600 dark:text-slate-300">
                             Penghapusan bersifat <strong>soft delete</strong>: data akan hilang dari riwayat reguler dan dashboard, tetapi tetap tercatat di audit log dan dapat dilihat atau dipulihkan oleh Super Admin.
                         </p>
@@ -1354,6 +1366,15 @@ export const InspectionHistory: React.FC = () => {
                         <h3 className="text-base font-bold text-indigo-600 dark:text-indigo-300">
                             Pulihkan Data Inspeksi · {restoreTarget.receipt_code}
                         </h3>
+                        {modalError && (
+                            <div
+                                role="alert"
+                                className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 flex items-center gap-2"
+                            >
+                                <AlertCircle className="w-4 h-4 shrink-0" />
+                                <span>{modalError}</span>
+                            </div>
+                        )}
                         <p className="text-xs text-slate-600 dark:text-slate-300">
                             Data akan kembali berstatus aktif dan muncul di riwayat & dashboard inspeksi.
                         </p>
@@ -1409,6 +1430,15 @@ export const InspectionHistory: React.FC = () => {
                         <h3 className="text-base font-bold text-rose-600 dark:text-rose-400">
                             Tolak Pengajuan · {rejectTarget.receipt_code || `#${rejectTarget.batch_id}`}
                         </h3>
+                        {modalError && (
+                            <div
+                                role="alert"
+                                className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 flex items-center gap-2"
+                            >
+                                <AlertCircle className="w-4 h-4 shrink-0" />
+                                <span>{modalError}</span>
+                            </div>
+                        )}
                         <p className="text-xs text-slate-600 dark:text-slate-300">
                             Data aktif saat ini akan dipertahankan. Catatan penolakan akan terlihat oleh Operator pemohon.
                         </p>

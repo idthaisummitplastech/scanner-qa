@@ -195,6 +195,11 @@ export const MasterData: React.FC = () => {
     useDialogFocus(syncModalRef, () => setSyncModal(null), saving, Boolean(syncModal));
     useDialogFocus(refModalRef, () => setRefModal(null), saving, Boolean(refModal));
 
+    const anyModalOpen = Boolean(partModal || ngModal || areaModal || syncModal || refModal);
+    useEffect(() => {
+        if (anyModalOpen) setError('');
+    }, [anyModalOpen]);
+
     const loadAreasAndRefs = useCallback(async () => {
         const [aRes, sRes, tRes, mRes] = await Promise.all([
             apiRequest<{ items: WorkingArea[] }>('/master/areas'),
@@ -1075,6 +1080,11 @@ export const MasterData: React.FC = () => {
                 <div ref={partModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-start justify-center overflow-y-auto">
                     <form onSubmit={savePart} className="w-full max-w-2xl rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4 my-4">
                         <h2 className="text-lg font-bold text-white">{partModal.id ? 'Edit Part Master' : 'Tambah Part Master'}</h2>
+                        {error && (
+                            <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
+                                {error}
+                            </div>
+                        )}
                         <div className="grid sm:grid-cols-2 gap-3">
                             <label className="text-xs space-y-1 text-slate-300">
                                 <span>Part Number *</span>
@@ -1170,6 +1180,11 @@ export const MasterData: React.FC = () => {
                 <div ref={ngModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center">
                     <form onSubmit={saveNgType} className="w-full max-w-md rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4">
                         <h2 className="text-lg font-bold text-white">{ngModal.id ? 'Edit Jenis NG' : 'Tambah Jenis NG'}</h2>
+                        {error && (
+                            <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
+                                {error}
+                            </div>
+                        )}
                         <label className="block text-xs space-y-1 text-slate-300">
                             <span>Nama Jenis NG *</span>
                             <input className={inputClass} required value={ngModal.name} onChange={(e) => setNgModal({ ...ngModal, name: e.target.value })} />
@@ -1208,6 +1223,11 @@ export const MasterData: React.FC = () => {
                 <div ref={areaModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center">
                     <form onSubmit={saveArea} className="w-full max-w-lg rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4">
                         <h2 className="text-lg font-bold text-white">{areaModal.id ? 'Edit Area Kerja' : 'Tambah Area Kerja'}</h2>
+                        {error && (
+                            <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
+                                {error}
+                            </div>
+                        )}
                         <div className="grid sm:grid-cols-2 gap-3">
                             <label className="text-xs space-y-1 text-slate-300">
                                 <span>Kode Area *</span>
@@ -1268,6 +1288,11 @@ export const MasterData: React.FC = () => {
                 <div ref={syncModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center">
                     <form onSubmit={runSyncAreaParts} className="w-full max-w-md rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4">
                         <h2 className="text-lg font-bold text-white">Tautkan Part ke {syncModal.area.name}</h2>
+                        {error && (
+                            <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
+                                {error}
+                            </div>
+                        )}
                         <label className="block text-xs space-y-1 text-slate-300">
                             <span>Dasar Pencocokan</span>
                             <select
@@ -1310,6 +1335,11 @@ export const MasterData: React.FC = () => {
                         <h2 className="text-lg font-bold text-white">
                             {refModal.id ? 'Edit Referensi' : 'Tambah Referensi'}
                         </h2>
+                        {error && (
+                            <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
+                                {error}
+                            </div>
+                        )}
                         <label className="block text-xs space-y-1 text-slate-300">
                             <span>Kode *</span>
                             <input className={inputClass} required value={refModal.code} onChange={(e) => setRefModal({ ...refModal, code: e.target.value.toUpperCase() })} />

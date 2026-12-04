@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, ShieldAlert, X, Copy, Check, Loader2 } from 'lucide-react';
 import { apiRequest } from '../utils/api';
+import { copyToClipboard } from '../utils/browser';
 import { useAuth } from '../context/AuthContext';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -49,10 +50,12 @@ export const MfaModal: React.FC<MfaModalProps> = ({ isOpen, onClose }) => {
 
   if (!isOpen || !user) return null;
 
-  const handleCopySecret = () => {
-    navigator.clipboard.writeText(secretKey);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  const handleCopySecret = async () => {
+    const ok = await copyToClipboard(secretKey);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    }
   };
 
   const handleEnableMfa = async (e: React.FormEvent) => {

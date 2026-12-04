@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileSpreadsheet, Download, Upload, RefreshCw, X } from 'lucide-react';
 import { ApiError, apiRequest, downloadAuthenticatedFile } from '../utils/api';
+import { generateUuid } from '../utils/browser';
 import { useAuth } from '../context/AuthContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 interface Preview {
@@ -109,7 +110,7 @@ export const UserImport: React.FC<{
                 setSelected(value.rows.filter(r => !r.errors.length).map(r => r.row));
                 setResult(null);
                 commitBody.current = null;
-                const id = crypto.randomUUID();
+                const id = generateUuid();
                 setOperation(id);
             }
         catch(e) {
@@ -123,7 +124,7 @@ export const UserImport: React.FC<{
     const commit = async () => {
         if(pending.current || (!commitBody.current && (!preview || !selected.length)))
             return; pending.current = true; setBusy(true); setError(''); try {
-                const id = operation || crypto.randomUUID();
+                const id = operation || generateUuid();
                 if(uncertain && await status(id))
                     return;
                 if(!commitBody.current)

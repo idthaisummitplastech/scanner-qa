@@ -9,6 +9,7 @@ import {
     X,
 } from 'lucide-react';
 import { ApiError, apiRequest } from '../utils/api';
+import { generateUuid } from '../utils/browser';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import {
     FieldErrorEntry,
@@ -17,13 +18,16 @@ import {
     IrqNgTypeOption,
     IrqOptionsPayload,
     PartSelectorField,
+    applyDefectRepairChange,
+    applyLineNgChange,
+    applyLineRepairChange,
     createBlankDefect,
     createBlankLine,
 } from '../pages/InspectionForm';
 
 export interface InspectionDefectDetail {
     id: number;
-    ng_type_id: number;
+    ng_type_id: number | null;
     ng_type_name: string;
     ng_qty: number;
     repair_ok_qty: number;
@@ -33,9 +37,9 @@ export interface InspectionDefectDetail {
 export interface InspectionLineDetail {
     id: number;
     line_order: number;
-    method_id: number;
+    method_id: number | null;
     method_name: string;
-    part_variant_id: number;
+    part_variant_id: number | null;
     part_number: string;
     part_name: string;
     model: string;
@@ -116,13 +120,6 @@ export interface InspectionBatchDetail {
     };
 }
 
-function genKey(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        return crypto.randomUUID();
-    }
-    return `k_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-}
-
 function toIntOrZero(val: string): number {
     return /^\d+$/.test(val.trim()) ? Number(val.trim()) : 0;
 }
@@ -143,11 +140,12 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
     onSaved,
 }) => {
     const dialogRef = useRef<HTMLDivElement>(null);
+    const formRef = useRef<HTMLFormElement>(null);
     const [saving, setSaving] = useState(false);
 
     useDialogFocus(dialogRef, onClose, saving, true);
 
-    const [operationId] = useState<string>(() => genKey());
+    const [operationId] = useState<string>(() => generateUuid());
     const [workingDate, setWorkingDate] = useState(batch.working_date);
     const [workingAreaId, setWorkingAreaId] = useState(String(batch.working_area_id));
     const [shiftId, setShiftId] = useState(String(batch.shift_id));
@@ -156,28 +154,30 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
     const [reason, setReason] = useState('');
     const [lines, setLines] = useState<FormLineDraft[]>(() =>
         batch.lines.map((l) => ({
-            localKey: genKey(),
-            method_id: String(l.method_id),
-            part_variant_id: l.part_variant_id,
-            part_snapshot: {
-                id: l.part_variant_id,
-                part_number: l.part_number,
-                check_area_code: '',
-                material_description: l.part_name,
-                model: l.model,
-                product_type: l.product_type,
-                manufactured_by: l.manufactured_by,
-                customer: l.customer,
-                unique_code: '',
-            },
+            localKey: generateUuid(),
+            method_id: l.method_id ? String(l.method_id) : '',
+            part_variant_id: l.part_variant_id ?? null,
+            part_snapshot: l.part_variant_id
+                ? {
+                      id: l.part_variant_id,
+                      part_number: l.part_number,
+                      check_area_code: '',
+                      material_description: l.part_name,
+                      model: l.model,
+                      product_type: l.product_type,
+                      manufactured_by: l.manufactured_by,
+                      customer: l.customer,
+                      unique_code: '',
+                  }
+                : null,
             total_ok: String(l.total_ok),
             total_ng: String(l.total_ng),
             total_instant_repair: String(l.total_instant_repair),
             remarks: l.remarks || '',
             defects: l.defects.map(
                 (d): FormDefectDraft => ({
-                    localKey: genKey(),
-                    ng_type_id: String(d.ng_type_id),
+                    localKey: generateUuid(),
+                    ng_type_id: d.ng_type_id ? String(d.ng_type_id) : '',
                     ng_qty: String(d.ng_qty),
                     repair_ok_qty: String(d.repair_ok_qty),
                     specified_ng_part: d.specified_ng_part || '',
@@ -228,6 +228,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                 },
             ]);
             setErrorBanner('Alasan pengajuan edit wajib diisi minimal 5 karakter.');
+            formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
             return;
         }
 
@@ -242,18 +243,24 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                 part_variant_id: line.part_variant_id,
                 total_ok: /^\d+$/.test(line.total_ok.trim()) ? Number(line.total_ok) : -1,
                 total_ng: /^\d+$/.test(line.total_ng.trim()) ? Number(line.total_ng) : -1,
-                total_instant_repair: /^\d+$/.test(line.total_instant_repair.trim())
-                    ? Number(line.total_instant_repair)
-                    : -1,
+                total_instant_repair:
+                    line.total_instant_repair.trim() === ''
+                        ? 0
+                        : /^\d+$/.test(line.total_instant_repair.trim())
+                          ? Number(line.total_instant_repair)
+                          : -1,
                 remarks: line.remarks.trim(),
                 defects:
-                    Number(line.total_ng) > 0
+                    toIntOrZero(line.total_ng) > 0
                         ? line.defects.map((d) => ({
                               ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
                               ng_qty: /^\d+$/.test(d.ng_qty.trim()) ? Number(d.ng_qty) : -1,
-                              repair_ok_qty: /^\d+$/.test(d.repair_ok_qty.trim())
-                                  ? Number(d.repair_ok_qty)
-                                  : -1,
+                              repair_ok_qty:
+                                  d.repair_ok_qty.trim() === ''
+                                      ? 0
+                                      : /^\d+$/.test(d.repair_ok_qty.trim())
+                                        ? Number(d.repair_ok_qty)
+                                        : -1,
                               specified_ng_part: d.specified_ng_part.trim(),
                           }))
                         : [],
@@ -291,6 +298,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
             } else {
                 setErrorBanner(err instanceof Error ? err.message : 'Gagal memproses perubahan.');
             }
+            formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
         } finally {
             setSaving(false);
         }
@@ -333,6 +341,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                 </div>
 
                 <form
+                    ref={formRef}
                     onSubmit={(e) => void handleSubmit(e)}
                     className="flex-1 overflow-y-auto p-5 space-y-5"
                 >
@@ -385,8 +394,17 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                 type="date"
                                 value={workingDate}
                                 onChange={(e) => setWorkingDate(e.target.value)}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
+                                    getHeaderError('working_date')
+                                        ? 'border-rose-500'
+                                        : 'border-slate-300 dark:border-slate-700'
+                                }`}
                             />
+                            {getHeaderError('working_date') && (
+                                <p className="text-[11px] text-rose-500">
+                                    {getHeaderError('working_date')}
+                                </p>
+                            )}
                         </div>
                         <div className="space-y-1">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -404,14 +422,24 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                         }))
                                     );
                                 }}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
+                                    getHeaderError('working_area_id')
+                                        ? 'border-rose-500'
+                                        : 'border-slate-300 dark:border-slate-700'
+                                }`}
                             >
+                                <option value="">-- Pilih Area --</option>
                                 {options.working_areas.map((a) => (
                                     <option key={a.id} value={a.id}>
                                         {a.name}
                                     </option>
                                 ))}
                             </select>
+                            {getHeaderError('working_area_id') && (
+                                <p className="text-[11px] text-rose-500">
+                                    {getHeaderError('working_area_id')}
+                                </p>
+                            )}
                         </div>
                         <div className="space-y-1">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -420,14 +448,24 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                             <select
                                 value={shiftId}
                                 onChange={(e) => setShiftId(e.target.value)}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
+                                    getHeaderError('shift_id')
+                                        ? 'border-rose-500'
+                                        : 'border-slate-300 dark:border-slate-700'
+                                }`}
                             >
+                                <option value="">-- Pilih Shift --</option>
                                 {options.shifts.map((s) => (
                                     <option key={s.id} value={s.id}>
                                         {s.name}
                                     </option>
                                 ))}
                             </select>
+                            {getHeaderError('shift_id') && (
+                                <p className="text-[11px] text-rose-500">
+                                    {getHeaderError('shift_id')}
+                                </p>
+                            )}
                         </div>
                         <div className="space-y-1">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -436,14 +474,24 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                             <select
                                 value={inspectionTypeId}
                                 onChange={(e) => setInspectionTypeId(e.target.value)}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
+                                    getHeaderError('inspection_type_id')
+                                        ? 'border-rose-500'
+                                        : 'border-slate-300 dark:border-slate-700'
+                                }`}
                             >
+                                <option value="">-- Pilih Jenis --</option>
                                 {options.inspection_types.map((t) => (
                                     <option key={t.id} value={t.id}>
                                         {t.name}
                                     </option>
                                 ))}
                             </select>
+                            {getHeaderError('inspection_type_id') && (
+                                <p className="text-[11px] text-rose-500">
+                                    {getHeaderError('inspection_type_id')}
+                                </p>
+                            )}
                         </div>
                     </div>
 
@@ -491,6 +539,12 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                 0
                             );
                             const balanced = ngNum === 0 ? line.defects.length === 0 : sumNg === ngNum && sumRep === repairNum;
+                            const usedNgIds = new Set(
+                                line.defects.map((d) => d.ng_type_id).filter(Boolean)
+                            );
+                            const lineDefectsError = getLineError(lineIndex, 'defects');
+                            const showDefects =
+                                ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0);
 
                             return (
                                 <div
@@ -547,14 +601,24 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                         method_id: e.target.value,
                                                     }))
                                                 }
-                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
+                                                    getLineError(lineIndex, 'method_id')
+                                                        ? 'border-rose-500'
+                                                        : 'border-slate-300 dark:border-slate-700'
+                                                }`}
                                             >
+                                                <option value="">-- Pilih Metode --</option>
                                                 {options.methods.map((m) => (
                                                     <option key={m.id} value={m.id}>
                                                         {m.name}
                                                     </option>
                                                 ))}
                                             </select>
+                                            {getLineError(lineIndex, 'method_id') && (
+                                                <p className="text-[11px] text-rose-500">
+                                                    {getLineError(lineIndex, 'method_id')}
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
 
@@ -573,8 +637,17 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                         total_ok: e.target.value,
                                                     }))
                                                 }
-                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
+                                                    getLineError(lineIndex, 'total_ok')
+                                                        ? 'border-rose-500'
+                                                        : 'border-slate-300 dark:border-slate-700'
+                                                }`}
                                             />
+                                            {getLineError(lineIndex, 'total_ok') && (
+                                                <p className="text-[11px] text-rose-500">
+                                                    {getLineError(lineIndex, 'total_ok')}
+                                                </p>
+                                            )}
                                         </div>
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -586,20 +659,21 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                 value={line.total_ng}
                                                 onChange={(e) => {
                                                     const nextVal = e.target.value;
-                                                    const n = toIntOrZero(nextVal);
-                                                    updateLine(lineIndex, (prev) => ({
-                                                        ...prev,
-                                                        total_ng: nextVal,
-                                                        defects:
-                                                            n > 0 && prev.defects.length === 0
-                                                                ? [createBlankDefect()]
-                                                                : n === 0
-                                                                  ? []
-                                                                  : prev.defects,
-                                                    }));
+                                                    updateLine(lineIndex, (prev) =>
+                                                        applyLineNgChange(prev, nextVal)
+                                                    );
                                                 }}
-                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
+                                                    getLineError(lineIndex, 'total_ng')
+                                                        ? 'border-rose-500'
+                                                        : 'border-slate-300 dark:border-slate-700'
+                                                }`}
                                             />
+                                            {getLineError(lineIndex, 'total_ng') && (
+                                                <p className="text-[11px] text-rose-500">
+                                                    {getLineError(lineIndex, 'total_ng')}
+                                                </p>
+                                            )}
                                         </div>
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -610,13 +684,21 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                 min={0}
                                                 value={line.total_instant_repair}
                                                 onChange={(e) =>
-                                                    updateLine(lineIndex, (prev) => ({
-                                                        ...prev,
-                                                        total_instant_repair: e.target.value,
-                                                    }))
+                                                    updateLine(lineIndex, (prev) =>
+                                                        applyLineRepairChange(prev, e.target.value)
+                                                    )
                                                 }
-                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
+                                                    getLineError(lineIndex, 'total_instant_repair')
+                                                        ? 'border-rose-500'
+                                                        : 'border-slate-300 dark:border-slate-700'
+                                                }`}
                                             />
+                                            {getLineError(lineIndex, 'total_instant_repair') && (
+                                                <p className="text-[11px] text-rose-500">
+                                                    {getLineError(lineIndex, 'total_instant_repair')}
+                                                </p>
+                                            )}
                                         </div>
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -637,8 +719,8 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                         </div>
                                     </div>
 
-                                    {ngNum > 0 && (
-                                        <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3">
+                                    {showDefects && (
+                                        <div className="space-y-2.5 border-t border-slate-200 dark:border-slate-800 pt-3">
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <span
                                                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -656,7 +738,12 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                     onClick={() =>
                                                         updateLine(lineIndex, (prev) => ({
                                                             ...prev,
-                                                            defects: [...prev.defects, createBlankDefect()],
+                                                            defects: [
+                                                                ...prev.defects,
+                                                                createBlankDefect(
+                                                                    String(Math.max(1, ngNum - sumNg))
+                                                                ),
+                                                            ],
                                                         }))
                                                     }
                                                     className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 px-2 py-1 text-[11px] font-medium text-teal-600 dark:text-teal-300"
@@ -664,12 +751,20 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                     <Plus className="w-3 h-3" /> Tambah Jenis NG
                                                 </button>
                                             </div>
+                                            {lineDefectsError && (
+                                                <p className="text-[11px] text-rose-500">
+                                                    {lineDefectsError}
+                                                </p>
+                                            )}
                                             {line.defects.map((def, dIdx) => (
                                                 <div
                                                     key={def.localKey}
-                                                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                                                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start"
                                                 >
-                                                    <div className="sm:col-span-5">
+                                                    <div className="sm:col-span-5 space-y-1">
+                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                            Jenis NG <span className="text-rose-500">*</span>
+                                                        </label>
                                                         <select
                                                             value={def.ng_type_id}
                                                             onChange={(e) =>
@@ -682,21 +777,40 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                                     ),
                                                                 }))
                                                             }
-                                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 ${
+                                                                getLineError(lineIndex, 'ng_type_id', dIdx)
+                                                                    ? 'border-rose-500'
+                                                                    : 'border-slate-300 dark:border-slate-700'
+                                                            }`}
                                                         >
-                                                            <option value="">-- Jenis NG --</option>
+                                                            <option value="">-- Pilih Jenis NG --</option>
                                                             {groupedNgTypes.map(([g, list]) => (
                                                                 <optgroup key={g} label={g}>
                                                                     {list.map((ng) => (
-                                                                        <option key={ng.id} value={ng.id}>
+                                                                        <option
+                                                                            key={ng.id}
+                                                                            value={ng.id}
+                                                                            disabled={
+                                                                                usedNgIds.has(String(ng.id)) &&
+                                                                                def.ng_type_id !== String(ng.id)
+                                                                            }
+                                                                        >
                                                                             {ng.name}
                                                                         </option>
                                                                     ))}
                                                                 </optgroup>
                                                             ))}
                                                         </select>
+                                                        {getLineError(lineIndex, 'ng_type_id', dIdx) && (
+                                                            <p className="text-[11px] text-rose-500">
+                                                                {getLineError(lineIndex, 'ng_type_id', dIdx)}
+                                                            </p>
+                                                        )}
                                                     </div>
-                                                    <div className="sm:col-span-2">
+                                                    <div className="sm:col-span-2 space-y-1">
+                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                            Qty NG <span className="text-rose-500">*</span>
+                                                        </label>
                                                         <input
                                                             type="number"
                                                             min={1}
@@ -712,32 +826,52 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                                 }))
                                                             }
                                                             placeholder="Qty NG"
-                                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
+                                                                getLineError(lineIndex, 'ng_qty', dIdx)
+                                                                    ? 'border-rose-500'
+                                                                    : 'border-slate-300 dark:border-slate-700'
+                                                            }`}
                                                         />
+                                                        {getLineError(lineIndex, 'ng_qty', dIdx) && (
+                                                            <p className="text-[11px] text-rose-500">
+                                                                {getLineError(lineIndex, 'ng_qty', dIdx)}
+                                                            </p>
+                                                        )}
                                                     </div>
-                                                    <div className="sm:col-span-2">
+                                                    <div className="sm:col-span-2 space-y-1">
+                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                            Repair OK
+                                                        </label>
                                                         <input
                                                             type="number"
                                                             min={0}
                                                             value={def.repair_ok_qty}
                                                             onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? {
-                                                                                  ...item,
-                                                                                  repair_ok_qty: e.target.value,
-                                                                              }
-                                                                            : item
-                                                                    ),
-                                                                }))
+                                                                updateLine(lineIndex, (prev) =>
+                                                                    applyDefectRepairChange(
+                                                                        prev,
+                                                                        dIdx,
+                                                                        e.target.value
+                                                                    )
+                                                                )
                                                             }
                                                             placeholder="Repair OK"
-                                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
+                                                                getLineError(lineIndex, 'repair_ok_qty', dIdx)
+                                                                    ? 'border-rose-500'
+                                                                    : 'border-slate-300 dark:border-slate-700'
+                                                            }`}
                                                         />
+                                                        {getLineError(lineIndex, 'repair_ok_qty', dIdx) && (
+                                                            <p className="text-[11px] text-rose-500">
+                                                                {getLineError(lineIndex, 'repair_ok_qty', dIdx)}
+                                                            </p>
+                                                        )}
                                                     </div>
-                                                    <div className="sm:col-span-2">
+                                                    <div className="sm:col-span-2 space-y-1">
+                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                            Area NG
+                                                        </label>
                                                         <input
                                                             type="text"
                                                             maxLength={200}
@@ -755,19 +889,31 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                                     ),
                                                                 }))
                                                             }
-                                                            placeholder="Area NG"
+                                                            placeholder="Sisi / area NG"
                                                             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                                                         />
                                                     </div>
-                                                    <div className="sm:col-span-1 flex justify-end">
+                                                    <div className="sm:col-span-1 flex sm:justify-end sm:pt-5">
                                                         <button
                                                             type="button"
                                                             disabled={line.defects.length <= 1}
                                                             onClick={() =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.filter((_, j) => j !== dIdx),
-                                                                }))
+                                                                updateLine(lineIndex, (prev) => {
+                                                                    const remaining = prev.defects.filter(
+                                                                        (_, j) => j !== dIdx
+                                                                    );
+                                                                    const sumRepair = remaining.reduce(
+                                                                        (s, d) =>
+                                                                            s + toIntOrZero(d.repair_ok_qty),
+                                                                        0
+                                                                    );
+                                                                    return {
+                                                                        ...prev,
+                                                                        total_instant_repair:
+                                                                            String(sumRepair),
+                                                                        defects: remaining,
+                                                                    };
+                                                                })
                                                             }
                                                             className="p-1 text-slate-400 hover:text-rose-500 disabled:opacity-30"
                                                         >

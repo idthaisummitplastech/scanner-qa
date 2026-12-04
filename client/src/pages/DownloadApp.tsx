@@ -14,6 +14,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { apiRequest, formatBytes, resolveApiUrl } from '../utils/api';
+import { copyToClipboard } from '../utils/browser';
 
 interface ApkRelease {
   filename: string;
@@ -81,12 +82,10 @@ export const DownloadApp: React.FC = () => {
   }, []);
 
   const copyText = async (text: string, key: 'link' | 'sha') => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyToClipboard(text);
+    if (ok) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
-    } catch {
-      // Fallback ignored if clipboard denied on HTTP
     }
   };
 

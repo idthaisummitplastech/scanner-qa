@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileSpreadsheet, Download, Upload, RefreshCw, X } from 'lucide-react';
 import { ApiError, apiRequest, downloadAuthenticatedFile } from '../utils/api';
+import { generateUuid } from '../utils/browser';
 import { useAuth } from '../context/AuthContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 
@@ -171,7 +172,7 @@ export const MasterImportModal: React.FC<{
             setSelected(data.rows.filter((r) => r.errors.length === 0).map((r) => r.row));
             setResult(null);
             commitBody.current = null;
-            setOperation(crypto.randomUUID());
+            setOperation(generateUuid());
         } catch (e: unknown) {
             setError(e instanceof Error ? e.message : String(e));
         } finally {
@@ -186,7 +187,7 @@ export const MasterImportModal: React.FC<{
         setBusy(true);
         setError('');
         try {
-            const id = operation || crypto.randomUUID();
+            const id = operation || generateUuid();
             if (uncertain && (await checkStatus(id))) return;
             if (!commitBody.current) {
                 commitBody.current = JSON.stringify({

@@ -18,6 +18,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiRequest } from '../utils/api';
+import { generateUuid } from '../utils/browser';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 
 export interface IrqWorkingAreaOption {
@@ -106,17 +107,6 @@ export interface FieldErrorEntry {
     defectIndex?: number;
 }
 
-function generateUuid(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        return crypto.randomUUID();
-    }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === 'x' ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-    });
-}
-
 function getJakartaTodayIso(): string {
     return new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Jakarta',
@@ -140,12 +130,12 @@ export function createBlankLine(defaultMethodId = ''): FormLineDraft {
     };
 }
 
-export function createBlankDefect(): FormDefectDraft {
+export function createBlankDefect(ngQty = '1', repairOkQty = '0'): FormDefectDraft {
     return {
         localKey: generateUuid(),
         ng_type_id: '',
-        ng_qty: '1',
-        repair_ok_qty: '0',
+        ng_qty: ngQty,
+        repair_ok_qty: repairOkQty,
         specified_ng_part: '',
     };
 }
@@ -157,6 +147,91 @@ function toIntOrZero(val: string): number {
 
 function isStrictIntText(val: string): boolean {
     return /^\d+$/.test(val.trim());
+}
+
+export function applyLineNgChange(prev: FormLineDraft, nextVal: string): FormLineDraft {
+    const trimmed = nextVal.trim();
+    if (trimmed === '') {
+        return { ...prev, total_ng: nextVal };
+    }
+    if (!/^\d+$/.test(trimmed)) {
+        return { ...prev, total_ng: nextVal };
+    }
+    const n = Number(trimmed);
+    if (n === 0) {
+        return {
+            ...prev,
+            total_ng: nextVal,
+            total_instant_repair: '0',
+            defects: [],
+        };
+    }
+    const prevRepair = toIntOrZero(prev.total_instant_repair);
+    const clampedRepair = Math.min(prevRepair, n);
+    const nextRepairStr =
+        prevRepair > n ? String(clampedRepair) : prev.total_instant_repair;
+    if (prev.defects.length === 0) {
+        return {
+            ...prev,
+            total_ng: nextVal,
+            total_instant_repair: nextRepairStr,
+            defects: [createBlankDefect(String(n), String(clampedRepair))],
+        };
+    }
+    if (prev.defects.length === 1) {
+        return {
+            ...prev,
+            total_ng: nextVal,
+            total_instant_repair: nextRepairStr,
+            defects: [
+                {
+                    ...prev.defects[0],
+                    ng_qty: String(n),
+                    repair_ok_qty: String(clampedRepair),
+                },
+            ],
+        };
+    }
+    return {
+        ...prev,
+        total_ng: nextVal,
+        total_instant_repair: nextRepairStr,
+    };
+}
+
+export function applyLineRepairChange(prev: FormLineDraft, nextVal: string): FormLineDraft {
+    const trimmed = nextVal.trim();
+    if (trimmed === '' || !/^\d+$/.test(trimmed)) {
+        return { ...prev, total_instant_repair: nextVal };
+    }
+    if (prev.defects.length === 1) {
+        return {
+            ...prev,
+            total_instant_repair: nextVal,
+            defects: [{ ...prev.defects[0], repair_ok_qty: trimmed }],
+        };
+    }
+    return { ...prev, total_instant_repair: nextVal };
+}
+
+export function applyDefectRepairChange(
+    prev: FormLineDraft,
+    defectIndex: number,
+    nextVal: string
+): FormLineDraft {
+    const nextDefects = prev.defects.map((item, j) =>
+        j === defectIndex ? { ...item, repair_ok_qty: nextVal } : item
+    );
+    const trimmed = nextVal.trim();
+    if (trimmed === '' || /^\d+$/.test(trimmed)) {
+        const sumRepair = nextDefects.reduce((s, d) => s + toIntOrZero(d.repair_ok_qty), 0);
+        return {
+            ...prev,
+            total_instant_repair: String(sumRepair),
+            defects: nextDefects,
+        };
+    }
+    return { ...prev, defects: nextDefects };
 }
 
 interface PartSelectorProps {
@@ -512,12 +587,6 @@ export const InspectionForm: React.FC = () => {
     const [receipt, setReceipt] = useState<ReceiptState | null>(null);
 
     const receiptModalRef = useRef<HTMLDivElement>(null);
-    useDialogFocus(
-        receiptModalRef,
-        () => setReceipt(null),
-        false,
-        Boolean(receipt)
-    );
 
     const draftKey = user ? `qgate_inspection_draft_v1_${user.id}` : null;
 
@@ -675,6 +744,16 @@ export const InspectionForm: React.FC = () => {
         if (draftKey) localStorage.removeItem(draftKey);
     };
 
+    useDialogFocus(
+        receiptModalRef,
+        () => {
+            setReceipt(null);
+            clearDraft(true);
+        },
+        false,
+        Boolean(receipt)
+    );
+
     const headerErrors = useMemo(() => {
         const map = new Map<string, string>();
         for (const err of fieldErrors) {
@@ -793,7 +872,7 @@ export const InspectionForm: React.FC = () => {
                     message: 'Total NG harus bilangan bulat >= 0.',
                 });
             }
-            if (!isStrictIntText(line.total_instant_repair)) {
+            if (line.total_instant_repair.trim() !== '' && !isStrictIntText(line.total_instant_repair)) {
                 clientErrors.push({
                     field: 'total_instant_repair',
                     lineIndex: idx,
@@ -820,16 +899,22 @@ export const InspectionForm: React.FC = () => {
                 part_variant_id: line.part_variant_id,
                 total_ok: Number(line.total_ok),
                 total_ng: Number(line.total_ng),
-                total_instant_repair: Number(line.total_instant_repair),
+                total_instant_repair:
+                    line.total_instant_repair.trim() === ''
+                        ? 0
+                        : Number(line.total_instant_repair),
                 remarks: line.remarks.trim(),
                 defects:
                     Number(line.total_ng) > 0
                         ? line.defects.map((d) => ({
                               ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
                               ng_qty: isStrictIntText(d.ng_qty) ? Number(d.ng_qty) : -1,
-                              repair_ok_qty: isStrictIntText(d.repair_ok_qty)
-                                  ? Number(d.repair_ok_qty)
-                                  : -1,
+                              repair_ok_qty:
+                                  d.repair_ok_qty.trim() === ''
+                                      ? 0
+                                      : isStrictIntText(d.repair_ok_qty)
+                                        ? Number(d.repair_ok_qty)
+                                        : -1,
                               specified_ng_part: d.specified_ng_part.trim(),
                           }))
                         : [],
@@ -1303,17 +1388,9 @@ export const InspectionForm: React.FC = () => {
                                             value={line.total_ng}
                                             onChange={(e) => {
                                                 const nextVal = e.target.value;
-                                                const parsed = toIntOrZero(nextVal);
-                                                updateLine(lineIndex, (prev) => ({
-                                                    ...prev,
-                                                    total_ng: nextVal,
-                                                    defects:
-                                                        parsed > 0 && prev.defects.length === 0
-                                                            ? [createBlankDefect()]
-                                                            : parsed === 0
-                                                              ? []
-                                                              : prev.defects,
-                                                }));
+                                                updateLine(lineIndex, (prev) =>
+                                                    applyLineNgChange(prev, nextVal)
+                                                );
                                             }}
                                             className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
                                                 getLineError(lineIndex, 'total_ng')
@@ -1338,10 +1415,9 @@ export const InspectionForm: React.FC = () => {
                                             step={1}
                                             value={line.total_instant_repair}
                                             onChange={(e) =>
-                                                updateLine(lineIndex, (prev) => ({
-                                                    ...prev,
-                                                    total_instant_repair: e.target.value,
-                                                }))
+                                                updateLine(lineIndex, (prev) =>
+                                                    applyLineRepairChange(prev, e.target.value)
+                                                )
                                             }
                                             className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
                                                 getLineError(lineIndex, 'total_instant_repair')
@@ -1377,7 +1453,7 @@ export const InspectionForm: React.FC = () => {
                                 </div>
 
                                 {/* Detail NG Block */}
-                                {ngNum > 0 && (
+                                {(ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0)) && (
                                     <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-900/50 p-4 space-y-3">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="flex flex-wrap items-center gap-2">
@@ -1407,7 +1483,12 @@ export const InspectionForm: React.FC = () => {
                                                 onClick={() =>
                                                     updateLine(lineIndex, (prev) => ({
                                                         ...prev,
-                                                        defects: [...prev.defects, createBlankDefect()],
+                                                        defects: [
+                                                            ...prev.defects,
+                                                            createBlankDefect(
+                                                                String(Math.max(1, ngNum - sumDefNg))
+                                                            ),
+                                                        ],
                                                     }))
                                                 }
                                                 className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30 transition-colors"
@@ -1517,17 +1598,13 @@ export const InspectionForm: React.FC = () => {
                                                             step={1}
                                                             value={def.repair_ok_qty}
                                                             onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? {
-                                                                                  ...item,
-                                                                                  repair_ok_qty: e.target.value,
-                                                                              }
-                                                                            : item
-                                                                    ),
-                                                                }))
+                                                                updateLine(lineIndex, (prev) =>
+                                                                    applyDefectRepairChange(
+                                                                        prev,
+                                                                        dIdx,
+                                                                        e.target.value
+                                                                    )
+                                                                )
                                                             }
                                                             className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
                                                                 getLineError(lineIndex, 'repair_ok_qty', dIdx)
@@ -1573,10 +1650,22 @@ export const InspectionForm: React.FC = () => {
                                                             type="button"
                                                             disabled={line.defects.length <= 1}
                                                             onClick={() =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.filter((_, j) => j !== dIdx),
-                                                                }))
+                                                                updateLine(lineIndex, (prev) => {
+                                                                    const remaining = prev.defects.filter(
+                                                                        (_, j) => j !== dIdx
+                                                                    );
+                                                                    const sumRepair = remaining.reduce(
+                                                                        (s, d) =>
+                                                                            s + toIntOrZero(d.repair_ok_qty),
+                                                                        0
+                                                                    );
+                                                                    return {
+                                                                        ...prev,
+                                                                        total_instant_repair:
+                                                                            String(sumRepair),
+                                                                        defects: remaining,
+                                                                    };
+                                                                })
                                                             }
                                                             title="Hapus jenis NG"
                                                             className="rounded-lg p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-30 transition-colors"
