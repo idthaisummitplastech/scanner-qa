@@ -1,8 +1,92 @@
+import type { PoolClient } from "pg";
 import { Pool } from "pg";
 import bcrypt from "bcryptjs";
 import path from "path";
 import fs from "fs";
 import { DATABASE_URL } from "./config";
+
+interface ColumnSpec {
+  name: string;
+  definition: string;
+}
+
+interface IndexSpec {
+  name: string;
+  sql: string;
+}
+
+/** Create a base table only when it does not already exist in the active schema. */
+async function ensureTableExists(
+  client: PoolClient,
+  tableName: string,
+  createSql: string,
+): Promise<void> {
+  const res = await client.query<{ tbl: string | null }>(
+    `SELECT to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)) AS tbl`,
+    [tableName],
+  );
+  if (!res.rows[0]?.tbl) {
+    await client.query(createSql);
+  }
+}
+
+/** Add only missing columns so non-owner roles do not trigger no-op ALTER TABLE DDL. */
+async function ensureColumns(
+  client: PoolClient,
+  tableName: string,
+  columns: ColumnSpec[],
+): Promise<void> {
+  const res = await client.query<{ column_name: string }>(
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = $1`,
+    [tableName],
+  );
+  const existing = new Set(res.rows.map((r) => r.column_name));
+  for (const col of columns) {
+    if (!existing.has(col.name)) {
+      await client.query(
+        `ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ${col.name} ${col.definition}`,
+      );
+    }
+  }
+}
+
+/** Create an index only if it is absent from pg_indexes in the active schema. */
+async function ensureIndex(
+  client: PoolClient,
+  indexName: string,
+  createSql: string,
+): Promise<void> {
+  const res = await client.query(
+    `SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1`,
+    [indexName],
+  );
+  if (res.rowCount === 0) {
+    await client.query(createSql);
+  }
+}
+
+/** Drop a legacy constraint only when it still exists on the table. */
+async function dropConstraintIfExists(
+  client: PoolClient,
+  tableName: string,
+  constraintName: string,
+): Promise<void> {
+  const res = await client.query(
+    `SELECT 1
+     FROM pg_constraint c
+     JOIN pg_class t ON t.oid = c.conrelid
+     JOIN pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = current_schema() AND t.relname = $1 AND c.conname = $2`,
+    [tableName, constraintName],
+  );
+  if ((res.rowCount ?? 0) > 0) {
+    await client.query(
+      `ALTER TABLE ${tableName} DROP CONSTRAINT IF EXISTS ${constraintName}`,
+    );
+  }
+}
 
 export const pool = new Pool({
   connectionString: DATABASE_URL,
@@ -23,13 +107,23 @@ if (!fs.existsSync(UPLOAD_DIR)) {
 
 export async function initDb(databasePool: Pool = pool) {
   const client = await databasePool.connect();
+  let dbName = "unknown";
+  let dbUser = "unknown";
   try {
-    console.log("Connecting to PostgreSQL database: system_qgate...");
+    const meta = await client.query<{ db_name: string; db_user: string }>(
+      "SELECT current_database() AS db_name, current_user AS db_user",
+    );
+    dbName = meta.rows[0]?.db_name || dbName;
+    dbUser = meta.rows[0]?.db_user || dbUser;
+    console.log(`Connecting to PostgreSQL database: ${dbName} (user: ${dbUser})...`);
 
     await client.query("BEGIN");
 
     // 1. Computers / Workstations table
-    await client.query(`
+    await ensureTableExists(
+      client,
+      "computers",
+      `
       CREATE TABLE IF NOT EXISTS computers (
         computer_code VARCHAR(50) PRIMARY KEY,
         name VARCHAR(100) NOT NULL,
@@ -40,10 +134,14 @@ export async function initDb(databasePool: Pool = pool) {
         created_at TIMESTAMPTZ DEFAULT NOW(),
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
-    `);
+      `,
+    );
 
     // 2. Users table with MFA, Employee ID, and Assigned Workstation
-    await client.query(`
+    await ensureTableExists(
+      client,
+      "users",
+      `
       CREATE TABLE IF NOT EXISTS users (
         id SERIAL PRIMARY KEY,
         username VARCHAR(50) UNIQUE NOT NULL,
@@ -60,19 +158,31 @@ export async function initDb(databasePool: Pool = pool) {
         created_at TIMESTAMPTZ DEFAULT NOW(),
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
-    `);
+      `,
+    );
 
     // Migrations for existing deployments
-    await client.query(`
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_id VARCHAR(50);
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS assigned_computer_code VARCHAR(50) REFERENCES computers(computer_code) ON UPDATE CASCADE ON DELETE SET NULL;
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS plant VARCHAR(20) DEFAULT 'KIIC';
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_employee_id ON users(employee_id) WHERE employee_id IS NOT NULL;
-    `);
+    await ensureColumns(client, "users", [
+      { name: "employee_id", definition: "VARCHAR(50)" },
+      {
+        name: "assigned_computer_code",
+        definition:
+          "VARCHAR(50) REFERENCES computers(computer_code) ON UPDATE CASCADE ON DELETE SET NULL",
+      },
+      { name: "plant", definition: "VARCHAR(20) DEFAULT 'KIIC'" },
+      { name: "must_change_password", definition: "BOOLEAN NOT NULL DEFAULT false" },
+    ]);
+    await ensureIndex(
+      client,
+      "idx_users_employee_id",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_employee_id ON users(employee_id) WHERE employee_id IS NOT NULL",
+    );
 
     // 3. Barcode Folders table
-    await client.query(`
+    await ensureTableExists(
+      client,
+      "barcode_folders",
+      `
       CREATE TABLE IF NOT EXISTS barcode_folders (
         id SERIAL PRIMARY KEY,
         barcode VARCHAR(100) NOT NULL,
@@ -84,24 +194,29 @@ export async function initDb(databasePool: Pool = pool) {
         created_at TIMESTAMPTZ DEFAULT NOW(),
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
-    `);
+      `,
+    );
 
     // Migrations for barcode_folders plant separation
-    await client.query(`
-      ALTER TABLE barcode_folders ADD COLUMN IF NOT EXISTS plant VARCHAR(20) DEFAULT 'KIIC';
-      DO $$
-      BEGIN
-        IF EXISTS (
-          SELECT 1 FROM pg_constraint WHERE conname = 'barcode_folders_barcode_key'
-        ) THEN
-          ALTER TABLE barcode_folders DROP CONSTRAINT barcode_folders_barcode_key;
-        END IF;
-      END $$;
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_barcode_folders_plant_barcode ON barcode_folders(plant, barcode);
-    `);
+    await ensureColumns(client, "barcode_folders", [
+      { name: "plant", definition: "VARCHAR(20) DEFAULT 'KIIC'" },
+    ]);
+    await dropConstraintIfExists(
+      client,
+      "barcode_folders",
+      "barcode_folders_barcode_key",
+    );
+    await ensureIndex(
+      client,
+      "idx_barcode_folders_plant_barcode",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_barcode_folders_plant_barcode ON barcode_folders(plant, barcode)",
+    );
 
     // 4. Folder Videos table
-    await client.query(`
+    await ensureTableExists(
+      client,
+      "folder_videos",
+      `
       CREATE TABLE IF NOT EXISTS folder_videos (
         id SERIAL PRIMARY KEY,
         folder_id INTEGER REFERENCES barcode_folders(id) ON DELETE CASCADE,
@@ -115,17 +230,21 @@ export async function initDb(databasePool: Pool = pool) {
         sort_order INTEGER DEFAULT 0,
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
-    `);
+      `,
+    );
 
     // Migration: add media_type, display_duration_seconds, sort_order for existing deployments
-    await client.query(`
-      ALTER TABLE folder_videos ADD COLUMN IF NOT EXISTS media_type VARCHAR(10) DEFAULT 'video' NOT NULL;
-      ALTER TABLE folder_videos ADD COLUMN IF NOT EXISTS display_duration_seconds INTEGER DEFAULT 10;
-      ALTER TABLE folder_videos ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0;
-    `);
+    await ensureColumns(client, "folder_videos", [
+      { name: "media_type", definition: "VARCHAR(10) DEFAULT 'video' NOT NULL" },
+      { name: "display_duration_seconds", definition: "INTEGER DEFAULT 10" },
+      { name: "sort_order", definition: "INTEGER DEFAULT 0" },
+    ]);
 
     // 5. Scan Logs table
-    await client.query(`
+    await ensureTableExists(
+      client,
+      "scan_logs",
+      `
       CREATE TABLE IF NOT EXISTS scan_logs (
         id BIGSERIAL PRIMARY KEY,
         computer_code VARCHAR(50) REFERENCES computers(computer_code) ON UPDATE CASCADE ON DELETE SET NULL,
@@ -138,16 +257,35 @@ export async function initDb(databasePool: Pool = pool) {
         user_agent TEXT,
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
-    `);
+      `,
+    );
 
     // Indexes for high performance querying and log reporting
-    await client.query(`
-      CREATE INDEX IF NOT EXISTS idx_scan_logs_created_at ON scan_logs(created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_scan_logs_computer ON scan_logs(computer_code);
-      CREATE INDEX IF NOT EXISTS idx_scan_logs_barcode ON scan_logs(barcode);
-      CREATE INDEX IF NOT EXISTS idx_barcode_folders_barcode ON barcode_folders(barcode);
-      CREATE INDEX IF NOT EXISTS idx_folder_videos_folder_id ON folder_videos(folder_id);
-    `);
+    const indexes: IndexSpec[] = [
+      {
+        name: "idx_scan_logs_created_at",
+        sql: "CREATE INDEX IF NOT EXISTS idx_scan_logs_created_at ON scan_logs(created_at DESC)",
+      },
+      {
+        name: "idx_scan_logs_computer",
+        sql: "CREATE INDEX IF NOT EXISTS idx_scan_logs_computer ON scan_logs(computer_code)",
+      },
+      {
+        name: "idx_scan_logs_barcode",
+        sql: "CREATE INDEX IF NOT EXISTS idx_scan_logs_barcode ON scan_logs(barcode)",
+      },
+      {
+        name: "idx_barcode_folders_barcode",
+        sql: "CREATE INDEX IF NOT EXISTS idx_barcode_folders_barcode ON barcode_folders(barcode)",
+      },
+      {
+        name: "idx_folder_videos_folder_id",
+        sql: "CREATE INDEX IF NOT EXISTS idx_folder_videos_folder_id ON folder_videos(folder_id)",
+      },
+    ];
+    for (const idx of indexes) {
+      await ensureIndex(client, idx.name, idx.sql);
+    }
 
     // Seed default admin user if none exists
     const adminCheck = await client.query(
@@ -165,11 +303,20 @@ export async function initDb(databasePool: Pool = pool) {
       console.log("Seeded default admin user: admin / Admin123!");
     }
 
-
     await client.query("COMMIT");
-    console.log("PostgreSQL schema initialized successfully for System-QGate.");
+    console.log(`PostgreSQL schema initialized successfully for ${dbName}.`);
   } catch (error) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => undefined);
+    const pgCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : "";
+    if (pgCode === "42501") {
+      console.error(
+        `Permission/ownership error on database '${dbName}' for user '${dbUser}'. ` +
+          `Ensure tables/objects in '${dbName}' are owned by '${dbUser}' or grant required privileges.`,
+      );
+    }
     console.error("Error during database initialization:", error);
     throw error;
   } finally {

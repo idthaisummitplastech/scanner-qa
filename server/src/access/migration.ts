@@ -88,7 +88,9 @@ export async function runAccessMigration(pool: Pool, mode: 'dry-run' | 'apply' |
         const checksum = createHash('sha256').update(up + '\n' + down).digest('hex');
         await client.query('BEGIN');
         await client.query('SELECT pg_advisory_xact_lock(716239002)');
-        await client.query('CREATE TABLE IF NOT EXISTS qgate_schema_migrations(id TEXT PRIMARY KEY, checksum TEXT NOT NULL, rollback_snapshot TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+        const migTable = await client.query("SELECT to_regclass(quote_ident(current_schema()) || '.qgate_schema_migrations') AS tbl");
+        if (!migTable.rows[0]?.tbl)
+            await client.query('CREATE TABLE IF NOT EXISTS qgate_schema_migrations(id TEXT PRIMARY KEY, checksum TEXT NOT NULL, rollback_snapshot TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
         const history = await client.query('SELECT * FROM qgate_schema_migrations WHERE id=$1 FOR UPDATE', [migrationId]);
         if (history.rowCount && history.rows[0].checksum !== checksum)
             throw new Error('Migration checksum mismatch; restore the reviewed migration files.');
