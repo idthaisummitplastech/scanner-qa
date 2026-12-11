@@ -163,3 +163,29 @@ export const stationLimiter = rateLimit({
     message: 'Station request rate limit exceeded. Please wait a moment before retrying.',
   },
 });
+
+// Lightweight ping & server burst benchmark limiter: 180 req/min per IP
+export const networkPingLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 180,
+  keyGenerator: (req) => getClientIp(req),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Terlalu banyak permintaan ping jaringan. Coba lagi sebentar lagi.',
+  },
+});
+
+// Bandwidth probe limiter (<=512KB download / <=256KB upload): 30 probes/min per IP
+export const networkProbeLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 30,
+  keyGenerator: (req) => getClientIp(req),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Batas uji kecepatan jaringan tercapai. Tunggu 1 menit lalu coba lagi.',
+  },
+});

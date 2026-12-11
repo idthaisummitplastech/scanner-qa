@@ -2,6 +2,9 @@
 
 Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari branch `development` ke branch `main` (production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`).
 
+> **Panduan SQL Lengkap Production (Anti-Error):**  
+> Untuk query SQL lengkap Pre-Flight Audit, normalisasi `001`–`002`, migrasi `003`–`013`, `GRANT`, verifikasi 7 langkah, dan rollback database, lihat **[`docs/prod-sql-migration-guide.md`](./prod-sql-migration-guide.md)**.
+
 > **PERINGATAN KRUSIAL:**  
 > Workflow produksi ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) hanya melakukan build, sync `node_modules`, dan restart PM2—**TIDAK menjalankan migrasi database `003`–`013` secara otomatis**.  
 > Aplikasi hasil merge `development` **wajib** memakai database yang sudah dimigrasi hingga `013_admin_qc_user_manage`. Jangan membiarkan build baru berjalan terhadap skema database produksi lama.

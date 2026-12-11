@@ -22,6 +22,7 @@ import { MfaModal } from './MfaModal';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ServerUrlModal } from './ServerUrlModal';
 import { ThemeToggle } from './ThemeToggle';
+import { NetworkStatusWidget } from './NetworkStatusWidget';
 import { DropdownMenu, DropdownItem } from './DropdownMenu';
 import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
 
@@ -292,6 +293,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                 ))}
               </div>
             )}
+
+            {/* Interactive Network Speed & Server Telemetry */}
+            <NetworkStatusWidget />
 
             {/* Notification Bell (Supervisors / Admins) */}
             {isAuthenticated && notif.enabled && (

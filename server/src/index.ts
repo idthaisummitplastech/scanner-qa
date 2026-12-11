@@ -21,6 +21,7 @@ import importsRouter from "./routes/imports";
 import inspectionDashboardRouter from "./routes/inspectionDashboard";
 import auditRouter from "./routes/audit";
 import appReleaseRouter from "./routes/appRelease";
+import networkRouter, { trackApiRequestLoad } from "./routes/network";
 
 dotenv.config();
 dotenv.config({ path: path.join(__dirname, "../.env") });
@@ -84,6 +85,7 @@ app.use(
 
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+app.use(trackApiRequestLoad);
 
 // Health check
 app.get("/api/health", (_req: Request, res: Response) => {
@@ -111,6 +113,7 @@ app.use("/api/imports", importsRouter);
 app.use("/api/inspection-dashboard", inspectionDashboardRouter);
 app.use("/api/audit-logs", auditRouter);
 app.use("/api/app-release", appReleaseRouter);
+app.use("/api/network", networkRouter);
 
 // Note: /uploads is NOT statically exposed to prevent bypassing HMAC-signed URL authorization (NEW-01)
 
