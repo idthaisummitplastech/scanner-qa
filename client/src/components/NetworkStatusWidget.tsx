@@ -13,6 +13,7 @@ import {
     Zap,
 } from 'lucide-react';
 import { resolveApiUrl } from '../utils/api';
+import { hapticTap } from '../utils/haptics';
 
 interface PingPayload {
     ok: boolean;
@@ -537,11 +538,14 @@ export const NetworkStatusWidget: React.FC = () => {
             {/* Compact Interactive Navbar Pill */}
             <button
                 type="button"
-                onClick={() => setIsOpen((prev) => !prev)}
+                onClick={() => {
+                    hapticTap();
+                    setIsOpen((prev) => !prev);
+                }}
                 aria-expanded={isOpen}
                 aria-label="Detail kecepatan koneksi dan kapasitas server"
                 title="Status Koneksi & Kapasitas Server — klik untuk detail & uji kecepatan"
-                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg border px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg border px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold active:scale-95 transition-all ${
                     isOpen
                         ? 'border-teal-500 ring-2 ring-teal-500/20 bg-teal-50/70 dark:bg-teal-950/40 text-slate-900 dark:text-white'
                         : grade === 'offline' || grade === 'poor'
@@ -596,7 +600,7 @@ export const NetworkStatusWidget: React.FC = () => {
                 <div
                     role="dialog"
                     aria-label="Panel telemetri jaringan dan server"
-                    className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a] shadow-2xl z-50 overflow-hidden text-left"
+                    className="fixed inset-x-3 top-16 max-h-[calc(100vh-5.5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] sm:max-h-[80vh] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a] shadow-2xl z-50 text-left animate-catch-pop"
                 >
                     {/* Header */}
                     <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 flex items-center justify-between gap-2">
@@ -635,8 +639,11 @@ export const NetworkStatusWidget: React.FC = () => {
                         <button
                             type="button"
                             disabled={Boolean(testingStage)}
-                            onClick={() => void runFullBenchmark()}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-60 px-2.5 py-1.5 text-[11px] font-semibold text-white transition shrink-0"
+                            onClick={() => {
+                                hapticTap();
+                                void runFullBenchmark();
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 active:scale-95 disabled:opacity-60 px-2.5 py-1.5 text-[11px] font-semibold text-white transition shrink-0"
                         >
                             <RefreshCw className={`w-3 h-3 ${testingStage ? 'animate-spin' : ''}`} />
                             <span>{testingStage ? 'Menguji' : 'Uji Lengkap'}</span>

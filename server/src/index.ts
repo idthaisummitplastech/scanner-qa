@@ -117,9 +117,31 @@ app.use("/api/network", networkRouter);
 
 // Note: /uploads is NOT statically exposed to prevent bypassing HMAC-signed URL authorization (NEW-01)
 
-// Serve client static files in production
+// Serve client static files in production with strict no-cache on entry/SW files
+// so Firefox, Chrome, Edge, and PWA clients always load the newest deployed bundle.
 const clientDistPath = path.resolve(__dirname, "../../client/dist");
-app.use(express.static(clientDistPath));
+const setNoCacheHeaders = (res: Response) => {
+  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+};
+app.use(
+  express.static(clientDistPath, {
+    setHeaders: (res, filePath) => {
+      const base = path.basename(filePath).toLowerCase();
+      if (
+        base === "index.html" ||
+        base === "sw.js" ||
+        base === "registersw.js" ||
+        base === "manifest.webmanifest"
+      ) {
+        setNoCacheHeaders(res);
+      } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    },
+  }),
+);
 
 // SPA fallback: serve index.html for all non-API routes
 app.get("*", (_req: Request, res: Response, next: NextFunction) => {
@@ -127,6 +149,7 @@ app.get("*", (_req: Request, res: Response, next: NextFunction) => {
   if (_req.path.startsWith("/api/") || _req.path.startsWith("/uploads")) {
     return next();
   }
+  setNoCacheHeaders(res);
   res.sendFile(path.join(clientDistPath, "index.html"));
 });
 

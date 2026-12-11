@@ -92,6 +92,41 @@
   animation: catch-shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
+@keyframes catch-pop {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  65% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-catch-pop {
+  animation: catch-pop 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tab-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  60% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-tab-pop {
+  animation: tab-pop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Glassmorphism panel styling */
 .glass-panel {
   background: rgba(19, 29, 53, 0.65);

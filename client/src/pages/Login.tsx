@@ -1,9 +1,11 @@
 import { User } from '../types';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
 import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
+import { hapticDodge, hapticSuccess, hapticTap } from '../utils/haptics';
 import { ServerUrlModal } from '../components/ServerUrlModal';
 import {
   QrCode,
@@ -17,6 +19,8 @@ import {
   Smartphone,
   Eye,
   EyeOff,
+  CheckCircle2,
+  Circle,
 } from 'lucide-react';
 
 const DODGE_HINTS = [
@@ -28,9 +32,18 @@ const DODGE_HINTS = [
   'Mode ninja aktif — isi Username & Password biar tombol balik!',
 ];
 
-const RADAR_PADDING_PX = 48;
+const RADAR_PADDING_DESKTOP_PX = 52;
+const RADAR_PADDING_TOUCH_PX = 34;
 const MIN_ESCAPE_DIST_PX = 210;
-const DODGE_COOLDOWN_MS = 85;
+const RADAR_COOLDOWN_MS = 60;
+const DIRECT_EVENT_DEDUP_MS = 35;
+
+interface EscapePos {
+  x: number;
+  y: number;
+  rot: number;
+  w: number;
+}
 
 function distToRect(px: number, py: number, rect: DOMRect): number {
   const dx = Math.max(rect.left - px, 0, px - rect.right);
@@ -70,124 +83,226 @@ export const Login: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
 
   // Catch-button 2D evasive radar state when credentials are not yet filled
-  const [escapePos, setEscapePos] = useState<{ x: number; y: number; rot: number } | null>(null);
+  const [escapePos, setEscapePos] = useState<EscapePos | null>(null);
   const [dodgeCount, setDodgeCount] = useState(0);
   const [highlightMissing, setHighlightMissing] = useState(false);
+  const [justLanded, setJustLanded] = useState(false);
 
   const pendingRequest = useRef(false);
   const usernameInputRef = useRef<HTMLInputElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const inputsZoneRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const lastDodgeAtRef = useRef(0);
+  const lastRadarAtRef = useRef(0);
+  const lastDirectAtRef = useRef(0);
+  const lastViewportWidthRef = useRef(
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
 
-  const isCredentialsReady = username.trim().length > 0 && password.trim().length > 0;
+  const hasUsername = username.trim().length > 0;
+  const hasPassword = password.trim().length > 0;
+  const isCredentialsReady = hasUsername && hasPassword;
   const isEscaping = !isCredentialsReady && escapePos !== null;
+
+  // Keep fresh refs so persistent cross-browser document listeners never detach mid-dodge
+  const stateRef = useRef({
+    isCredentialsReady,
+    isLoading,
+    step,
+    escapePos,
+    dodgeCount,
+    username,
+    password,
+  });
+  stateRef.current = {
+    isCredentialsReady,
+    isLoading,
+    step,
+    escapePos,
+    dodgeCount,
+    username,
+    password,
+  };
 
   // Snap button back smoothly to its normal slot as soon as both fields are filled
   useEffect(() => {
     if (isCredentialsReady) {
+      if (stateRef.current.dodgeCount > 0 || stateRef.current.escapePos !== null) {
+        hapticSuccess();
+        setJustLanded(true);
+        const t = window.setTimeout(() => setJustLanded(false), 450);
+        setEscapePos(null);
+        setDodgeCount(0);
+        setHighlightMissing(false);
+        return () => window.clearTimeout(t);
+      }
       setEscapePos(null);
       setDodgeCount(0);
       setHighlightMissing(false);
     }
   }, [isCredentialsReady]);
 
-  // Reset escape position if viewport resizes
+  // Reset escape position ONLY on real horizontal viewport resize / orientation change.
+  // Ignores height-only resize triggered when Android/iOS soft keyboard opens or closes.
   useEffect(() => {
-    const onResize = () => setEscapePos(null);
+    const onResize = () => {
+      const nextW = window.innerWidth;
+      if (Math.abs(nextW - lastViewportWidthRef.current) > 40) {
+        lastViewportWidthRef.current = nextW;
+        setEscapePos(null);
+      }
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const triggerCatchDodge = (
-    pointerX?: number,
-    pointerY?: number,
-    focusEmptyField = false
-  ) => {
-    if (isCredentialsReady || isLoading) return;
-    const now = performance.now();
-    if (!focusEmptyField && now - lastDodgeAtRef.current < DODGE_COOLDOWN_MS) return;
-    lastDodgeAtRef.current = now;
+  const focusFirstEmptyField = useCallback(() => {
+    const uVal = (usernameInputRef.current?.value ?? stateRef.current.username).trim();
+    const pVal = (passwordInputRef.current?.value ?? stateRef.current.password).trim();
+    hapticTap();
+    if (!uVal) usernameInputRef.current?.focus();
+    else if (!pVal) passwordInputRef.current?.focus();
+  }, []);
 
-    const btnW = 148;
-    const btnH = 44;
-    const margin = 16;
-    const topSafe = 74; // stays below sticky navbar
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const minX = margin;
-    const maxX = Math.max(minX + 10, vw - btnW - margin);
-    const minY = topSafe;
-    const maxY = Math.max(minY + 10, vh - btnH - margin);
+  const triggerCatchDodge = useCallback(
+    (
+      pointerX?: number,
+      pointerY?: number,
+      opts?: { focusEmptyField?: boolean; direct?: boolean }
+    ) => {
+      const cur = stateRef.current;
+      if (cur.isCredentialsReady || cur.isLoading || cur.step !== 'credentials') return;
 
-    const px = pointerX ?? vw / 2;
-    const py = pointerY ?? vh / 2;
-    const forbidden = inputsZoneRef.current?.getBoundingClientRect();
-
-    // Sample 28 candidate positions across viewport and pick the farthest safe spot from the pointer
-    let best: { x: number; y: number; score: number } | null = null;
-    for (let i = 0; i < 28; i++) {
-      const cx = minX + Math.random() * (maxX - minX);
-      const cy = minY + Math.random() * (maxY - minY);
-      const candRect = { left: cx, top: cy, right: cx + btnW, bottom: cy + btnH };
-      if (forbidden && rectsOverlap(candRect, forbidden, 18)) continue;
-
-      const distFromPointer = Math.hypot(cx + btnW / 2 - px, cy + btnH / 2 - py);
-      const distFromCurrent = escapePos
-        ? Math.hypot(cx - escapePos.x, cy - escapePos.y)
-        : 220;
-      const meetsMinDist = distFromPointer >= Math.min(MIN_ESCAPE_DIST_PX, vw * 0.45);
-      const score =
-        distFromPointer +
-        Math.min(distFromCurrent, 280) * 0.4 +
-        (meetsMinDist ? 500 : 0);
-      if (!best || score > best.score) {
-        best = { x: cx, y: cy, score };
+      const now = Date.now();
+      if (opts?.direct) {
+        // Deduplicate paired touchstart -> pointerdown -> mousedown on the same tap
+        if (now - lastDirectAtRef.current < DIRECT_EVENT_DEDUP_MS) return;
+        lastDirectAtRef.current = now;
+        lastRadarAtRef.current = now;
+      } else {
+        if (now - lastRadarAtRef.current < RADAR_COOLDOWN_MS) return;
+        lastRadarAtRef.current = now;
       }
-    }
 
-    // Fallback: jump to opposite horizontal edge near bottom if inputs occupy center
-    const fallbackX = px < vw / 2 ? maxX : minX;
-    const fallbackY = py < vh / 2 ? maxY : minY;
-    const nextX = best ? best.x : fallbackX;
-    const nextY = best ? best.y : fallbackY;
-    const nextRot = (Math.random() > 0.5 ? 1 : -1) * (4 + Math.floor(Math.random() * 7));
+      const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+      const vw = vv ? vv.width : window.innerWidth;
+      const vh = vv ? vv.height : window.innerHeight;
+      const offsetX = vv ? vv.offsetLeft : 0;
+      const offsetY = vv ? vv.offsetTop : 0;
 
-    setHighlightMissing(true);
-    setDodgeCount((c) => c + 1);
-    setEscapePos({ x: Math.round(nextX), y: Math.round(nextY), rot: nextRot });
+      const btnW = vw < 420 ? 132 : 148;
+      const btnH = 44;
+      const margin = 14;
+      const topSafe = 68; // stays cleanly below sticky navbar
+      const bottomSafe = nativeAndroid ? 24 : 16;
 
-    if (focusEmptyField) {
-      if (!username.trim()) usernameInputRef.current?.focus();
-      else if (!password.trim()) passwordInputRef.current?.focus();
-    }
-  };
+      const minX = offsetX + margin;
+      const maxX = Math.max(minX + 10, offsetX + vw - btnW - margin);
+      const minY = offsetY + topSafe;
+      const maxY = Math.max(minY + 10, offsetY + vh - btnH - bottomSafe);
 
-  // Proximity radar: flee BEFORE the mouse cursor can even reach the button!
+      const px = pointerX ?? offsetX + vw / 2;
+      const py = pointerY ?? offsetY + vh / 2;
+      const forbidden = inputsZoneRef.current?.getBoundingClientRect();
+      const prevEscape = cur.escapePos;
+
+      // Sample 32 candidate positions across safe viewport and pick farthest safe spot from pointer
+      let best: { x: number; y: number; score: number } | null = null;
+      const minEscapeTarget = Math.min(MIN_ESCAPE_DIST_PX, vw * 0.42);
+      for (let i = 0; i < 32; i++) {
+        const cx = minX + Math.random() * (maxX - minX);
+        const cy = minY + Math.random() * (maxY - minY);
+        const candRect = { left: cx, top: cy, right: cx + btnW, bottom: cy + btnH };
+        if (forbidden && rectsOverlap(candRect, forbidden, 14)) continue;
+
+        const distFromPointer = Math.hypot(cx + btnW / 2 - px, cy + btnH / 2 - py);
+        const distFromCurrent = prevEscape
+          ? Math.hypot(cx - prevEscape.x, cy - prevEscape.y)
+          : 220;
+        const meetsMinDist = distFromPointer >= minEscapeTarget;
+        const score =
+          distFromPointer +
+          Math.min(distFromCurrent, 280) * 0.45 +
+          (meetsMinDist ? 500 : 0);
+        if (!best || score > best.score) {
+          best = { x: cx, y: cy, score };
+        }
+      }
+
+      // Fallback: jump to opposite horizontal/vertical corner if viewport is tight
+      const fallbackX = px < offsetX + vw / 2 ? maxX : minX;
+      const fallbackY = py < offsetY + vh / 2 ? maxY : minY;
+      const nextX = Math.round(best ? best.x : fallbackX);
+      const nextY = Math.round(best ? best.y : fallbackY);
+      const nextRot = (Math.random() > 0.5 ? 1 : -1) * (4 + Math.floor(Math.random() * 7));
+
+      hapticDodge();
+      setHighlightMissing(true);
+      setDodgeCount((c) => c + 1);
+      setEscapePos({ x: nextX, y: nextY, rot: nextRot, w: btnW });
+
+      if (opts?.focusEmptyField) {
+        if (!cur.username.trim()) usernameInputRef.current?.focus();
+        else if (!cur.password.trim()) passwordInputRef.current?.focus();
+      }
+    },
+    [nativeAndroid]
+  );
+
+  // Persistent cross-browser 2D proximity radar (Chrome, Edge, Firefox, Safari, & Android APK touch-chase)
   useEffect(() => {
-    if (isCredentialsReady || isLoading || step !== 'credentials') return;
-    const onMouseMove = (e: MouseEvent) => {
+    const checkProximity = (clientX: number, clientY: number, isTouch: boolean) => {
+      const cur = stateRef.current;
+      if (cur.isCredentialsReady || cur.isLoading || cur.step !== 'credentials') return;
       const btn = buttonRef.current;
       if (!btn) return;
       const rect = btn.getBoundingClientRect();
-      // Escalate radar sensitivity slightly once button is already fleeing
-      const radar = escapePos ? RADAR_PADDING_PX + 14 : RADAR_PADDING_PX;
-      if (distToRect(e.clientX, e.clientY, rect) <= radar) {
-        triggerCatchDodge(e.clientX, e.clientY, false);
+      if (rect.width === 0 || rect.height === 0) return;
+
+      const basePad = isTouch ? RADAR_PADDING_TOUCH_PX : RADAR_PADDING_DESKTOP_PX;
+      const radar = cur.escapePos ? basePad + 14 : basePad;
+      if (distToRect(clientX, clientY, rect) <= radar) {
+        triggerCatchDodge(clientX, clientY, { direct: false });
       }
     };
-    window.addEventListener('mousemove', onMouseMove, { passive: true });
-    return () => window.removeEventListener('mousemove', onMouseMove);
-  }, [isCredentialsReady, isLoading, step, escapePos]);
+
+    const onMouseMove = (e: MouseEvent) => {
+      checkProximity(e.clientX, e.clientY, false);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+        checkProximity(e.clientX, e.clientY, false);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (!touch) return;
+      checkProximity(touch.clientX, touch.clientY, true);
+    };
+
+    document.addEventListener('mousemove', onMouseMove, { passive: true });
+    document.addEventListener('pointermove', onPointerMove, { passive: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: true });
+    return () => {
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('touchmove', onTouchMove);
+    };
+  }, [triggerCatchDodge]);
 
   // Step 1: Submit Username & Password
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isCredentialsReady) {
-      triggerCatchDodge(undefined, undefined, true);
+    const resolvedUsername = (username || usernameInputRef.current?.value || '').trim();
+    const resolvedPassword = password || passwordInputRef.current?.value || '';
+    if (!resolvedUsername || !resolvedPassword) {
+      triggerCatchDodge(undefined, undefined, { focusEmptyField: true, direct: true });
       return;
     }
+    if (resolvedUsername !== username) setUsername(resolvedUsername);
+    if (resolvedPassword !== password) setPassword(resolvedPassword);
     if (pendingRequest.current) return;
     pendingRequest.current = true;
 
@@ -204,13 +319,15 @@ export const Login: React.FC = () => {
         message?: string;
       }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username: username.trim(), password }),
+        body: JSON.stringify({ username: resolvedUsername, password: resolvedPassword }),
       });
 
       if (res.mfa_required && res.temp_token) {
+        hapticSuccess();
         setTempToken(res.temp_token);
         setStep('mfa');
       } else if (res.token && res.user) {
+        hapticSuccess();
         login(res.token, res.user);
         navigate(res.user.landing_route || '/profile', { replace: true });
       }
@@ -262,6 +379,97 @@ export const Login: React.FC = () => {
 
   const dodgeHint =
     dodgeCount > 0 ? DODGE_HINTS[(dodgeCount - 1) % DODGE_HINTS.length] : null;
+
+  const submitButtonEl = (
+    <button
+      ref={buttonRef}
+      type={isEscaping ? 'button' : 'submit'}
+      disabled={isLoading}
+      tabIndex={isCredentialsReady ? 0 : -1}
+      onMouseEnter={(e) => {
+        if (!isCredentialsReady) triggerCatchDodge(e.clientX, e.clientY, { direct: false });
+      }}
+      onPointerEnter={(e) => {
+        if (!isCredentialsReady && e.pointerType !== 'touch') {
+          triggerCatchDodge(e.clientX, e.clientY, { direct: false });
+        }
+      }}
+      onFocus={() => {
+        if (!isCredentialsReady) {
+          triggerCatchDodge(undefined, undefined, { focusEmptyField: true, direct: true });
+        }
+      }}
+      onTouchStart={(e) => {
+        if (!isCredentialsReady) {
+          const t = e.touches[0];
+          triggerCatchDodge(t?.clientX, t?.clientY, { direct: true });
+        }
+      }}
+      onPointerDown={(e) => {
+        if (!isCredentialsReady) {
+          e.preventDefault();
+          triggerCatchDodge(e.clientX, e.clientY, { direct: true });
+        }
+      }}
+      onMouseDown={(e) => {
+        if (!isCredentialsReady) {
+          e.preventDefault();
+          triggerCatchDodge(e.clientX, e.clientY, { direct: true });
+        }
+      }}
+      onClick={(e) => {
+        if (!isCredentialsReady) {
+          e.preventDefault();
+          triggerCatchDodge(e.clientX, e.clientY, { direct: true });
+        } else {
+          hapticTap();
+        }
+      }}
+      style={
+        isEscaping && escapePos
+          ? {
+              position: 'fixed',
+              left: '0px',
+              top: '0px',
+              width: `${escapePos.w}px`,
+              height: '44px',
+              margin: 0,
+              zIndex: 70,
+              touchAction: 'none',
+              willChange: 'transform',
+              transform: `translate3d(${escapePos.x}px, ${escapePos.y}px, 0) rotate(${escapePos.rot}deg) scale(${dodgeCount >= 4 ? 0.92 : 0.97})`,
+              transition:
+                dodgeCount >= 4
+                  ? 'transform 95ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'transform 130ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }
+          : {
+              touchAction: 'manipulation',
+              transition: 'transform 220ms ease, background-color 180ms ease',
+            }
+      }
+      className={`py-2.5 px-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 select-none ${
+        isCredentialsReady
+          ? `w-full bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white shadow-sm cursor-pointer ${
+              justLanded ? 'animate-catch-pop ring-2 ring-teal-400/60' : ''
+            }`
+          : isEscaping
+            ? 'bg-amber-600 text-white shadow-2xl ring-2 ring-amber-300/60 cursor-pointer'
+            : 'w-full bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white shadow-sm cursor-pointer'
+      } disabled:opacity-60`}
+    >
+      {isLoading ? (
+        <Loader2 className="w-4 h-4 animate-spin" />
+      ) : (
+        <>
+          <span>
+            {isEscaping ? (dodgeCount >= 5 ? 'Gak Kena!' : 'Tangkap!') : 'Masuk'}
+          </span>
+          <ArrowRight className="w-4 h-4" />
+        </>
+      )}
+    </button>
+  );
 
   return (
     <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-4 sm:p-6 bg-slate-50 dark:bg-[#0b1120]">
@@ -394,73 +602,64 @@ export const Login: React.FC = () => {
             </div>
             </div>
 
-            {/* Interactive 2D Radar Catch-Button */}
+            {/* Compact live field-readiness indicator */}
+            <div className="flex items-center justify-between gap-2 text-[11px] pt-0.5">
+              <div className="flex items-center gap-3">
+                <span
+                  className={`inline-flex items-center gap-1 font-medium transition-colors ${
+                    hasUsername
+                      ? 'text-teal-700 dark:text-teal-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {hasUsername ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Circle className="w-3.5 h-3.5" />
+                  )}
+                  NIK / User
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 font-medium transition-colors ${
+                    hasPassword
+                      ? 'text-teal-700 dark:text-teal-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {hasPassword ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Circle className="w-3.5 h-3.5" />
+                  )}
+                  Password
+                </span>
+              </div>
+              {isCredentialsReady && (
+                <span className="text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                  Siap masuk
+                </span>
+              )}
+            </div>
+
+            {/* Interactive 2D Radar Catch-Button (Desktop + Firefox + Android APK Touch) */}
             <div className="pt-1 space-y-2">
               <div className="relative h-11 flex items-center justify-center">
-                {isEscaping && (
-                  <div className="w-full h-11 rounded-xl border border-dashed border-amber-400/60 dark:border-amber-500/40 bg-amber-50/50 dark:bg-amber-950/20 flex items-center justify-center text-[11px] font-medium text-amber-700 dark:text-amber-300 select-none">
-                    Tombol kabur ({dodgeCount}×) — lengkapi form dulu!
-                  </div>
+                {isEscaping ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={focusFirstEmptyField}
+                      className="w-full h-11 rounded-xl border border-dashed border-amber-400/70 dark:border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/70 dark:hover:bg-amber-950/50 active:scale-[0.99] flex items-center justify-center px-3 text-[11px] font-medium text-amber-800 dark:text-amber-200 select-none transition cursor-pointer"
+                    >
+                      Tombol kabur ({dodgeCount}×) — ketuk sini untuk isi form
+                    </button>
+                    {typeof document !== 'undefined'
+                      ? createPortal(submitButtonEl, document.body)
+                      : submitButtonEl}
+                  </>
+                ) : (
+                  submitButtonEl
                 )}
-
-                <button
-                  ref={buttonRef}
-                  type="submit"
-                  disabled={isLoading}
-                  tabIndex={isCredentialsReady ? 0 : -1}
-                  onMouseEnter={(e) => {
-                    if (!isCredentialsReady) triggerCatchDodge(e.clientX, e.clientY, false);
-                  }}
-                  onFocus={() => {
-                    if (!isCredentialsReady) triggerCatchDodge(undefined, undefined, true);
-                  }}
-                  onPointerDown={(e) => {
-                    if (!isCredentialsReady) {
-                      e.preventDefault();
-                      triggerCatchDodge(e.clientX, e.clientY, e.pointerType === 'touch');
-                    }
-                  }}
-                  style={
-                    isEscaping && escapePos
-                      ? {
-                          position: 'fixed',
-                          left: `${escapePos.x}px`,
-                          top: `${escapePos.y}px`,
-                          width: '148px',
-                          zIndex: 60,
-                          transform: `rotate(${escapePos.rot}deg) scale(${dodgeCount >= 4 ? 0.92 : 0.97})`,
-                          transition:
-                            dodgeCount >= 4
-                              ? 'left 95ms cubic-bezier(0.22, 1, 0.36, 1), top 95ms cubic-bezier(0.22, 1, 0.36, 1), transform 110ms ease'
-                              : 'left 125ms cubic-bezier(0.22, 1, 0.36, 1), top 125ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms ease',
-                        }
-                      : {
-                          transition: 'transform 220ms ease, background-color 180ms ease',
-                        }
-                  }
-                  className={`py-2.5 px-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 select-none ${
-                    isCredentialsReady
-                      ? 'w-full bg-teal-600 hover:bg-teal-500 active:scale-[0.99] text-white shadow-sm cursor-pointer'
-                      : isEscaping
-                        ? 'bg-amber-600 text-white shadow-xl cursor-pointer'
-                        : 'w-full bg-teal-600 hover:bg-teal-500 text-white shadow-sm cursor-pointer'
-                  } disabled:opacity-60`}
-                >
-                  {isLoading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <>
-                      <span>
-                        {isEscaping
-                          ? dodgeCount >= 5
-                            ? 'Gak Kena!'
-                            : 'Tangkap!'
-                          : 'Masuk'}
-                      </span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
               </div>
 
               <div className="min-h-[18px] text-center">

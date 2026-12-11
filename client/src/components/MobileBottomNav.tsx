@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { hapticTap } from '../utils/haptics';
 import {
   LayoutDashboard,
   ClipboardEdit,
@@ -59,8 +60,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
               key={tab.key}
               to={tab.to}
               end
+              onClick={() => hapticTap()}
               className={({ isActive }) =>
-                `flex-1 flex flex-col items-center justify-center gap-1 min-w-0 px-1 text-[11px] font-medium transition-colors ${
+                `relative flex-1 flex flex-col items-center justify-center gap-1 min-w-0 px-1 text-[11px] font-medium transition-all duration-150 active:scale-90 ${
                   isActive
                     ? 'text-teal-600 dark:text-teal-400 font-semibold'
                     : 'text-slate-500 dark:text-slate-400 active:text-slate-900 dark:active:text-white'
@@ -69,9 +71,15 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
             >
               {({ isActive }) => (
                 <>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-full bg-teal-500"
+                    />
+                  )}
                   <span
-                    className={`flex items-center justify-center w-10 h-7 rounded-full transition-colors ${
-                      isActive ? 'bg-teal-50 dark:bg-teal-500/15' : ''
+                    className={`flex items-center justify-center w-10 h-7 rounded-full transition-all duration-150 ${
+                      isActive ? 'bg-teal-50 dark:bg-teal-500/15 animate-tab-pop' : ''
                     }`}
                   >
                     <Icon className="w-[18px] h-[18px]" />
@@ -85,9 +93,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
 
         <button
           type="button"
-          onClick={onOpenMenu}
+          onClick={() => {
+            hapticTap();
+            onOpenMenu();
+          }}
           aria-label="Buka semua menu"
-          className="flex-1 flex flex-col items-center justify-center gap-1 min-w-0 px-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 active:text-slate-900 dark:active:text-white transition-colors"
+          className="flex-1 flex flex-col items-center justify-center gap-1 min-w-0 px-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 active:text-slate-900 dark:active:text-white active:scale-90 transition-all duration-150"
         >
           <span className="flex items-center justify-center w-10 h-7 rounded-full">
             <Menu className="w-[18px] h-[18px]" />

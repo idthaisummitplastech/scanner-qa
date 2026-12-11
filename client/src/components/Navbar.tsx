@@ -25,6 +25,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { NetworkStatusWidget } from './NetworkStatusWidget';
 import { DropdownMenu, DropdownItem } from './DropdownMenu';
 import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
+import { hapticTap } from '../utils/haptics';
 
 interface EditNotificationItem {
   id: number;
@@ -230,9 +231,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
             {isAuthenticated && showMenuButton && onOpenMobileMenu && (
               <button
                 type="button"
-                onClick={onOpenMobileMenu}
+                onClick={() => {
+                  hapticTap();
+                  onOpenMobileMenu();
+                }}
                 aria-label="Buka menu navigasi"
-                className="md:hidden p-2 -ml-1 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shrink-0"
+                className="md:hidden p-2 -ml-1 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-90 transition shrink-0"
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -281,8 +285,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                   <button
                     key={p}
                     type="button"
-                    onClick={() => switchPlant(p)}
-                    className={`px-2 py-1 rounded-md transition ${
+                    onClick={() => {
+                      hapticTap();
+                      switchPlant(p);
+                    }}
+                    className={`px-2 py-1 rounded-md active:scale-95 transition ${
                       activePlant === p
                         ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                         : 'text-slate-500 dark:text-slate-400'
@@ -302,11 +309,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
               <div className="relative" ref={notifContainerRef}>
                 <button
                   type="button"
-                  onClick={() => setIsNotifOpen((prev) => !prev)}
+                  onClick={() => {
+                    hapticTap();
+                    setIsNotifOpen((prev) => !prev);
+                  }}
                   aria-expanded={isNotifOpen}
                   aria-label={`Notifikasi edit operator (${notif.pending_count} tertunda)`}
                   title="Notifikasi Perubahan Data Operator"
-                  className={`relative p-2 rounded-lg border transition ${
+                  className={`relative p-2 rounded-lg border active:scale-95 transition ${
                     notif.pending_count > 0
                       ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
                       : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -416,8 +426,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                 {nativeAndroid && (
                   <button
                     type="button"
-                    onClick={() => setIsServerModalOpen(true)}
-                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                    onClick={() => {
+                      hapticTap();
+                      setIsServerModalOpen(true);
+                    }}
+                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 active:scale-90 transition"
                     title="Atur URL Server"
                   >
                     <Server className="w-4 h-4" />

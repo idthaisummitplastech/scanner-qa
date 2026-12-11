@@ -224,18 +224,6 @@ jobs:
           git reset --hard $newCommit
           if ($LASTEXITCODE -ne 0) { throw "git reset gagal - file terkunci" }
 
-          if (Test-Path "server\dist") {
-            Remove-Item -Recurse -Force "server\dist" -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
-          }
-          Copy-Item "$buildDir\server\dist" "server\dist" -Recurse -Force
-
-          if (Test-Path "client\dist") {
-            Remove-Item -Recurse -Force "client\dist" -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
-          }
-          Copy-Item "$buildDir\client\dist" "client\dist" -Recurse -Force
-
           function Invoke-Robocopy {
             param([string]$Source, [string]$Dest)
             Write-Host "robocopy $Source -> $Dest"
@@ -243,6 +231,9 @@ jobs:
             if ($LASTEXITCODE -ge 8) { throw "robocopy gagal (exit $LASTEXITCODE): $Source -> $Dest" }
             $global:LASTEXITCODE = 0
           }
+
+          Invoke-Robocopy "$buildDir\server\dist" "server\dist"
+          Invoke-Robocopy "$buildDir\client\dist" "client\dist"
 
           $rootNeedSync = ($prevLockRoot.Hash -ne $buildLockRoot.Hash) -or (!(Test-Path "node_modules"))
           if ($rootNeedSync) {
