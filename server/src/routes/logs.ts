@@ -2,6 +2,7 @@ interface LogExportRow {
   id?: number;
   computer_code?: string | null;
   computer_name?: string | null;
+  plant?: string | null;
   barcode: string;
   status: string;
   videos_count?: number;
@@ -30,11 +31,37 @@ function getTimestampString(): string {
   return `${y}${m}${d}_${h}${min}${s}`;
 }
 
+async function hasScanLogPlantColumn(): Promise<boolean> {
+  if (typeof (pool as unknown as { connect?: unknown }).connect !== 'function') return false;
+  const res = await pool.query(
+    `SELECT 1 FROM pg_attribute a
+     JOIN pg_class c ON c.oid = a.attrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = current_schema()
+       AND c.relname = 'scan_logs'
+       AND a.attname = 'plant'
+       AND NOT a.attisdropped`
+  );
+  return Boolean(res.rowCount);
+}
+
 // Helper to build SQL WHERE clause based on query filters
-function buildLogFilter(query: Record<string, unknown>) {
+function buildLogFilter(query: Record<string, unknown>, hasPlantCol: boolean) {
   const conditions: string[] = [];
   const params: unknown[] = [];
   let paramIndex = 1;
+
+  // 0. Plant filter (KIIC / GIIC)
+  const rawPlant = typeof query.plant === 'string' ? query.plant.trim().toUpperCase() : '';
+  if (rawPlant === 'KIIC' || rawPlant === 'GIIC') {
+    conditions.push(
+      hasPlantCol
+        ? `COALESCE(l.plant, f.plant, 'KIIC') = $${paramIndex}`
+        : `COALESCE(f.plant, 'KIIC') = $${paramIndex}`
+    );
+    params.push(rawPlant);
+    paramIndex++;
+  }
 
   // 1. Date filters
   if (query.today_only === 'true' || query.today_only === true) {
@@ -114,7 +141,8 @@ router.get('/', requireAuth, requirePermission('scan_logs.view_own','scan_logs')
       }
     }
 
-    const { whereClause, params } = buildLogFilter(effectiveQuery);
+    const hasPlantCol = await hasScanLogPlantColumn();
+    const { whereClause, params } = buildLogFilter(effectiveQuery, hasPlantCol);
     const page = Math.max(1, parseInt(effectiveQuery.page as string, 10) || 1);
     const maxLimit = effectiveQuery.export === 'true' ? 10000 : 100;
     const limit = Math.min(maxLimit, Math.max(10, parseInt(effectiveQuery.limit as string, 10) || 20));
@@ -129,11 +157,13 @@ router.get('/', requireAuth, requirePermission('scan_logs.view_own','scan_logs')
     const countResult = await pool.query(countQuery, params);
     const totalRecords = parseInt(countResult.rows[0].total_count, 10);
 
+    const plantSelect = hasPlantCol ? `COALESCE(l.plant, f.plant, 'KIIC') AS plant,` : `COALESCE(f.plant, 'KIIC') AS plant,`;
     const dataQuery = `
       SELECT 
         l.id,
         l.computer_code,
         l.computer_name,
+        ${plantSelect}
         l.barcode,
         l.status,
         l.videos_count,
@@ -149,21 +179,32 @@ router.get('/', requireAuth, requirePermission('scan_logs.view_own','scan_logs')
     `;
     const dataResult = await pool.query(dataQuery, params);
 
-    // Summary stats for quick cards (scoped to workstation if filtered)
-    let statsWhere = '';
+    // Summary stats for quick cards (scoped to workstation / plant if filtered)
+    const statsConds: string[] = [];
     const statsParams: unknown[] = [];
     if (effectiveQuery.computer_code && effectiveQuery.computer_code !== 'ALL') {
-      statsWhere = `WHERE computer_code = $1`;
       statsParams.push(effectiveQuery.computer_code);
+      statsConds.push(`l.computer_code = $${statsParams.length}`);
     }
+    const rawStatsPlant = typeof effectiveQuery.plant === 'string' ? effectiveQuery.plant.trim().toUpperCase() : '';
+    if (rawStatsPlant === 'KIIC' || rawStatsPlant === 'GIIC') {
+      statsParams.push(rawStatsPlant);
+      statsConds.push(
+        hasPlantCol
+          ? `COALESCE(l.plant, f.plant, 'KIIC') = $${statsParams.length}`
+          : `COALESCE(f.plant, 'KIIC') = $${statsParams.length}`
+      );
+    }
+    const statsWhere = statsConds.length ? `WHERE ${statsConds.join(' AND ')}` : '';
 
     const statsQuery = `
       SELECT 
         COUNT(*) AS total_all,
-        COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE) AS today_scans,
-        COUNT(*) FILTER (WHERE status = 'MATCH') AS match_scans,
-        COUNT(*) FILTER (WHERE status = 'NOT_FOUND') AS not_found_scans
-      FROM scan_logs
+        COUNT(*) FILTER (WHERE l.created_at >= CURRENT_DATE) AS today_scans,
+        COUNT(*) FILTER (WHERE l.status = 'MATCH') AS match_scans,
+        COUNT(*) FILTER (WHERE l.status = 'NOT_FOUND') AS not_found_scans
+      FROM scan_logs l
+      LEFT JOIN barcode_folders f ON l.folder_id = f.id
       ${statsWhere}
     `;
     const statsResult = await pool.query(statsQuery, statsParams);
@@ -230,7 +271,12 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
       }
     }
 
-    const { whereClause, params } = buildLogFilter(effectiveQuery);
+    const hasPlantCol = await hasScanLogPlantColumn();
+    const { whereClause, params } = buildLogFilter(effectiveQuery, hasPlantCol);
+    const plantLabel =
+      typeof effectiveQuery.plant === 'string' && ['KIIC', 'GIIC'].includes(effectiveQuery.plant.trim().toUpperCase())
+        ? effectiveQuery.plant.trim().toUpperCase()
+        : '';
 
     // Fetch all logs matching the filter, ordered DESC by created_at
     const exportQuery = `
@@ -238,6 +284,7 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
         l.id,
         l.computer_code,
         l.computer_name,
+        ${hasPlantCol ? `COALESCE(l.plant, f.plant, 'KIIC') AS plant,` : `COALESCE(f.plant, 'KIIC') AS plant,`}
         l.barcode,
         l.status,
         l.videos_count,
@@ -259,14 +306,14 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
     workbook.created = new Date();
 
     const timestamp = getTimestampString();
-    const fileName = `log_quality_${timestamp}.xlsx`;
+    const fileName = `log_quality_${plantLabel ? plantLabel.toLowerCase() + '_' : ''}${timestamp}.xlsx`;
 
     // Helper to format worksheet columns & styling
     const applyTableStyles = (worksheet: ExcelJS.Worksheet, title: string, dataRows: LogExportRow[]) => {
       // Title Block
-      worksheet.mergeCells('A1:H1');
+      worksheet.mergeCells('A1:I1');
       const titleCell = worksheet.getCell('A1');
-      titleCell.value = `SYSTEM-QGATE - QUALITY INSPECTION LOG [${title}]`;
+      titleCell.value = `SYSTEM-QGATE - QUALITY INSPECTION LOG${plantLabel ? ` (${plantLabel})` : ''} [${title}]`;
       titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
       titleCell.fill = {
         type: 'pattern',
@@ -277,7 +324,7 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
       worksheet.getRow(1).height = 32;
 
       // Subtitle info
-      worksheet.mergeCells('A2:H2');
+      worksheet.mergeCells('A2:I2');
       const infoCell = worksheet.getCell('A2');
       infoCell.value = `Export Time: ${new Date().toLocaleString('en-US')} | Total Records: ${dataRows.length} Scan(s)`;
       infoCell.font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FF334155' } };
@@ -288,6 +335,7 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
       const headers = [
         'No',
         'Scan Timestamp',
+        'Plant',
         'Computer Code (PK)',
         'Computer / Station Name',
         'Scanned Barcode',
@@ -334,18 +382,19 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
 
         excelRow.getCell(1).value = index + 1;
         excelRow.getCell(2).value = formattedDate;
-        excelRow.getCell(3).value = row.computer_code || '-';
-        excelRow.getCell(4).value = row.computer_name || '-';
-        excelRow.getCell(5).value = row.barcode;
-        excelRow.getCell(6).value = row.part_name || '-';
-        excelRow.getCell(7).value = isMatch ? 'MATCH' : 'NOT FOUND';
-        excelRow.getCell(8).value = row.videos_count || 0;
+        excelRow.getCell(3).value = row.plant || 'KIIC';
+        excelRow.getCell(4).value = row.computer_code || '-';
+        excelRow.getCell(5).value = row.computer_name || '-';
+        excelRow.getCell(6).value = row.barcode;
+        excelRow.getCell(7).value = row.part_name || '-';
+        excelRow.getCell(8).value = isMatch ? 'MATCH' : 'NOT FOUND';
+        excelRow.getCell(9).value = row.videos_count || 0;
 
         // Alternating row styling & status coloring
         const isEven = index % 2 === 0;
         const rowBg = isEven ? 'FFF8FAFC' : 'FFFFFFFF';
 
-        for (let c = 1; c <= 8; c++) {
+        for (let c = 1; c <= 9; c++) {
           const cCell = excelRow.getCell(c);
           cCell.fill = {
             type: 'pattern',
@@ -359,7 +408,7 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
             right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
           };
           cCell.font = { name: 'Arial', size: 9 };
-          if (c === 1 || c === 2 || c === 3 || c === 7 || c === 8) {
+          if (c === 1 || c === 2 || c === 3 || c === 4 || c === 8 || c === 9) {
             cCell.alignment = { horizontal: 'center', vertical: 'middle' };
           } else {
             cCell.alignment = { horizontal: 'left', vertical: 'middle' };
@@ -367,7 +416,7 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
         }
 
         // Highlight status cell
-        const statusCell = excelRow.getCell(7);
+        const statusCell = excelRow.getCell(8);
         if (isMatch) {
           statusCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF065F46' } };
           statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
@@ -383,6 +432,7 @@ router.get('/export', requireAuth, requirePermission('scan_logs.export','scan_lo
       worksheet.columns = [
         { width: 6 },  // No
         { width: 22 }, // Scan Timestamp
+        { width: 10 }, // Plant
         { width: 20 }, // Computer Code
         { width: 30 }, // Computer Name
         { width: 22 }, // Barcode

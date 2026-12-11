@@ -1,13 +1,24 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
+import multer from 'multer';
 import { requireAuth, requirePermission } from '../middleware/auth';
 import { errorResponse } from '../access/administration';
-import { InspectionValidationError } from '../irq/validation';
 import {
+    InspectionValidationError,
+    MAX_INSPECTION_PHOTOS_PER_LINE,
+    MAX_INSPECTION_PHOTO_BYTES,
+} from '../irq/validation';
+import {
+    UploadedPhotoInput,
     approveEditRequest,
     createEditRequest,
     createInspectionBatch,
+    exportInspectionsCsv,
+    exportInspectionsExcel,
+    exportInspectionsJson,
     getInspectionDetail,
     getInspectionOperationStatus,
+    getInspectionPhotoAccess,
+    getSupervisorNotifications,
     listEditRequests,
     listInspections,
     rejectEditRequest,
@@ -16,8 +27,87 @@ import {
     updateInspectionDirect,
 } from '../irq/inspections';
 
+interface InspectionMultipartRequest extends Request {
+    inspectionPhotosByLine?: Map<number, UploadedPhotoInput[]>;
+}
+
+const photoUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        fileSize: MAX_INSPECTION_PHOTO_BYTES,
+        files: 150,
+    },
+});
+
+function parseInspectionMultipart(req: InspectionMultipartRequest, res: Response, next: NextFunction) {
+    if (!req.is('multipart/form-data')) {
+        return next();
+    }
+    return photoUpload.any()(req, res, (err) => {
+        if (err) {
+            if (err instanceof multer.MulterError) {
+                if (err.code === 'LIMIT_FILE_SIZE') {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Ukuran setiap foto maksimal 1 MB.',
+                    });
+                }
+                if (err.code === 'LIMIT_FILE_COUNT') {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Terlalu banyak lampiran foto dalam satu permintaan.',
+                    });
+                }
+            }
+            return res.status(400).json({
+                success: false,
+                message: err instanceof Error ? err.message : 'Gagal membaca lampiran foto.',
+            });
+        }
+
+        if (typeof req.body?.payload === 'string') {
+            try {
+                req.body = JSON.parse(req.body.payload);
+            } catch {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Format payload JSON pada form inspeksi tidak valid.',
+                });
+            }
+        }
+
+        const photoMap = new Map<number, UploadedPhotoInput[]>();
+        const files = (req.files as Express.Multer.File[]) || [];
+        for (const f of files) {
+            const match = /^line_photos_(\d+)$/.exec(f.fieldname || '');
+            if (!match) {
+                return res.status(400).json({
+                    success: false,
+                    message: `Field lampiran "${f.fieldname}" tidak dikenali.`,
+                });
+            }
+            const lineIndex = Number(match[1]);
+            const list = photoMap.get(lineIndex) || [];
+            list.push({
+                buffer: f.buffer,
+                originalname: f.originalname,
+                mimetype: f.mimetype,
+                size: f.size,
+            });
+            if (list.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
+                return res.status(400).json({
+                    success: false,
+                    message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`,
+                });
+            }
+            photoMap.set(lineIndex, list);
+        }
+        req.inspectionPhotosByLine = photoMap;
+        return next();
+    });
+}
+
 const router = Router();
-router.use(requireAuth);
 
 function respondError(res: Response, error: unknown) {
     if (error instanceof InspectionValidationError) {
@@ -34,13 +124,65 @@ function respondError(res: Response, error: unknown) {
     });
 }
 
+// Signed/authenticated inspection photo stream MUST precede router.use(requireAuth) so <img src="?token=..."> works
+router.get('/photos/:photoId', async (req, res) => {
+    const token = typeof req.query.token === 'string' ? req.query.token : undefined;
+    const expires = typeof req.query.expires === 'string' ? req.query.expires : undefined;
+    const sendPhoto = async (actor?: Request['user']) => {
+        const info = await getInspectionPhotoAccess(req.params.photoId, { token, expires, actor });
+        res.setHeader('Content-Type', info.mimeType);
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.setHeader(
+            'Content-Disposition',
+            `inline; filename="${info.originalName.replace(/["\\\r\n]/g, '_')}"`
+        );
+        return res.sendFile(info.filePath);
+    };
+
+    if (token && expires) {
+        try {
+            return await sendPhoto(undefined);
+        } catch (error) {
+            if (!req.headers.authorization?.startsWith('Bearer ')) {
+                return respondError(res, error);
+            }
+        }
+    }
+
+    return requireAuth(req, res, async () => {
+        try {
+            return await sendPhoto(req.user);
+        } catch (error) {
+            return respondError(res, error);
+        }
+    });
+});
+
+router.use(requireAuth);
+
+// Supervisor notification counter/dropdown feed
+router.get('/notifications', async (req, res) => {
+    try {
+        const result = await getSupervisorNotifications(req.user!, req.query);
+        return res.json({ success: true, ...result });
+    } catch (error) {
+        return respondError(res, error);
+    }
+});
+
 // Form submission & operation recovery
 router.post(
     '/',
     requirePermission('inspection.create', 'inspection.form'),
-    async (req, res) => {
+    parseInspectionMultipart,
+    async (req: InspectionMultipartRequest, res) => {
         try {
-            const result = await createInspectionBatch(req.user!, req.body);
+            const result = await createInspectionBatch(
+                req.user!,
+                req.body,
+                undefined,
+                req.inspectionPhotosByLine
+            );
             return res.status(result.idempotent_replay ? 200 : 201).json({
                 success: true,
                 ...result,
@@ -104,6 +246,49 @@ router.post(
     }
 );
 
+// Export Riwayat Input (Excel .xlsx, CSV .csv, or JSON for client PDF) - MUST precede /:id
+router.get(
+    '/export',
+    requirePermission('inspection.view_own', 'inspection.history'),
+    async (req, res) => {
+        try {
+            const fmt = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'xlsx';
+            const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+            if (fmt === 'json') {
+                const data = await exportInspectionsJson(req.user!, req.query);
+                return res.json({ success: true, ...data });
+            }
+            if (fmt === 'csv') {
+                const { csv, plantLabel } = await exportInspectionsCsv(req.user!, req.query);
+                const plantTag = plantLabel !== 'ALL' ? `_${plantLabel.toLowerCase()}` : '';
+                res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+                res.setHeader(
+                    'Content-Disposition',
+                    `attachment; filename="riwayat_inspeksi${plantTag}_${stamp}.csv"`
+                );
+                return res.send(csv);
+            }
+            const { workbook, plantLabel } = await exportInspectionsExcel(req.user!, req.query);
+            const plantTag = plantLabel !== 'ALL' ? `_${plantLabel.toLowerCase()}` : '';
+            res.setHeader(
+                'Content-Type',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            );
+            res.setHeader(
+                'Content-Disposition',
+                `attachment; filename="riwayat_inspeksi${plantTag}_${stamp}.xlsx"`
+            );
+            await workbook.xlsx.write(res);
+            return res.end();
+        } catch (error) {
+            if (!res.headersSent) {
+                return respondError(res, error);
+            }
+            return undefined;
+        }
+    }
+);
+
 // History & per-batch routes
 router.get(
     '/',
@@ -134,9 +319,16 @@ router.get(
 router.post(
     '/:id/edit-requests',
     requirePermission('inspection.edit_own', 'inspection.history'),
-    async (req, res) => {
+    parseInspectionMultipart,
+    async (req: InspectionMultipartRequest, res) => {
         try {
-            const result = await createEditRequest(req.user!, req.params.id, req.body);
+            const result = await createEditRequest(
+                req.user!,
+                req.params.id,
+                req.body,
+                undefined,
+                req.inspectionPhotosByLine
+            );
             return res.status(result.idempotent_replay ? 200 : 201).json({
                 success: true,
                 ...result,
@@ -150,9 +342,16 @@ router.post(
 router.put(
     '/:id',
     requirePermission('inspection.edit_all', 'inspection.history'),
-    async (req, res) => {
+    parseInspectionMultipart,
+    async (req: InspectionMultipartRequest, res) => {
         try {
-            const result = await updateInspectionDirect(req.user!, req.params.id, req.body);
+            const result = await updateInspectionDirect(
+                req.user!,
+                req.params.id,
+                req.body,
+                undefined,
+                req.inspectionPhotosByLine
+            );
             return res.json({ success: true, ...result });
         } catch (error) {
             return respondError(res, error);

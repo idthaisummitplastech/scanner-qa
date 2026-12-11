@@ -16,6 +16,24 @@ export { getClientIp, normalizeIp };
 
 const router = Router();
 
+async function getScanPlantColumns(): Promise<{ compPlant: boolean; logPlant: boolean }> {
+  if (typeof (pool as unknown as { connect?: unknown }).connect !== 'function') {
+    return { compPlant: false, logPlant: false };
+  }
+  const res = await pool.query(
+    `SELECT c.relname AS tbl
+     FROM pg_attribute a
+     JOIN pg_class c ON c.oid = a.attrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = current_schema()
+       AND c.relname IN ('computers', 'scan_logs')
+       AND a.attname = 'plant'
+       AND NOT a.attisdropped`
+  );
+  const set = new Set(res.rows.map((r: { tbl: string }) => r.tbl));
+  return { compPlant: set.has('computers'), logPlant: set.has('scan_logs') };
+}
+
 // 0. Auto-detect station based on client IP
 router.get('/detect-station', stationLimiter, async (req: Request, res: Response) => {
   try {
@@ -97,25 +115,46 @@ router.post('/', scanLimiter, async (req: Request, res: Response) => {
     }
     const clientIp = getClientIp(req);
     const userAgent = req.headers['user-agent'] || '';
+    const clientPlantRaw = (req.body.plant || '').toString().trim().toUpperCase();
+    const clientPlant: 'KIIC' | 'GIIC' | null =
+      clientPlantRaw === 'KIIC' || clientPlantRaw === 'GIIC' ? clientPlantRaw : null;
+    const { compPlant, logPlant } = await getScanPlantColumns();
 
-    // Ensure computer exists or register it automatically if new
-    await pool.query(
-      `INSERT INTO computers (computer_code, name, ip_address, is_active, last_seen_at)
-       VALUES ($1, $2, $3, true, NOW())
-       ON CONFLICT (computer_code) 
-       DO UPDATE SET 
-         last_seen_at = NOW(),
-         name = CASE WHEN computers.name = computers.computer_code THEN EXCLUDED.name ELSE computers.name END`,
-      [cleanCompCode, cleanCompName, clientIp]
-    );
+    // Ensure computer exists or register it automatically if new (preserving GPS plant)
+    let resolvedCompPlant: 'KIIC' | 'GIIC' = clientPlant || 'KIIC';
+    if (compPlant) {
+      const compRes = await pool.query(
+        `INSERT INTO computers (computer_code, name, plant, ip_address, is_active, last_seen_at)
+         VALUES ($1, $2, $3, $4, true, NOW())
+         ON CONFLICT (computer_code) 
+         DO UPDATE SET 
+           last_seen_at = NOW(),
+           name = CASE WHEN computers.name = computers.computer_code THEN EXCLUDED.name ELSE computers.name END
+         RETURNING plant`,
+        [cleanCompCode, cleanCompName, clientPlant || 'KIIC', clientIp]
+      );
+      const dbPlant = (compRes.rows[0]?.plant || '').toString().toUpperCase();
+      if (dbPlant === 'KIIC' || dbPlant === 'GIIC') {
+        resolvedCompPlant = clientPlant || dbPlant;
+      }
+    } else {
+      await pool.query(
+        `INSERT INTO computers (computer_code, name, ip_address, is_active, last_seen_at)
+         VALUES ($1, $2, $3, true, NOW())
+         ON CONFLICT (computer_code) 
+         DO UPDATE SET 
+           last_seen_at = NOW(),
+           name = CASE WHEN computers.name = computers.computer_code THEN EXCLUDED.name ELSE computers.name END`,
+        [cleanCompCode, cleanCompName, clientIp]
+      );
+    }
 
-    // Look up barcode folder (priority to client/workstation plant if specified)
-    const clientPlant = (req.body.plant || '').toString().trim().toUpperCase();
-    let folderQuery = `SELECT id, barcode, plant, part_name, description, created_at FROM barcode_folders WHERE barcode = $1`;
+    // Look up barcode folder (priority to client GPS / workstation plant)
+    let folderQuery = `SELECT id, barcode, plant, part_name, description, created_at FROM barcode_folders WHERE lower(barcode) = lower($1)`;
     const folderParams: unknown[] = [cleanBarcode];
-    if (clientPlant === 'KIIC' || clientPlant === 'GIIC') {
+    if (resolvedCompPlant === 'KIIC' || resolvedCompPlant === 'GIIC') {
       folderQuery += ` ORDER BY (plant = $2) DESC, id ASC LIMIT 1`;
-      folderParams.push(clientPlant);
+      folderParams.push(resolvedCompPlant);
     } else {
       folderQuery += ` LIMIT 1`;
     }
@@ -146,13 +185,25 @@ router.post('/', scanLimiter, async (req: Request, res: Response) => {
       }));
     }
 
-    // Record into scan_logs table
-    const logInsert = await pool.query(
-      `INSERT INTO scan_logs (computer_code, computer_name, barcode, folder_id, status, videos_count, ip_address, user_agent)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, created_at`,
-      [cleanCompCode, cleanCompName, cleanBarcode, folderId, status, videos.length, clientIp, userAgent]
-    );
+    // Record into scan_logs table with plant attribution
+    const logPlantVal: 'KIIC' | 'GIIC' =
+      folderData?.plant === 'GIIC' || folderData?.plant === 'KIIC'
+        ? (folderData.plant as 'KIIC' | 'GIIC')
+        : resolvedCompPlant;
+
+    const logInsert = logPlant
+      ? await pool.query(
+          `INSERT INTO scan_logs (computer_code, computer_name, plant, barcode, folder_id, status, videos_count, ip_address, user_agent)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING id, created_at`,
+          [cleanCompCode, cleanCompName, logPlantVal, cleanBarcode, folderId, status, videos.length, clientIp, userAgent]
+        )
+      : await pool.query(
+          `INSERT INTO scan_logs (computer_code, computer_name, barcode, folder_id, status, videos_count, ip_address, user_agent)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           RETURNING id, created_at`,
+          [cleanCompCode, cleanCompName, cleanBarcode, folderId, status, videos.length, clientIp, userAgent]
+        );
 
     const logRecord = logInsert.rows[0];
 
@@ -180,13 +231,19 @@ router.post('/', scanLimiter, async (req: Request, res: Response) => {
 });
 
 // 2. Get list of active computers (for workstation selector on scanner UI)
-router.get('/computers', async (_req: Request, res: Response) => {
+router.get('/computers', async (req: Request, res: Response) => {
   try {
+    const { compPlant } = await getScanPlantColumns();
+    const plantRaw = typeof req.query.plant === 'string' ? req.query.plant.trim().toUpperCase() : '';
+    const plantFilter = plantRaw === 'KIIC' || plantRaw === 'GIIC' ? plantRaw : '';
+    const params: unknown[] = [];
+    const plantClause = compPlant && plantFilter ? (params.push(plantFilter), ` AND plant = $${params.length}`) : '';
     const result = await pool.query(
-      `SELECT computer_code, name, location, is_active, last_seen_at 
+      `SELECT computer_code, name, location, ${compPlant ? 'plant,' : "'KIIC'::text AS plant,"} is_active, last_seen_at 
        FROM computers 
-       WHERE is_active = true 
-       ORDER BY computer_code ASC`
+       WHERE is_active = true${plantClause}
+       ORDER BY computer_code ASC`,
+      params
     );
     return res.json({ success: true, computers: result.rows });
   } catch {
@@ -197,7 +254,7 @@ router.get('/computers', async (_req: Request, res: Response) => {
 // 3. Register or sync current computer info from scanner
 router.post('/register-computer', stationLimiter, async (req: Request, res: Response) => {
   try {
-    const { computer_code, name, location } = req.body;
+    const { computer_code, name, location, plant } = req.body;
     if (!computer_code) {
       return res.status(400).json({ success: false, message: 'Workstation code (Primary Key) is required.' });
     }
@@ -218,31 +275,60 @@ router.post('/register-computer', stationLimiter, async (req: Request, res: Resp
       return res.status(400).json({ success: false, message: 'Workstation location exceeds maximum allowed length of 100 characters.' });
     }
 
-    await pool.query(
-      `INSERT INTO computers (computer_code, name, location, ip_address, is_active, last_seen_at)
-       VALUES ($1, $2, $3, $4, true, NOW())
-       ON CONFLICT (computer_code)
-       DO UPDATE SET
-         name = CASE 
-           WHEN computers.name IS NULL OR computers.name = '' OR computers.name = computers.computer_code 
-           THEN EXCLUDED.name 
-           ELSE computers.name 
-         END,
-         location = CASE 
-           WHEN computers.location IS NULL OR computers.location = '' 
-           THEN EXCLUDED.location 
-           ELSE computers.location 
-         END,
-         ip_address = COALESCE(computers.ip_address, EXCLUDED.ip_address),
-         last_seen_at = NOW(),
-         is_active = true`,
-      [cleanCode, cleanName, cleanLocation, clientIp]
-    );
+    const cleanPlant =
+      typeof plant === 'string' && (plant.trim().toUpperCase() === 'GIIC' || plant.trim().toUpperCase() === 'KIIC')
+        ? plant.trim().toUpperCase()
+        : 'KIIC';
+    const { compPlant } = await getScanPlantColumns();
+
+    if (compPlant) {
+      await pool.query(
+        `INSERT INTO computers (computer_code, name, location, plant, ip_address, is_active, last_seen_at)
+         VALUES ($1, $2, $3, $4, $5, true, NOW())
+         ON CONFLICT (computer_code)
+         DO UPDATE SET
+           name = CASE 
+             WHEN computers.name IS NULL OR computers.name = '' OR computers.name = computers.computer_code 
+             THEN EXCLUDED.name 
+             ELSE computers.name 
+           END,
+           location = CASE 
+             WHEN computers.location IS NULL OR computers.location = '' 
+             THEN EXCLUDED.location 
+             ELSE computers.location 
+           END,
+           ip_address = COALESCE(computers.ip_address, EXCLUDED.ip_address),
+           last_seen_at = NOW(),
+           is_active = true`,
+        [cleanCode, cleanName, cleanLocation, cleanPlant, clientIp]
+      );
+    } else {
+      await pool.query(
+        `INSERT INTO computers (computer_code, name, location, ip_address, is_active, last_seen_at)
+         VALUES ($1, $2, $3, $4, true, NOW())
+         ON CONFLICT (computer_code)
+         DO UPDATE SET
+           name = CASE 
+             WHEN computers.name IS NULL OR computers.name = '' OR computers.name = computers.computer_code 
+             THEN EXCLUDED.name 
+             ELSE computers.name 
+           END,
+           location = CASE 
+             WHEN computers.location IS NULL OR computers.location = '' 
+             THEN EXCLUDED.location 
+             ELSE computers.location 
+           END,
+           ip_address = COALESCE(computers.ip_address, EXCLUDED.ip_address),
+           last_seen_at = NOW(),
+           is_active = true`,
+        [cleanCode, cleanName, cleanLocation, clientIp]
+      );
+    }
 
     return res.json({
       success: true,
       message: `Station ${cleanCode} (${cleanName}) registered successfully.`,
-      computer: { code: cleanCode, name: cleanName }
+      computer: { code: cleanCode, name: cleanName, plant: cleanPlant }
     });
   } catch (error) {
     console.error('Register computer error:', error);

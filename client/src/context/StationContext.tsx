@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Computer } from '../types';
 import { apiRequest } from '../utils/api';
+import { detectAutoPlantFromGps } from '../utils/plantLocation';
 
 interface StationContextType {
   computerCode: string;
@@ -97,10 +98,12 @@ export const StationProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localStorage.setItem('qgate_station_name', cleanName);
     setIsModalOpen(false);
 
-    // Register/sync with server in background
-    apiRequest('/scan/register-computer', {
-      method: 'POST',
-      body: JSON.stringify({ computer_code: cleanCode, name: cleanName }),
+    // Register/sync with server in background (including GPS-detected plant)
+    void detectAutoPlantFromGps().then((gps) => {
+      return apiRequest('/scan/register-computer', {
+        method: 'POST',
+        body: JSON.stringify({ computer_code: cleanCode, name: cleanName, plant: gps.plant }),
+      });
     }).catch(e => console.warn('Background sync station error:', e));
   };
 

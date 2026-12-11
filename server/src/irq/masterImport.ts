@@ -6,7 +6,8 @@ import { JWT_SECRET } from '../config';
 import type { AccessUser } from '../access/repository';
 import { audit, fail, mutation } from '../access/administration';
 import { validateXlsxArchive } from '../access/xlsxArchive';
-import { buildDefaultUniqueCode } from './masters';
+import { buildDefaultUniqueCode, hasSimplificationSchema, normalizePlantFilter, PlantCode } from './masters';
+import { ensureBarcodeFolderForPart } from '../utils/barcodeFolder';
 
 export type MasterImportTarget = 'parts' | 'ng_types';
 
@@ -142,8 +143,12 @@ function readSafeCell(row: ExcelJS.Row, colIndex: number, header: string, errors
 export async function previewMasterImport(
     target: MasterImportTarget,
     buffer: Buffer,
-    actor: AccessUser
+    actor: AccessUser,
+    plantRaw?: unknown
 ) {
+    const requestedPlant = normalizePlantFilter(plantRaw);
+    const plant: PlantCode = requestedPlant || (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC');
+    const hasExt = await hasSimplificationSchema(pool);
     validateXlsxArchive(buffer);
     const workbook = new ExcelJS.Workbook();
     try {
@@ -222,6 +227,9 @@ export async function previewMasterImport(
             const uniqueCode =
                 rawUc || (partNumber && checkArea ? buildDefaultUniqueCode(partNumber, checkArea, description, model) : '');
 
+            const plantCol = upperHeaderMap.get('PLANT') || 0;
+            const rowPlant = normalizePlantFilter(readSafeCell(row, plantCol, 'PLANT', errors)) || plant;
+
             const input = {
                 check_area_code: checkArea,
                 part_number: partNumber,
@@ -234,6 +242,7 @@ export async function previewMasterImport(
                 supplier_nick_name: supplierNick,
                 unique_code: uniqueCode,
                 barcode_aliases: rawAliases,
+                plant: rowPlant,
             };
             rows.push({ row: rIdx, action: 'create', input, errors, warnings: rowWarn });
         }
@@ -303,6 +312,12 @@ export async function previewMasterImport(
             const errors: string[] = [];
             const name = readSafeCell(row, ngCol, 'NG Type', errors).slice(0, 150);
             const group = readSafeCell(row, groupCol, 'NG Group', errors).slice(0, 100) || 'Umum';
+            const plantCol = upperHeaderMap.get('PLANT') || 0;
+            const rawRowPlant = readSafeCell(row, plantCol, 'PLANT', errors).toUpperCase();
+            const ngPlant =
+                rawRowPlant === 'KIIC' || rawRowPlant === 'GIIC' || rawRowPlant === 'ALL'
+                    ? rawRowPlant
+                    : requestedPlant || 'ALL';
             if (!name && !errors.length) continue;
             if (!name) errors.push('NG Type wajib diisi.');
             const code = name
@@ -314,7 +329,7 @@ export async function previewMasterImport(
             rows.push({
                 row: rIdx,
                 action: 'create',
-                input: { name, ng_group: group, code },
+                input: { name, ng_group: group, code, plant: ngPlant },
                 errors,
                 warnings: [],
             });
@@ -361,6 +376,8 @@ export async function previewMasterImport(
         {
             stage: 'master-import-preview',
             target,
+            plant,
+            has_requested_plant: Boolean(requestedPlant),
             actor: actor.id,
             rows: rows.map((r) => ({
                 row: r.row,
@@ -379,7 +396,7 @@ export async function previewMasterImport(
         invalid: rows.filter((r) => r.errors.length > 0).length,
     };
 
-    return { target, rows, summary, warnings, preview_token: token };
+    return { target, plant: hasExt ? plant : requestedPlant || 'KIIC', rows, summary, warnings, preview_token: token };
 }
 
 export async function commitMasterImport(actorId: number, body: Record<string, unknown>) {
@@ -454,25 +471,33 @@ export async function commitMasterImport(actorId: number, body: Record<string, u
             };
         }
 
+        const hasExt = await hasSimplificationSchema(db);
+        const batchPlant: PlantCode =
+            normalizePlantFilter(body.plant) ||
+            normalizePlantFilter(payload!.plant) ||
+            'KIIC';
         let insertedCount = 0;
         let updatedCount = 0;
 
         if (target === 'parts') {
             const areaRows = (
-                await db.query('SELECT id, source_check_areas FROM inspection_working_areas')
-            ).rows as { id: number; source_check_areas: string[] }[];
-            const areaMap = new Map<string, number[]>();
+                await db.query(
+                    `SELECT id, source_check_areas${hasExt ? ', site_plant' : ''} FROM inspection_working_areas`
+                )
+            ).rows as { id: number; source_check_areas: string[]; site_plant?: PlantCode }[];
+            const areaMap = new Map<string, { id: number; site_plant?: PlantCode }[]>();
             for (const a of areaRows) {
                 for (const code of a.source_check_areas || []) {
                     const key = code.toUpperCase();
                     const list = areaMap.get(key) || [];
-                    list.push(a.id);
+                    list.push({ id: a.id, site_plant: a.site_plant });
                     areaMap.set(key, list);
                 }
             }
 
             for (const item of chosen) {
                 const inp = item!.input;
+                const rowPlant: PlantCode = normalizePlantFilter(inp.plant) || batchPlant;
                 const existing = await db.query(
                     'SELECT id FROM part_variants WHERE lower(unique_code)=lower($1) LIMIT 1',
                     [inp.unique_code]
@@ -484,48 +509,97 @@ export async function commitMasterImport(actorId: number, body: Record<string, u
                         `UPDATE part_variants
                          SET part_number=$1, check_area_code=$2, material_description=$3, model=$4,
                              product_type=$5, customer=$6, delivery_by=$7, supplier_name=$8,
-                             supplier_nick_name=$9, manufactured_by=$10, is_active=true, updated_at=now()
+                             supplier_nick_name=$9, manufactured_by=$10, is_active=true, updated_at=now()${
+                                 hasExt ? ', plant=$12' : ''
+                             }
                          WHERE id=$11`,
-                        [
-                            inp.part_number,
-                            inp.check_area_code,
-                            inp.material_description,
-                            inp.model,
-                            inp.product_type,
-                            inp.customer,
-                            inp.delivery_by,
-                            inp.supplier_name,
-                            inp.supplier_nick_name,
-                            inp.delivery_by || inp.supplier_nick_name || inp.supplier_name,
-                            partId,
-                        ]
+                        hasExt
+                            ? [
+                                  inp.part_number,
+                                  inp.check_area_code,
+                                  inp.material_description,
+                                  inp.model,
+                                  inp.product_type,
+                                  inp.customer,
+                                  inp.delivery_by,
+                                  inp.supplier_name,
+                                  inp.supplier_nick_name,
+                                  inp.delivery_by || inp.supplier_nick_name || inp.supplier_name,
+                                  partId,
+                                  rowPlant,
+                              ]
+                            : [
+                                  inp.part_number,
+                                  inp.check_area_code,
+                                  inp.material_description,
+                                  inp.model,
+                                  inp.product_type,
+                                  inp.customer,
+                                  inp.delivery_by,
+                                  inp.supplier_name,
+                                  inp.supplier_nick_name,
+                                  inp.delivery_by || inp.supplier_nick_name || inp.supplier_name,
+                                  partId,
+                              ]
                     );
                     updatedCount++;
                 } else {
                     const ins = await db.query(
-                        `INSERT INTO part_variants(
-                           part_number, check_area_code, material_description, model, product_type,
-                           customer, delivery_by, supplier_name, supplier_nick_name, manufactured_by, unique_code
-                         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-                        [
-                            inp.part_number,
-                            inp.check_area_code,
-                            inp.material_description,
-                            inp.model,
-                            inp.product_type,
-                            inp.customer,
-                            inp.delivery_by,
-                            inp.supplier_name,
-                            inp.supplier_nick_name,
-                            inp.delivery_by || inp.supplier_nick_name || inp.supplier_name,
-                            inp.unique_code,
-                        ]
+                        hasExt
+                            ? `INSERT INTO part_variants(
+                                 part_number, check_area_code, material_description, model, product_type,
+                                 customer, delivery_by, supplier_name, supplier_nick_name, manufactured_by, unique_code, plant
+                               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`
+                            : `INSERT INTO part_variants(
+                                 part_number, check_area_code, material_description, model, product_type,
+                                 customer, delivery_by, supplier_name, supplier_nick_name, manufactured_by, unique_code
+                               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+                        hasExt
+                            ? [
+                                  inp.part_number,
+                                  inp.check_area_code,
+                                  inp.material_description,
+                                  inp.model,
+                                  inp.product_type,
+                                  inp.customer,
+                                  inp.delivery_by,
+                                  inp.supplier_name,
+                                  inp.supplier_nick_name,
+                                  inp.delivery_by || inp.supplier_nick_name || inp.supplier_name,
+                                  inp.unique_code,
+                                  rowPlant,
+                              ]
+                            : [
+                                  inp.part_number,
+                                  inp.check_area_code,
+                                  inp.material_description,
+                                  inp.model,
+                                  inp.product_type,
+                                  inp.customer,
+                                  inp.delivery_by,
+                                  inp.supplier_name,
+                                  inp.supplier_nick_name,
+                                  inp.delivery_by || inp.supplier_nick_name || inp.supplier_name,
+                                  inp.unique_code,
+                              ]
                     );
                     partId = ins.rows[0].id;
                     insertedCount++;
                 }
 
-                const linkedAreas = areaMap.get(inp.check_area_code.toUpperCase()) || [];
+                await ensureBarcodeFolderForPart(db, {
+                    partNumber: inp.part_number,
+                    plant: rowPlant,
+                    actorId,
+                    partName: inp.material_description || inp.model || inp.part_number,
+                    description: inp.material_description || null,
+                });
+
+                const candidates = areaMap.get(inp.check_area_code.toUpperCase()) || [];
+                const plantFiltered = hasExt
+                    ? candidates.filter((a) => !a.site_plant || a.site_plant === rowPlant)
+                    : candidates;
+                const linkedAreas = (plantFiltered.length ? plantFiltered : candidates).map((a) => a.id);
                 for (const areaId of linkedAreas) {
                     await db.query(
                         'INSERT INTO part_variant_areas(part_variant_id, working_area_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
@@ -555,21 +629,48 @@ export async function commitMasterImport(actorId: number, body: Record<string, u
         } else {
             for (const item of chosen) {
                 const inp = item!.input;
+                const ngPlant =
+                    inp.plant === 'KIIC' || inp.plant === 'GIIC' || inp.plant === 'ALL'
+                        ? inp.plant
+                        : 'ALL';
                 const existing = await db.query(
-                    'SELECT id FROM ng_types WHERE lower(name)=lower($1) LIMIT 1',
+                    hasExt
+                        ? 'SELECT id, plant FROM ng_types WHERE lower(name)=lower($1) LIMIT 1'
+                        : 'SELECT id FROM ng_types WHERE lower(name)=lower($1) LIMIT 1',
                     [inp.name]
                 );
                 if (existing.rowCount) {
-                    await db.query(
-                        'UPDATE ng_types SET ng_group=$1, is_active=true, updated_at=now() WHERE id=$2',
-                        [inp.ng_group || 'Umum', existing.rows[0].id]
-                    );
+                    if (hasExt) {
+                        const curPlant = existing.rows[0].plant || 'ALL';
+                        const mergedPlant =
+                            curPlant === ngPlant || curPlant === 'ALL'
+                                ? curPlant
+                                : ngPlant === 'ALL'
+                                    ? 'ALL'
+                                    : 'ALL';
+                        await db.query(
+                            'UPDATE ng_types SET ng_group=$1, plant=$2, is_active=true, updated_at=now() WHERE id=$3',
+                            [inp.ng_group || 'Umum', mergedPlant, existing.rows[0].id]
+                        );
+                    } else {
+                        await db.query(
+                            'UPDATE ng_types SET ng_group=$1, is_active=true, updated_at=now() WHERE id=$2',
+                            [inp.ng_group || 'Umum', existing.rows[0].id]
+                        );
+                    }
                     updatedCount++;
                 } else {
-                    await db.query(
-                        'INSERT INTO ng_types(code, name, ng_group) VALUES($1,$2,$3)',
-                        [inp.code, inp.name, inp.ng_group || 'Umum']
-                    );
+                    if (hasExt) {
+                        await db.query(
+                            'INSERT INTO ng_types(code, name, ng_group, plant) VALUES($1,$2,$3,$4)',
+                            [inp.code, inp.name, inp.ng_group || 'Umum', ngPlant]
+                        );
+                    } else {
+                        await db.query(
+                            'INSERT INTO ng_types(code, name, ng_group) VALUES($1,$2,$3)',
+                            [inp.code, inp.name, inp.ng_group || 'Umum']
+                        );
+                    }
                     insertedCount++;
                 }
             }
@@ -583,18 +684,29 @@ export async function commitMasterImport(actorId: number, body: Record<string, u
             typeof body.filename === 'string'
                 ? body.filename.replace(/[\r\n]/g, '').slice(0, 255)
                 : `${target}.xlsx`;
-        await audit(db, actorId, 'master.import', 'master_import', operationId, null, {
-            target,
-            filename,
-            inserted: insertedCount,
-            updated: updatedCount,
-            skipped: rows.length - chosen.length,
-        });
+        await audit(
+            db,
+            actorId,
+            'master.import',
+            'master_import',
+            operationId,
+            null,
+            {
+                target,
+                plant: batchPlant,
+                filename,
+                inserted: insertedCount,
+                updated: updatedCount,
+                skipped: rows.length - chosen.length,
+            },
+            batchPlant
+        );
 
         return {
             replayed: false,
             operation_id: operationId,
             target,
+            plant: batchPlant,
             inserted: insertedCount,
             updated: updatedCount,
             message: `Impor master selesai: ${insertedCount} baru, ${updatedCount} diperbarui.`,

@@ -22,7 +22,7 @@ export const menus = [
 ];
 export const roles = [
     { name: 'Super Admin', bound: false, employee: false, permissions: [...permissions], menus: menus.map(m => m.key) },
-    { name: 'Admin QC', bound: false, employee: false, permissions: permissions.filter(p => !['user.manage', 'user.import', 'role.manage', 'inspection.approve'].includes(p)), menus: menus.filter(m => !['user.manage', 'role.manage'].includes(m.key)).map(m => m.key) },
+    { name: 'Admin QC', bound: false, employee: false, permissions: permissions.filter(p => !['role.manage', 'inspection.approve'].includes(p)), menus: menus.filter(m => !['role.manage'].includes(m.key)).map(m => m.key) },
     { name: 'Supervisor', bound: false, employee: false, permissions: ['dashboard.view', 'dashboard.export', 'scan_logs.view_all', 'scan_logs.export', 'inspection_dashboard.view', 'inspection_dashboard.export', 'inspection.view_all', 'inspection.edit_all', 'inspection.approve', 'inspection.delete'], menus: ['dashboard', 'scan_logs', 'inspection.dashboard', 'inspection.history'] },
     { name: 'Operator', bound: true, employee: true, permissions: ['scanner.use', 'scan_logs.view_own', 'inspection.create', 'inspection.view_own', 'inspection.edit_own'], menus: ['scanner', 'inspection.form', 'inspection.history'] },
     { name: 'Operator Migrasi', bound: true, employee: true, permissions: ['scanner.use', 'scan_logs.view_own', 'scan_logs.export'], menus: ['scanner', 'scan_logs'] },

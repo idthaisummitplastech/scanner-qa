@@ -8,6 +8,9 @@ import {
     createWorkingArea,
     updateWorkingArea,
     syncWorkingAreaPartLinks,
+    listWorkingAreaParts,
+    mutateWorkingAreaPartLinks,
+    lookupMasterByCode,
     listShifts,
     createShift,
     updateShift,
@@ -20,6 +23,12 @@ import {
     listNgTypes,
     createNgType,
     updateNgType,
+    listQGates,
+    createQGate,
+    updateQGate,
+    listSubparts,
+    createSubpart,
+    updateSubpart,
     listParts,
     getPartDetail,
     createPart,
@@ -52,9 +61,9 @@ const respondError = (res: Response, e: unknown) => {
 };
 
 /* ─── Working Areas ─── */
-router.get('/areas', async (_req, res) => {
+router.get('/areas', async (req, res) => {
     try {
-        res.json({ success: true, items: await listWorkingAreas() });
+        res.json({ success: true, items: await listWorkingAreas(req.query) });
     } catch (e) {
         respondError(res, e);
     }
@@ -98,6 +107,39 @@ router.post('/areas/:id/sync-parts', async (req, res) => {
             ...result,
             message: `${result.linked_count} part baru ditautkan ke area kerja ini.`,
         });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.get('/areas/:id/parts', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        res.json({ success: true, ...(await listWorkingAreaParts(idParam, req.query)) });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/areas/:id/parts', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            mutateWorkingAreaPartLinks(db, actor.id, idParam, req.body)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: 'Tautan part pada area kerja berhasil diperbarui.',
+        });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.get('/lookup-code', async (req, res) => {
+    try {
+        res.json({ success: true, ...(await lookupMasterByCode(req.query)) });
     } catch (e) {
         respondError(res, e);
     }
@@ -231,6 +273,70 @@ router.put('/ng-types/:id', async (req, res) => {
     }
 });
 
+/* ─── QGates ─── */
+router.get('/qgates', async (req, res) => {
+    try {
+        res.json({ success: true, items: await listQGates(req.query) });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/qgates', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createQGate(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'QGate ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/qgates/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateQGate(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'QGate diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── Subparts ─── */
+router.get('/subparts', async (req, res) => {
+    try {
+        res.json({ success: true, ...(await listSubparts(req.query)) });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/subparts', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createSubpart(db, actor.id, req.body)
+        );
+        res.status(201).json({ success: true, item, message: 'Subpart ditambahkan.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/subparts/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateSubpart(db, actor.id, idParam, req.body)
+        );
+        res.json({ success: true, item, message: 'Subpart diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
 /* ─── Part Variants ─── */
 router.get('/parts', async (req, res) => {
     try {
@@ -308,7 +414,8 @@ router.post(
         try {
             if (!req.file) fail(400, 'Pilih file .xlsx.');
             const target = normalizeTarget(req.query.target || req.body?.target);
-            const result = await previewMasterImport(target, req.file!.buffer, req.user!);
+            const plant = req.query.plant || req.body?.plant;
+            const result = await previewMasterImport(target, req.file!.buffer, req.user!, plant);
             res.json({ success: true, ...result });
         } catch (e) {
             respondError(res, e);

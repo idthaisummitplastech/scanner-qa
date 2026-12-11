@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
     AlertCircle,
     Check,
@@ -6,21 +8,25 @@ import {
     ChevronLeft,
     ChevronRight,
     Clock,
+    Download,
     Edit3,
     Eye,
-    History,
+    FileSpreadsheet,
+    FileText,
     Loader2,
     Plus,
     RotateCcw,
     Search,
     ShieldAlert,
+    SlidersHorizontal,
     Trash2,
     X,
     XCircle,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { ApiError, apiRequest } from '../utils/api';
+import { DropdownMenu } from '../components/DropdownMenu';
+import { ApiError, apiRequest, downloadAuthenticatedFile, saveOrDownloadBlob } from '../utils/api';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import type { IrqOptionsPayload } from './InspectionForm';
 import {
@@ -32,16 +38,19 @@ import {
 interface InspectionListItem {
     id: number;
     receipt_code: string;
+    plant?: 'KIIC' | 'GIIC' | 'CUSTOMER';
     working_date: string;
     shift_id: number;
     shift_name: string;
     inspector_user_id: number | null;
     inspector_name: string;
     inspector_username: string | null;
-    inspection_type_id: number;
+    inspection_type_id: number | null;
     inspection_type_name: string;
     working_area_id: number;
     working_area_name: string;
+    qgate_name?: string;
+    photo_count?: number;
     status: 'active' | 'deleted';
     delete_reason: string | null;
     deleted_at: string | null;
@@ -109,8 +118,11 @@ function extractProposedPreview(proposedPayload: Record<string, unknown>): DiffS
 export const InspectionHistory: React.FC = () => {
     const { can } = useAuth();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
 
-    const [activeTab, setActiveTab] = useState<'list' | 'approvals'>('list');
+    const [activeTab, setActiveTab] = useState<'list' | 'approvals'>(() =>
+        searchParams.get('tab') === 'approvals' ? 'approvals' : 'list'
+    );
     const [options, setOptions] = useState<IrqOptionsPayload | null>(null);
     const [capabilities, setCapabilities] = useState<ActorCapabilities>({
         is_super_admin: false,
@@ -129,6 +141,11 @@ export const InspectionHistory: React.FC = () => {
     const [loadingList, setLoadingList] = useState(true);
 
     // Filters
+    const [filterPlant, setFilterPlant] = useState<'' | 'KIIC' | 'GIIC' | 'CUSTOMER'>(() => {
+        const p = searchParams.get('plant');
+        return p === 'KIIC' || p === 'GIIC' || p === 'CUSTOMER' ? p : '';
+    });
+    const [exportBusy, setExportBusy] = useState<'xlsx' | 'csv' | 'pdf' | null>(null);
     const [fromDate, setFromDate] = useState('');
     const [toDate, setToDate] = useState('');
     const [filterAreaId, setFilterAreaId] = useState('');
@@ -138,6 +155,7 @@ export const InspectionHistory: React.FC = () => {
     const [filterHasNg, setFilterHasNg] = useState('');
     const [filterPendingOnly, setFilterPendingOnly] = useState(false);
     const [filterStatus, setFilterStatus] = useState<'active' | 'deleted' | 'all'>('active');
+    const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
     // Approval queue tab state
     const [editRequests, setEditRequests] = useState<InspectionEditRequestRecord[]>([]);
@@ -197,10 +215,150 @@ export const InspectionHistory: React.FC = () => {
         }
     }, []);
 
+    const buildExportQuery = useCallback(() => {
+        const params = new URLSearchParams();
+        if (filterPlant) params.set('plant', filterPlant);
+        if (fromDate) params.set('from_date', fromDate);
+        if (toDate) params.set('to_date', toDate);
+        if (filterAreaId) params.set('working_area_id', filterAreaId);
+        if (filterShiftId) params.set('shift_id', filterShiftId);
+        if (filterPartQ.trim()) params.set('part_q', filterPartQ.trim());
+        if (filterInspectorQ.trim()) params.set('inspector_q', filterInspectorQ.trim());
+        if (filterHasNg) params.set('has_ng', filterHasNg);
+        if (filterPendingOnly) params.set('pending_approval', 'true');
+        if (filterStatus !== 'active') params.set('status', filterStatus);
+        return params;
+    }, [
+        filterPlant,
+        fromDate,
+        toDate,
+        filterAreaId,
+        filterShiftId,
+        filterPartQ,
+        filterInspectorQ,
+        filterHasNg,
+        filterPendingOnly,
+        filterStatus,
+    ]);
+
+    const handleExportHistory = async (fmt: 'xlsx' | 'csv' | 'pdf') => {
+        setExportBusy(fmt);
+        setBanner(null);
+        try {
+            const params = buildExportQuery();
+            params.set('format', fmt === 'pdf' ? 'json' : fmt);
+            const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+            const plantTag = filterPlant ? `_${filterPlant.toLowerCase()}` : '';
+
+            if (fmt === 'xlsx' || fmt === 'csv') {
+                await downloadAuthenticatedFile(
+                    `/inspections/export?${params.toString()}`,
+                    `riwayat_inspeksi${plantTag}_${stamp}.${fmt}`
+                );
+                return;
+            }
+
+            const res = await apiRequest<{
+                lines: Array<{
+                    receipt_code: string;
+                    plant: string;
+                    working_date: string;
+                    shift_name: string;
+                    working_area_name: string;
+                    qgate_name: string;
+                    inspector_name: string;
+                    part_number: string;
+                    subpart_name: string;
+                    method_name: string;
+                    total_ok: number;
+                    total_ng: number;
+                    total_instant_repair: number;
+                    defects_summary: string;
+                }>;
+                plantLabel: string;
+            }>(`/inspections/export?${params.toString()}`);
+
+            const rows = res.lines || [];
+            const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            doc.setFillColor(15, 118, 110);
+            doc.rect(14, 10, 269, 15, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFontSize(13);
+            doc.setFont('helvetica', 'bold');
+            doc.text(
+                `SYSTEM-QGATE - RIWAYAT INPUT INSPEKSI${filterPlant ? ` (${filterPlant})` : ''}`,
+                18,
+                19.5
+            );
+            doc.setTextColor(51, 65, 85);
+            doc.setFontSize(8.5);
+            doc.setFont('helvetica', 'normal');
+            doc.text(
+                `Diekspor: ${new Date().toLocaleString('id-ID')} | Plant: ${filterPlant || 'Semua'} | Total Baris Part: ${rows.length}`,
+                14,
+                30
+            );
+            autoTable(doc, {
+                startY: 34,
+                head: [
+                    [
+                        '#',
+                        'Kode Struk',
+                        'Tanggal',
+                        'Plant',
+                        'Shift',
+                        'Area Kerja',
+                        'QGate',
+                        'Inspector',
+                        'Part Number',
+                        'Subpart',
+                        'Cara Cek',
+                        'OK',
+                        'NG',
+                        'Repair',
+                        'Rincian NG',
+                    ],
+                ],
+                body: rows.map((r, idx) => [
+                    idx + 1,
+                    r.receipt_code,
+                    r.working_date,
+                    r.plant,
+                    r.shift_name,
+                    r.working_area_name,
+                    r.qgate_name || '-',
+                    r.inspector_name,
+                    r.part_number,
+                    r.subpart_name || '-',
+                    r.method_name,
+                    r.total_ok,
+                    r.total_ng,
+                    r.total_instant_repair,
+                    r.defects_summary || '-',
+                ]),
+                theme: 'striped',
+                styles: { fontSize: 7, cellPadding: 1.8 },
+                headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+            });
+            await saveOrDownloadBlob(
+                doc.output('blob'),
+                `riwayat_inspeksi${plantTag}_${stamp}.pdf`
+            );
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Gagal mengekspor riwayat inspeksi.',
+            });
+        } finally {
+            setExportBusy(null);
+        }
+    };
+
     const fetchList = useCallback(async () => {
         setLoadingList(true);
         try {
             const params = new URLSearchParams({ page: String(page), limit: '20' });
+            if (filterPlant) params.set('plant', filterPlant);
             if (fromDate) params.set('from_date', fromDate);
             if (toDate) params.set('to_date', toDate);
             if (filterAreaId) params.set('working_area_id', filterAreaId);
@@ -231,6 +389,7 @@ export const InspectionHistory: React.FC = () => {
         }
     }, [
         page,
+        filterPlant,
         fromDate,
         toDate,
         filterAreaId,
@@ -250,6 +409,7 @@ export const InspectionHistory: React.FC = () => {
                 limit: '20',
                 status: reqStatusFilter,
             });
+            if (filterPlant) params.set('plant', filterPlant);
             const res = await apiRequest<{
                 items: InspectionEditRequestRecord[];
                 pagination: { page: number; total: number; total_pages: number };
@@ -268,7 +428,14 @@ export const InspectionHistory: React.FC = () => {
         } finally {
             setLoadingReqs(false);
         }
-    }, [reqPage, reqStatusFilter]);
+    }, [reqPage, reqStatusFilter, filterPlant]);
+
+    useEffect(() => {
+        const qpTab = searchParams.get('tab');
+        if (qpTab === 'approvals') setActiveTab('approvals');
+        const qpPlant = searchParams.get('plant');
+        if (qpPlant === 'KIIC' || qpPlant === 'GIIC') setFilterPlant(qpPlant);
+    }, [searchParams]);
 
     useEffect(() => {
         void loadOptions();
@@ -419,35 +586,112 @@ export const InspectionHistory: React.FC = () => {
     };
 
     const pendingCount = editRequests.filter((r) => r.status === 'pending').length;
+    const activeAdvancedFilterCount = [
+        filterAreaId,
+        fromDate,
+        toDate,
+        filterShiftId,
+        filterHasNg,
+        filterInspectorQ.trim(),
+        filterPendingOnly ? '1' : '',
+        filterStatus !== 'active' ? filterStatus : '',
+    ].filter(Boolean).length;
+
+    const resetListFilters = () => {
+        setFilterPlant('');
+        setFilterAreaId('');
+        setFromDate('');
+        setToDate('');
+        setFilterShiftId('');
+        setFilterPartQ('');
+        setFilterInspectorQ('');
+        setFilterHasNg('');
+        setFilterPendingOnly(false);
+        setFilterStatus('active');
+        setPage(1);
+    };
+
+    const exportMenuItems = [
+        {
+            id: 'xlsx',
+            label: exportBusy === 'xlsx' ? 'Menyiapkan Excel...' : 'Ekspor ke Excel (.xlsx)',
+            description: '2 sheet: Riwayat Batch & Detail Part/NG',
+            icon:
+                exportBusy === 'xlsx' ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-500" />
+                ) : (
+                    <FileSpreadsheet className="w-4 h-4 text-slate-400" />
+                ),
+            disabled: exportBusy !== null || totalRows === 0,
+            onClick: () => void handleExportHistory('xlsx'),
+        },
+        {
+            id: 'csv',
+            label: exportBusy === 'csv' ? 'Menyiapkan CSV...' : 'Ekspor ke CSV (.csv)',
+            description: 'Format datar untuk olah data cepat',
+            icon:
+                exportBusy === 'csv' ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-500" />
+                ) : (
+                    <Download className="w-4 h-4 text-slate-400" />
+                ),
+            disabled: exportBusy !== null || totalRows === 0,
+            onClick: () => void handleExportHistory('csv'),
+        },
+        {
+            id: 'pdf',
+            label: exportBusy === 'pdf' ? 'Menyiapkan PDF...' : 'Ekspor ke PDF (.pdf)',
+            description: 'Laporan cetak landscape A4',
+            icon:
+                exportBusy === 'pdf' ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-500" />
+                ) : (
+                    <FileText className="w-4 h-4 text-slate-400" />
+                ),
+            disabled: exportBusy !== null || totalRows === 0,
+            onClick: () => void handleExportHistory('pdf'),
+        },
+    ];
 
     return (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5">
             {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                    <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
-                        <History className="w-4 h-4" />
-                        Log & Persetujuan Inspeksi
-                    </div>
-                    <h1 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
                         Riwayat Input Inspeksi
                     </h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
                         {capabilities.can_view_all
-                            ? 'Pantau seluruh riwayat inspeksi di area akses Anda, setujui pengajuan edit, atau koreksi data.'
+                            ? 'Pantau riwayat inspeksi di area akses Anda, setujui pengajuan edit, atau ekspor laporan.'
                             : 'Lihat riwayat inspeksi Anda sendiri dan ajukan koreksi dalam batas waktu 24 jam.'}
                     </p>
                 </div>
-                {can('inspection.create') && (
-                    <button
-                        type="button"
-                        onClick={() => navigate('/inspections/new')}
-                        className="inline-flex items-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors"
-                    >
-                        <Plus className="w-4 h-4" />
-                        Input Inspeksi Baru
-                    </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                    <DropdownMenu
+                        label={exportBusy ? 'Mengekspor...' : 'Ekspor'}
+                        icon={
+                            exportBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500" />
+                            ) : (
+                                <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            )
+                        }
+                        disabled={exportBusy !== null || totalRows === 0}
+                        items={exportMenuItems}
+                        menuWidthClass="w-60"
+                    />
+                    {can('inspection.create') && (
+                        <button
+                            type="button"
+                            onClick={() => navigate('/inspections/new')}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 px-3.5 py-2 text-xs font-semibold text-white transition"
+                        >
+                            <Plus className="w-4 h-4" />
+                            <span>Input Inspeksi</span>
+                        </button>
+                    )}
+                </div>
             </div>
 
             {banner && (
@@ -477,41 +721,36 @@ export const InspectionHistory: React.FC = () => {
                 </div>
             )}
 
-            {/* Tabs */}
-            <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+            {/* Clean Underline Tabs */}
+            <div className="flex items-center gap-5 border-b border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar">
                 <button
                     type="button"
                     onClick={() => setActiveTab('list')}
-                    className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                    className={`pb-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 transition-colors ${
                         activeTab === 'list'
-                            ? 'bg-teal-600 text-white'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            ? 'border-teal-600 dark:border-teal-400 text-teal-700 dark:text-teal-300'
+                            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                 >
-                    Daftar Inspeksi ({totalRows})
+                    Daftar Inspeksi{' '}
+                    <span className="ml-1 font-mono text-[11px] opacity-75">({totalRows})</span>
                 </button>
                 <button
                     type="button"
                     onClick={() => setActiveTab('approvals')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                    className={`pb-2.5 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 transition-colors ${
                         activeTab === 'approvals'
-                            ? 'bg-teal-600 text-white'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            ? 'border-teal-600 dark:border-teal-400 text-teal-700 dark:text-teal-300'
+                            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                 >
                     <span>
                         {capabilities.can_approve
-                            ? 'Antrean Approval Perubahan'
-                            : 'Status Pengajuan Edit Saya'}
+                            ? 'Antrean Approval'
+                            : 'Pengajuan Edit Saya'}
                     </span>
                     {reqStatusFilter === 'pending' && reqTotalRows > 0 && (
-                        <span
-                            className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                                activeTab === 'approvals'
-                                    ? 'bg-white text-teal-700'
-                                    : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                            }`}
-                        >
+                        <span className="rounded-full px-1.5 py-0.5 text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300">
                             {pendingCount || reqTotalRows}
                         </span>
                     )}
@@ -520,168 +759,359 @@ export const InspectionHistory: React.FC = () => {
 
             {activeTab === 'list' ? (
                 <div className="space-y-4">
-                    {/* Filter Bar */}
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                        <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-slate-500">
-                                Cari Receipt / Part Number
-                            </label>
-                            <div className="relative">
-                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    {/* Compact Filter Toolbar + Collapsible Advanced Filters */}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-3 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                            <div className="relative flex-1 min-w-0">
+                                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                                 <input
                                     type="text"
+                                    aria-label="Cari Receipt atau Part Number"
                                     value={filterPartQ}
                                     onChange={(e) => {
                                         setFilterPartQ(e.target.value);
                                         setPage(1);
                                     }}
-                                    placeholder="INSP-... / part / model..."
-                                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                                    placeholder="Cari kode struk, part number, atau model..."
+                                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-50 dark:bg-slate-900 pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
                                 />
                             </div>
-                        </div>
 
-                        <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-slate-500">Area Kerja</label>
-                            <select
-                                value={filterAreaId}
-                                onChange={(e) => {
-                                    setFilterAreaId(e.target.value);
-                                    setPage(1);
-                                }}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                            >
-                                <option value="">Semua Area Izin</option>
-                                {(options?.working_areas || []).map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                        {a.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-slate-500">Dari Tanggal</label>
-                            <input
-                                type="date"
-                                value={fromDate}
-                                onChange={(e) => {
-                                    setFromDate(e.target.value);
-                                    setPage(1);
-                                }}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-slate-500">
-                                Sampai Tanggal
-                            </label>
-                            <input
-                                type="date"
-                                value={toDate}
-                                onChange={(e) => {
-                                    setToDate(e.target.value);
-                                    setPage(1);
-                                }}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-slate-500">Shift</label>
-                            <select
-                                value={filterShiftId}
-                                onChange={(e) => {
-                                    setFilterShiftId(e.target.value);
-                                    setPage(1);
-                                }}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                            >
-                                <option value="">Semua Shift</option>
-                                {(options?.shifts || []).map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                        {s.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-slate-500">Status NG</label>
-                            <select
-                                value={filterHasNg}
-                                onChange={(e) => {
-                                    setFilterHasNg(e.target.value);
-                                    setPage(1);
-                                }}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                            >
-                                <option value="">Semua (OK & NG)</option>
-                                <option value="true">Ada NG (&gt; 0)</option>
-                                <option value="false">Zero NG</option>
-                            </select>
-                        </div>
-
-                        {capabilities.can_view_all && (
-                            <div className="space-y-1">
-                                <label className="text-[11px] font-medium text-slate-500">
-                                    Cari Inspector
-                                </label>
-                                <input
-                                    type="text"
-                                    value={filterInspectorQ}
-                                    onChange={(e) => {
-                                        setFilterInspectorQ(e.target.value);
-                                        setPage(1);
-                                    }}
-                                    placeholder="Nama / username..."
-                                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                                />
-                            </div>
-                        )}
-
-                        {capabilities.is_super_admin ? (
-                            <div className="space-y-1">
-                                <label className="text-[11px] font-medium text-slate-500">
-                                    Status Data (Super Admin)
-                                </label>
+                            <div className="flex items-center gap-2">
                                 <select
-                                    value={filterStatus}
+                                    aria-label="Filter Plant"
+                                    value={filterPlant}
                                     onChange={(e) => {
-                                        setFilterStatus(
-                                            e.target.value as 'active' | 'deleted' | 'all'
-                                        );
+                                        setFilterPlant(e.target.value as '' | 'KIIC' | 'GIIC' | 'CUSTOMER');
                                         setPage(1);
                                     }}
-                                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                                    className="flex-1 sm:flex-none rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-700 dark:text-slate-200"
                                 >
-                                    <option value="active">Aktif Saja</option>
-                                    <option value="deleted">Terhapus (Soft Delete)</option>
-                                    <option value="all">Semua Status</option>
+                                    <option value="">Semua Plant</option>
+                                    <option value="KIIC">KIIC</option>
+                                    <option value="GIIC">GIIC</option>
+                                    <option value="CUSTOMER">Customer</option>
                                 </select>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAdvancedFilters((v) => !v)}
+                                    aria-expanded={showAdvancedFilters}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition shrink-0 ${
+                                        showAdvancedFilters || activeAdvancedFilterCount > 0
+                                            ? 'border-teal-500/60 bg-teal-50 dark:bg-teal-500/10 text-teal-700 dark:text-teal-300'
+                                            : 'border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                                    }`}
+                                >
+                                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                                    <span>Filter</span>
+                                    {activeAdvancedFilterCount > 0 && (
+                                        <span className="rounded-full bg-teal-600 text-white px-1.5 py-0.2 text-[10px] font-bold">
+                                            {activeAdvancedFilterCount}
+                                        </span>
+                                    )}
+                                </button>
+
+                                {(activeAdvancedFilterCount > 0 || filterPlant || filterPartQ) && (
+                                    <button
+                                        type="button"
+                                        onClick={resetListFilters}
+                                        title="Reset semua filter"
+                                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700/90 text-slate-500 hover:text-slate-900 dark:hover:text-white transition shrink-0"
+                                    >
+                                        <RotateCcw className="w-3.5 h-3.5" />
+                                    </button>
+                                )}
                             </div>
-                        ) : (
-                            <div className="flex items-end pb-1.5">
-                                <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={filterPendingOnly}
+                        </div>
+
+                        {showAdvancedFilters && (
+                            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                <div className="space-y-1">
+                                    <label className="text-[11px] font-medium text-slate-500">Area Kerja</label>
+                                    <select
+                                        value={filterAreaId}
                                         onChange={(e) => {
-                                            setFilterPendingOnly(e.target.checked);
+                                            setFilterAreaId(e.target.value);
                                             setPage(1);
                                         }}
-                                        className="rounded border-slate-400 text-teal-600 focus:ring-teal-500"
+                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                    >
+                                        <option value="">Semua Area Izin</option>
+                                        {(options?.working_areas || []).map((a) => (
+                                            <option key={a.id} value={a.id}>
+                                                {a.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label className="text-[11px] font-medium text-slate-500">Dari Tanggal</label>
+                                    <input
+                                        type="date"
+                                        value={fromDate}
+                                        onChange={(e) => {
+                                            setFromDate(e.target.value);
+                                            setPage(1);
+                                        }}
+                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
                                     />
-                                    Hanya Menunggu Approval
-                                </label>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label className="text-[11px] font-medium text-slate-500">Sampai Tanggal</label>
+                                    <input
+                                        type="date"
+                                        value={toDate}
+                                        onChange={(e) => {
+                                            setToDate(e.target.value);
+                                            setPage(1);
+                                        }}
+                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                    />
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label className="text-[11px] font-medium text-slate-500">Shift</label>
+                                    <select
+                                        value={filterShiftId}
+                                        onChange={(e) => {
+                                            setFilterShiftId(e.target.value);
+                                            setPage(1);
+                                        }}
+                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                    >
+                                        <option value="">Semua Shift</option>
+                                        {(options?.shifts || []).map((s) => (
+                                            <option key={s.id} value={s.id}>
+                                                {s.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label className="text-[11px] font-medium text-slate-500">Status NG</label>
+                                    <select
+                                        value={filterHasNg}
+                                        onChange={(e) => {
+                                            setFilterHasNg(e.target.value);
+                                            setPage(1);
+                                        }}
+                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                    >
+                                        <option value="">Semua (OK &amp; NG)</option>
+                                        <option value="true">Ada NG (&gt; 0)</option>
+                                        <option value="false">Zero NG</option>
+                                    </select>
+                                </div>
+
+                                {capabilities.can_view_all && (
+                                    <div className="space-y-1">
+                                        <label className="text-[11px] font-medium text-slate-500">Cari Inspector</label>
+                                        <input
+                                            type="text"
+                                            value={filterInspectorQ}
+                                            onChange={(e) => {
+                                                setFilterInspectorQ(e.target.value);
+                                                setPage(1);
+                                            }}
+                                            placeholder="Nama / username..."
+                                            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                        />
+                                    </div>
+                                )}
+
+                                {capabilities.is_super_admin ? (
+                                    <div className="space-y-1">
+                                        <label className="text-[11px] font-medium text-slate-500">
+                                            Status Data (Super Admin)
+                                        </label>
+                                        <select
+                                            value={filterStatus}
+                                            onChange={(e) => {
+                                                setFilterStatus(
+                                                    e.target.value as 'active' | 'deleted' | 'all'
+                                                );
+                                                setPage(1);
+                                            }}
+                                            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                                        >
+                                            <option value="active">Aktif Saja</option>
+                                            <option value="deleted">Terhapus (Soft Delete)</option>
+                                            <option value="all">Semua Status</option>
+                                        </select>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-end pb-2">
+                                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={filterPendingOnly}
+                                                onChange={(e) => {
+                                                    setFilterPendingOnly(e.target.checked);
+                                                    setPage(1);
+                                                }}
+                                                className="rounded border-slate-400 text-teal-600 focus:ring-teal-500"
+                                            />
+                                            Hanya Menunggu Approval
+                                        </label>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>
 
-                    {/* Table */}
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] overflow-hidden shadow-sm">
-                        <div className="overflow-x-auto">
+                    {/* Responsive Container: Mobile Cards + Desktop Table */}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
+                        {/* Mobile Card List (Honeywell EDA52 / Phone) */}
+                        <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                            {loadingList ? (
+                                <div className="p-8 text-center text-xs text-slate-500">
+                                    <Loader2 className="w-4 h-4 animate-spin text-teal-500 inline mr-2" />
+                                    Memuat riwayat inspeksi...
+                                </div>
+                            ) : items.length === 0 ? (
+                                <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                                    Belum ada data inspeksi yang cocok dengan filter ini.
+                                </div>
+                            ) : (
+                                items.map((row) => (
+                                    <div
+                                        key={row.id}
+                                        className={`p-3.5 space-y-2.5 ${row.status === 'deleted' ? 'opacity-70' : ''}`}
+                                    >
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="font-mono text-xs font-bold text-teal-700 dark:text-teal-300">
+                                                        {row.receipt_code}
+                                                    </span>
+                                                    {row.plant && (
+                                                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                                            {row.plant}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                                    {row.working_date} · {row.shift_name}
+                                                </p>
+                                            </div>
+                                            <div className="flex flex-col items-end gap-1 shrink-0">
+                                                {row.status === 'deleted' ? (
+                                                    <span className="rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                                                        Terhapus
+                                                    </span>
+                                                ) : (
+                                                    <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                                        Aktif
+                                                    </span>
+                                                )}
+                                                {row.pending_edit_request_id && (
+                                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                                        <Clock className="w-2.5 h-2.5" /> Approval
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="text-xs text-slate-700 dark:text-slate-200 space-y-0.5">
+                                            <div className="font-medium truncate">{row.working_area_name}</div>
+                                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                                {row.inspector_name} · {row.part_summary || `${row.line_count} part`}
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-3 gap-2 text-center">
+                                            <div className="rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 py-1.5">
+                                                <span className="text-[10px] text-slate-500 block">OK</span>
+                                                <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                                    {row.total_ok}
+                                                </span>
+                                            </div>
+                                            <div className="rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 py-1.5">
+                                                <span className="text-[10px] text-slate-500 block">NG</span>
+                                                <span
+                                                    className={`text-xs font-mono font-bold ${
+                                                        row.total_ng > 0
+                                                            ? 'text-rose-600 dark:text-rose-400'
+                                                            : 'text-slate-400'
+                                                    }`}
+                                                >
+                                                    {row.total_ng}
+                                                </span>
+                                            </div>
+                                            <div className="rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 py-1.5">
+                                                <span className="text-[10px] text-slate-500 block">Repair</span>
+                                                <span className="text-xs font-mono font-bold text-teal-600 dark:text-teal-400">
+                                                    {row.total_instant_repair}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => void openDetail(row.id)}
+                                                disabled={loadingDetail}
+                                                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                                            >
+                                                <Eye className="w-3.5 h-3.5" /> Detail
+                                            </button>
+                                            {row.can_request_edit && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void openDetail(row.id, 'request_edit')}
+                                                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-amber-500/40 py-2 text-xs font-medium text-amber-700 dark:text-amber-300"
+                                                >
+                                                    <Edit3 className="w-3.5 h-3.5" /> Ajukan
+                                                </button>
+                                            )}
+                                            {row.can_edit_direct && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void openDetail(row.id, 'direct_edit')}
+                                                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-teal-500/40 py-2 text-xs font-medium text-teal-700 dark:text-teal-300"
+                                                >
+                                                    <Edit3 className="w-3.5 h-3.5" /> Edit
+                                                </button>
+                                            )}
+                                            {row.can_delete && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setModalError(null);
+                                                        setDeleteTarget(row);
+                                                        setDeleteReason('');
+                                                    }}
+                                                    className="px-3 py-2 rounded-lg border border-rose-500/40 text-xs font-medium text-rose-600 dark:text-rose-400"
+                                                    title="Hapus"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                            )}
+                                            {row.can_restore && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setModalError(null);
+                                                        setRestoreTarget(row);
+                                                        setRestoreNote('');
+                                                    }}
+                                                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-indigo-500/40 py-2 text-xs font-medium text-indigo-600 dark:text-indigo-300"
+                                                >
+                                                    <RotateCcw className="w-3.5 h-3.5" /> Pulihkan
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+
+                        {/* Desktop Table */}
+                        <div className="hidden md:block overflow-x-auto">
                             <table className="w-full text-left border-collapse text-xs">
                                 <thead>
                                     <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 uppercase tracking-wider">
@@ -1181,9 +1611,9 @@ export const InspectionHistory: React.FC = () => {
                                     </p>
                                 </div>
                                 <div>
-                                    <span className="text-slate-500">Jenis</span>
+                                    <span className="text-slate-500">QGate / Plant</span>
                                     <p className="font-semibold text-slate-900 dark:text-white">
-                                        {detailModal.inspection_type_name}
+                                        {detailModal.plant || 'KIIC'} {detailModal.qgate_name ? `· ${detailModal.qgate_name}` : ''}
                                     </p>
                                 </div>
                                 <div>
@@ -1238,11 +1668,32 @@ export const InspectionHistory: React.FC = () => {
                                         </div>
                                         <div className="text-slate-500">
                                             Model: {line.model || '-'} · Customer: {line.customer || '-'}
+                                            {line.subpart_name ? ` · Subpart: ${line.subpart_name}` : ''}
                                         </div>
                                         <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                                             OK: {line.total_ok} · NG: {line.total_ng} · Repair OK:{' '}
                                             {line.total_instant_repair}
                                         </div>
+                                        {line.photos && line.photos.length > 0 && (
+                                            <div className="flex flex-wrap gap-2 pt-1">
+                                                {line.photos.map((ph) => (
+                                                    <a
+                                                        key={ph.id}
+                                                        href={ph.view_url}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        title={ph.original_name}
+                                                        className="block rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden hover:border-teal-500"
+                                                    >
+                                                        <img
+                                                            src={ph.view_url}
+                                                            alt={ph.original_name}
+                                                            className="w-20 h-16 object-cover"
+                                                        />
+                                                    </a>
+                                                ))}
+                                            </div>
+                                        )}
                                         {line.defects.length > 0 && (
                                             <div className="border-t border-slate-100 dark:border-slate-800 pt-2 space-y-1">
                                                 {line.defects.map((d) => (

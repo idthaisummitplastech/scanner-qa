@@ -24,7 +24,62 @@ export function positiveId(value: unknown) {
     const id = Number(value); if(!Number.isSafeInteger(id) || id < 1)
         fail(400, 'ID tidak valid.'); return id;
 }
-export async function audit(db: PoolClient, actor: number, action: string, entity: string, id: string | number | null, before: unknown, after: unknown) { await db.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,before_value,after_value) VALUES($1,$2,$3,$4,$5,$6)', [actor, action, entity, id, JSON.stringify(before), JSON.stringify(after)]); }
+function extractAuditPlant(before: unknown, after: unknown, explicitPlant?: string | null): 'KIIC' | 'GIIC' | 'CUSTOMER' | null {
+    const candidates = [explicitPlant];
+    for (const val of [after, before]) {
+        if (val && typeof val === 'object') {
+            const obj = val as Record<string, unknown>;
+            if (typeof obj.plant === 'string') candidates.push(obj.plant);
+            if (typeof obj.site_plant === 'string') candidates.push(obj.site_plant);
+            if (obj.batch && typeof obj.batch === 'object') {
+                const batchObj = obj.batch as Record<string, unknown>;
+                if (typeof batchObj.plant === 'string') candidates.push(batchObj.plant);
+            }
+        }
+    }
+    for (const c of candidates) {
+        if (c === 'KIIC' || c === 'GIIC' || c === 'CUSTOMER') return c;
+    }
+    return null;
+}
+
+export async function audit(
+    db: PoolClient,
+    actor: number,
+    action: string,
+    entity: string,
+    id: string | number | null,
+    before: unknown,
+    after: unknown,
+    explicitPlant?: string | null
+) {
+    const plant = extractAuditPlant(before, after, explicitPlant);
+    const isRealPg = Boolean(
+        (db as unknown as { connection?: unknown; processID?: unknown }).connection ||
+        (db as unknown as { processID?: unknown }).processID !== undefined
+    );
+    let hasPlantCol = !isRealPg;
+    if (isRealPg) {
+        const res = await db.query(
+            `SELECT 1 FROM pg_attribute
+             WHERE attrelid = to_regclass(current_schema() || '.audit_logs')
+               AND attname = 'plant'
+               AND NOT attisdropped`
+        );
+        hasPlantCol = Boolean(res.rowCount);
+    }
+    if (hasPlantCol) {
+        await db.query(
+            'INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,before_value,after_value,plant) VALUES($1,$2,$3,$4,$5,$6,$7)',
+            [actor, action, entity, id, JSON.stringify(before), JSON.stringify(after), plant]
+        );
+    } else {
+        await db.query(
+            'INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,before_value,after_value) VALUES($1,$2,$3,$4,$5,$6)',
+            [actor, action, entity, id, JSON.stringify(before), JSON.stringify(after)]
+        );
+    }
+}
 export async function mutation<T>(actorId: number, permission: string, menu: string, work: (db: PoolClient, actor: AccessUser) => Promise<T>): Promise<T> {
     const db = await pool.connect();
     try {

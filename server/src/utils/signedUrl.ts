@@ -63,3 +63,45 @@ export function verifyStreamToken(
 
   return crypto.timingSafeEqual(tokenBuf, expectedBuf);
 }
+
+export function signInspectionPhotoToken(photoId: number, expires: number): string {
+  return crypto
+    .createHmac('sha256', STREAM_SECRET)
+    .update(`photo:${photoId}:${expires}`)
+    .digest('hex');
+}
+
+export function generateSignedPhotoUrl(
+  photoId: number,
+  expiresInSeconds: number = 3600
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const expires = now + expiresInSeconds;
+  const token = signInspectionPhotoToken(photoId, expires);
+  return `/api/inspections/photos/${photoId}?token=${token}&expires=${expires}`;
+}
+
+export function verifyInspectionPhotoToken(
+  photoId: number,
+  token?: string,
+  expiresStr?: string
+): boolean {
+  if (!token || !expiresStr) {
+    return false;
+  }
+  const expires = parseInt(expiresStr, 10);
+  if (isNaN(expires)) {
+    return false;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (now > expires) {
+    return false;
+  }
+  const expectedSignature = signInspectionPhotoToken(photoId, expires);
+  const tokenBuf = Buffer.from(token, 'hex');
+  const expectedBuf = Buffer.from(expectedSignature, 'hex');
+  if (tokenBuf.length === 0 || tokenBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(tokenBuf, expectedBuf);
+}

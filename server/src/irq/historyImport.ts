@@ -11,6 +11,7 @@ function fail(status: number, message: string): never {
 }
 import { validateXlsxArchive } from '../access/xlsxArchive';
 import { cleanText, parseStrictPositiveInt, validateUuid } from './validation';
+import { hasSimplificationSchema, normalizePlantFilter, PlantCode } from './masters';
 
 const HIST_ARCHIVE_LIMITS = {
     maxFileBytes: 25 * 1024 * 1024,
@@ -61,6 +62,7 @@ interface StagedLine {
 }
 
 interface StagedBatch {
+    plant?: PlantCode;
     working_date: string;
     shift_id: number;
     shift_name_snapshot: string;
@@ -310,9 +312,16 @@ interface MasterLookup {
     existingAliasMap: Map<string, number | null>;
 }
 
-async function loadMasterLookups(db: Pick<PoolClient, 'query'>): Promise<MasterLookup> {
+async function loadMasterLookups(
+    db: Pick<PoolClient, 'query'>,
+    targetPlant?: PlantCode
+): Promise<MasterLookup> {
+    const hasExt = await hasSimplificationSchema(db);
     const areaRes = await db.query(
-        'SELECT id, code, name, source_check_areas FROM inspection_working_areas'
+        `SELECT id, code, name, source_check_areas${hasExt ? ', site_plant' : ''}
+         FROM inspection_working_areas
+         ORDER BY ${hasExt && targetPlant ? `(site_plant = $1) ASC,` : ''} id DESC`,
+        hasExt && targetPlant ? [targetPlant] : []
     );
     const areas = new Map<string, { id: number; name: string; source_check_areas: string[] }>();
     for (const a of areaRes.rows) {
@@ -368,7 +377,8 @@ async function loadMasterLookups(db: Pick<PoolClient, 'query'>): Promise<MasterL
     const partsRes = await db.query(
         `SELECT id, part_number, check_area_code, material_description, model, product_type, manufactured_by, customer
          FROM part_variants
-         ORDER BY is_active DESC, sort_order ASC, id ASC`
+         ORDER BY ${hasExt && targetPlant ? '(plant = $1) DESC,' : ''} is_active DESC, sort_order ASC, id ASC`,
+        hasExt && targetPlant ? [targetPlant] : []
     );
     const partsByPn = new Map<string, MasterLookup['partsByPn'] extends Map<string, infer V> ? V : never>();
     for (const p of partsRes.rows) {
@@ -431,9 +441,11 @@ export async function previewHistoryImport(
     buffer: Buffer,
     fileName: string,
     actor: AccessUser,
-    options: { sheet_name?: string; source_format?: string; operation_id?: string } = {},
+    options: { sheet_name?: string; source_format?: string; operation_id?: string; plant?: string } = {},
     pool: Pool = defaultPool
 ) {
+    const targetPlant: PlantCode =
+        normalizePlantFilter(options.plant) || (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC');
     validateXlsxArchive(buffer, HIST_ARCHIVE_LIMITS);
     const fileSha256 = createHash('sha256').update(buffer).digest('hex');
 
@@ -479,7 +491,8 @@ export async function previewHistoryImport(
 
     const db = await pool.connect();
     try {
-        const lookup = await loadMasterLookups(db);
+        const hasExt = await hasSimplificationSchema(db);
+        const lookup = await loadMasterLookups(db, targetPlant);
         const dupFileCheck = await db.query(
             "SELECT id, committed_at FROM irq_import_jobs WHERE file_sha256 = $1 AND status = 'committed' ORDER BY committed_at DESC LIMIT 1",
             [fileSha256]
@@ -921,6 +934,7 @@ export async function previewHistoryImport(
             }
 
             stagedBatches.push({
+                plant: targetPlant,
                 working_date: workingDate,
                 shift_id: shiftRow.id,
                 shift_name_snapshot: shiftRow.name,
@@ -988,32 +1002,60 @@ export async function previewHistoryImport(
             : randomUUID();
 
         await db.query('BEGIN');
-        const jobRes = await db.query(
-            `INSERT INTO irq_import_jobs (
-                operation_id, actor_user_id, file_name, file_sha256, source_format, source_sheet,
-                status, total_rows, valid_rows, anomaly_rows, skipped_rows, invalid_rows, duplicate_rows,
-                summary_totals, anomaly_preview
-             ) VALUES ($1::uuid, $2, $3, $4, $5, $6, 'preview', $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb)
-             RETURNING id, operation_id::text AS operation_id, status, file_name, file_sha256,
-                       source_format, source_sheet, total_rows, valid_rows, anomaly_rows,
-                       skipped_rows, invalid_rows, duplicate_rows, summary_totals, anomaly_preview, created_at`,
-            [
-                opUuid,
-                actor.id,
-                cleanText(fileName, 200) || 'upload.xlsx',
-                fileSha256,
-                format,
-                sheet.name,
-                totalRowsRead,
-                validCleanBatches + anomalyBatches,
-                anomalyBatches,
-                duplicateBatches + invalidBatches,
-                invalidBatches,
-                duplicateBatches,
-                JSON.stringify(summaryTotals),
-                JSON.stringify(samples),
-            ]
-        );
+        const jobRes = hasExt
+            ? await db.query(
+                  `INSERT INTO irq_import_jobs (
+                      operation_id, actor_user_id, plant, file_name, file_sha256, source_format, source_sheet,
+                      status, total_rows, valid_rows, anomaly_rows, skipped_rows, invalid_rows, duplicate_rows,
+                      summary_totals, anomaly_preview
+                   ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, 'preview', $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb)
+                   RETURNING id, operation_id::text AS operation_id, plant, status, file_name, file_sha256,
+                             source_format, source_sheet, total_rows, valid_rows, anomaly_rows,
+                             skipped_rows, invalid_rows, duplicate_rows, summary_totals, anomaly_preview, created_at`,
+                  [
+                      opUuid,
+                      actor.id,
+                      targetPlant,
+                      cleanText(fileName, 200) || 'upload.xlsx',
+                      fileSha256,
+                      format,
+                      sheet.name,
+                      totalRowsRead,
+                      validCleanBatches + anomalyBatches,
+                      anomalyBatches,
+                      duplicateBatches + invalidBatches,
+                      invalidBatches,
+                      duplicateBatches,
+                      JSON.stringify(summaryTotals),
+                      JSON.stringify(samples),
+                  ]
+              )
+            : await db.query(
+                  `INSERT INTO irq_import_jobs (
+                      operation_id, actor_user_id, file_name, file_sha256, source_format, source_sheet,
+                      status, total_rows, valid_rows, anomaly_rows, skipped_rows, invalid_rows, duplicate_rows,
+                      summary_totals, anomaly_preview
+                   ) VALUES ($1::uuid, $2, $3, $4, $5, $6, 'preview', $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb)
+                   RETURNING id, operation_id::text AS operation_id, status, file_name, file_sha256,
+                             source_format, source_sheet, total_rows, valid_rows, anomaly_rows,
+                             skipped_rows, invalid_rows, duplicate_rows, summary_totals, anomaly_preview, created_at`,
+                  [
+                      opUuid,
+                      actor.id,
+                      cleanText(fileName, 200) || 'upload.xlsx',
+                      fileSha256,
+                      format,
+                      sheet.name,
+                      totalRowsRead,
+                      validCleanBatches + anomalyBatches,
+                      anomalyBatches,
+                      duplicateBatches + invalidBatches,
+                      invalidBatches,
+                      duplicateBatches,
+                      JSON.stringify(summaryTotals),
+                      JSON.stringify(samples),
+                  ]
+              );
         const job = jobRes.rows[0];
 
         const chunkSize = 500;
@@ -1089,6 +1131,9 @@ export async function commitHistoryImport(
             fail(409, 'Job import ini sudah tidak aktif.');
         }
 
+        const hasExt = await hasSimplificationSchema(db);
+        const jobPlant: PlantCode = normalizePlantFilter(job.plant) || 'KIIC';
+
         const aliasRes = await db.query(
             'SELECT lower(btrim(historical_name)) AS key, mapped_user_id FROM inspector_aliases'
         );
@@ -1127,51 +1172,98 @@ export async function commitHistoryImport(
                     .update(`${jobId}:${b.source_row_fingerprint}`)
                     .digest('hex');
                 const cleanOpUuid = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+                const batchPlant = normalizePlantFilter(b.plant) || jobPlant;
 
-                const insBatch = await db.query(
-                    `INSERT INTO inspection_batches (
-                        receipt_code, operation_id, request_hash, actor_user_id,
-                        working_date, shift_id, shift_name_snapshot,
-                        inspector_user_id, inspector_name_snapshot,
-                        inspection_type_id, inspection_type_name_snapshot,
-                        working_area_id, working_area_name_snapshot,
-                        source_type, notes, status,
-                        import_job_id, source_sheet, source_row_number, source_row_fingerprint
-                     ) VALUES (
-                        'IMP-' || $1 || '-' || lpad(nextval('inspection_receipt_seq')::text, 4, '0'),
-                        $2::uuid, $3, $4,
-                        $5::date, $6, $7,
-                        $8, $9,
-                        $10, $11,
-                        $12, $13,
-                        'excel_import', $14, 'active',
-                        $15, $16, $17, $18
-                     )
-                     ON CONFLICT (source_row_fingerprint)
-                     WHERE source_type = 'excel_import' AND status = 'active' AND source_row_fingerprint IS NOT NULL
-                     DO NOTHING
-                     RETURNING id`,
-                    [
-                        datePrefix,
-                        cleanOpUuid,
-                        b.source_row_fingerprint,
-                        actor.id,
-                        b.working_date,
-                        b.shift_id,
-                        b.shift_name_snapshot,
-                        mappedUserId,
-                        b.inspector_name_snapshot,
-                        b.inspection_type_id,
-                        b.inspection_type_name_snapshot,
-                        b.working_area_id,
-                        b.working_area_name_snapshot,
-                        b.notes,
-                        jobId,
-                        b.source_sheet,
-                        b.source_row_number,
-                        b.source_row_fingerprint,
-                    ]
-                );
+                const insBatch = hasExt
+                    ? await db.query(
+                          `INSERT INTO inspection_batches (
+                              receipt_code, operation_id, request_hash, actor_user_id,
+                              plant, working_date, shift_id, shift_name_snapshot,
+                              inspector_user_id, inspector_name_snapshot,
+                              inspection_type_id, inspection_type_name_snapshot,
+                              working_area_id, working_area_name_snapshot,
+                              source_type, notes, status,
+                              import_job_id, source_sheet, source_row_number, source_row_fingerprint
+                           ) VALUES (
+                              'IMP-' || $1 || '-' || lpad(nextval('inspection_receipt_seq')::text, 4, '0'),
+                              $2::uuid, $3, $4,
+                              $5, $6::date, $7, $8,
+                              $9, $10,
+                              $11, $12,
+                              $13, $14,
+                              'excel_import', $15, 'active',
+                              $16, $17, $18, $19
+                           )
+                           ON CONFLICT (source_row_fingerprint)
+                           WHERE source_type = 'excel_import' AND status = 'active' AND source_row_fingerprint IS NOT NULL
+                           DO NOTHING
+                           RETURNING id`,
+                          [
+                              datePrefix,
+                              cleanOpUuid,
+                              b.source_row_fingerprint,
+                              actor.id,
+                              batchPlant,
+                              b.working_date,
+                              b.shift_id,
+                              b.shift_name_snapshot,
+                              mappedUserId,
+                              b.inspector_name_snapshot,
+                              b.inspection_type_id,
+                              b.inspection_type_name_snapshot,
+                              b.working_area_id,
+                              b.working_area_name_snapshot,
+                              b.notes,
+                              jobId,
+                              b.source_sheet,
+                              b.source_row_number,
+                              b.source_row_fingerprint,
+                          ]
+                      )
+                    : await db.query(
+                          `INSERT INTO inspection_batches (
+                              receipt_code, operation_id, request_hash, actor_user_id,
+                              working_date, shift_id, shift_name_snapshot,
+                              inspector_user_id, inspector_name_snapshot,
+                              inspection_type_id, inspection_type_name_snapshot,
+                              working_area_id, working_area_name_snapshot,
+                              source_type, notes, status,
+                              import_job_id, source_sheet, source_row_number, source_row_fingerprint
+                           ) VALUES (
+                              'IMP-' || $1 || '-' || lpad(nextval('inspection_receipt_seq')::text, 4, '0'),
+                              $2::uuid, $3, $4,
+                              $5::date, $6, $7,
+                              $8, $9,
+                              $10, $11,
+                              $12, $13,
+                              'excel_import', $14, 'active',
+                              $15, $16, $17, $18
+                           )
+                           ON CONFLICT (source_row_fingerprint)
+                           WHERE source_type = 'excel_import' AND status = 'active' AND source_row_fingerprint IS NOT NULL
+                           DO NOTHING
+                           RETURNING id`,
+                          [
+                              datePrefix,
+                              cleanOpUuid,
+                              b.source_row_fingerprint,
+                              actor.id,
+                              b.working_date,
+                              b.shift_id,
+                              b.shift_name_snapshot,
+                              mappedUserId,
+                              b.inspector_name_snapshot,
+                              b.inspection_type_id,
+                              b.inspection_type_name_snapshot,
+                              b.working_area_id,
+                              b.working_area_name_snapshot,
+                              b.notes,
+                              jobId,
+                              b.source_sheet,
+                              b.source_row_number,
+                              b.source_row_fingerprint,
+                          ]
+                      );
 
                 if (!insBatch.rowCount) {
                     skippedDuplicates++;
@@ -1279,14 +1371,24 @@ export async function commitHistoryImport(
         );
         const finalJob = updRes.rows[0];
 
-        await audit(db, actor.id, 'irq.import.commit', 'irq_import_job', jobId, null, {
-            file_name: finalJob.file_name,
-            source_format: finalJob.source_format,
-            imported_batches: importedBatches,
-            imported_lines: importedLines,
-            skipped_rows: finalJob.skipped_rows,
-            include_anomalies: includeAnomalies,
-        });
+        await audit(
+            db,
+            actor.id,
+            'irq.import.commit',
+            'irq_import_job',
+            jobId,
+            null,
+            {
+                plant: jobPlant,
+                file_name: finalJob.file_name,
+                source_format: finalJob.source_format,
+                imported_batches: importedBatches,
+                imported_lines: importedLines,
+                skipped_rows: finalJob.skipped_rows,
+                include_anomalies: includeAnomalies,
+            },
+            jobPlant
+        );
 
         await db.query('COMMIT');
         return { idempotent_replay: false, job: finalJob };
@@ -1307,19 +1409,32 @@ export async function listImportJobs(query: Record<string, unknown>, pool: Pool 
     const rawLimit = parseStrictPositiveInt(query.limit) || 20;
     const limit = Math.min(100, Math.max(1, rawLimit));
     const offset = (page - 1) * limit;
+    const hasExt = await hasSimplificationSchema(pool);
+    const plantFilter = normalizePlantFilter(query.plant);
 
-    const countRes = await pool.query('SELECT COUNT(*)::int AS total FROM irq_import_jobs');
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (plantFilter && hasExt) {
+        params.push(plantFilter);
+        conditions.push(`j.plant = $${params.length}`);
+    }
+    const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const countRes = await pool.query(`SELECT COUNT(*)::int AS total FROM irq_import_jobs j ${whereSql}`, params);
     const total = countRes.rows[0].total as number;
+    const listParams = [...params, limit, offset];
     const rowsRes = await pool.query(
-        `SELECT j.id, j.file_name, j.source_format, j.source_sheet, j.status,
+        `SELECT j.id, ${hasExt ? 'j.plant,' : "'KIIC'::text AS plant,"}
+                j.file_name, j.source_format, j.source_sheet, j.status,
                 j.total_rows, j.valid_rows, j.anomaly_rows, j.skipped_rows, j.invalid_rows, j.duplicate_rows,
                 j.imported_batches, j.imported_lines, j.include_anomalies, j.summary_totals,
                 j.committed_at, j.created_at, u.name AS actor_name, u.username AS actor_username
          FROM irq_import_jobs j
          LEFT JOIN users u ON u.id = j.actor_user_id
+         ${whereSql}
          ORDER BY j.created_at DESC, j.id DESC
-         LIMIT $1 OFFSET $2`,
-        [limit, offset]
+         LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+        listParams
     );
     return {
         items: rowsRes.rows,

@@ -4,6 +4,7 @@ import { BarcodeFolder, FolderVideo } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { VideoModal } from '../components/VideoModal';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { detectAutoPlantFromGps, PlantCode } from '../utils/plantLocation';
 import { 
   FolderPlus, 
   UploadCloud, 
@@ -29,8 +30,12 @@ import {
   ChevronDown
 } from 'lucide-react';
 
-export const VideoManagement: React.FC = () => {
-  const { can } = useAuth();
+interface VideoManagementProps {
+  forcedPlant?: PlantCode;
+}
+
+export const VideoManagement: React.FC<VideoManagementProps> = ({ forcedPlant }) => {
+  const { user, can } = useAuth();
   const canManageVideos = can('videos.manage');
   const [folders, setFolders] = useState<BarcodeFolder[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<BarcodeFolder | null>(null);
@@ -66,8 +71,10 @@ export const VideoManagement: React.FC = () => {
   const [editDescription, setEditDescription] = useState('');
   const [editPlant, setEditPlant] = useState<'KIIC' | 'GIIC'>('KIIC');
 
-  // Plant filter tab: 'ALL' | 'KIIC' | 'GIIC'
-  const [selectedPlantTab, setSelectedPlantTab] = useState<'ALL' | 'KIIC' | 'GIIC'>('ALL');
+  // Plant filter tab: 'ALL' | 'KIIC' | 'GIIC' (auto-detected via GPS when not forced)
+  const [selectedPlantTab, setSelectedPlantTab] = useState<'ALL' | 'KIIC' | 'GIIC'>(forcedPlant || 'ALL');
+  const [gpsPlant, setGpsPlant] = useState<PlantCode>(forcedPlant || 'KIIC');
+  const [gpsPlantNote, setGpsPlantNote] = useState<string>('');
 
   // Media upload state (supports both videos and photos)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -129,6 +136,27 @@ export const VideoManagement: React.FC = () => {
     fetchFolders();
   }, []);
 
+  useEffect(() => {
+    if (forcedPlant) {
+      setSelectedPlantTab(forcedPlant);
+      setGpsPlant(forcedPlant);
+      setNewPlant(forcedPlant);
+      setGpsPlantNote(`Mode Plant ${forcedPlant} (${forcedPlant === 'KIIC' ? 'Karawang' : 'Cikarang'})`);
+      return;
+    }
+    let alive = true;
+    void detectAutoPlantFromGps(user?.plant).then((res) => {
+      if (!alive) return;
+      setGpsPlant(res.plant);
+      setNewPlant(res.plant);
+      setSelectedPlantTab(res.plant);
+      setGpsPlantNote(res.message);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [forcedPlant, user?.plant]);
+
   const handleSelectFolder = (folder: BarcodeFolder) => {
     setSelectedFolder(folder);
     fetchFolderVideos(folder.id);
@@ -170,7 +198,7 @@ export const VideoManagement: React.FC = () => {
         setNewBarcode('');
         setNewPartName('');
         setNewDescription('');
-        setNewPlant('KIIC');
+        setNewPlant(forcedPlant || gpsPlant);
         await fetchFolders();
         handleSelectFolder(res.folder);
       }
@@ -589,16 +617,15 @@ export const VideoManagement: React.FC = () => {
   const photoCount = selectedFiles.filter(isImageFile).length;
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="px-3.5 sm:px-6 py-4 sm:py-6 space-y-5 max-w-7xl mx-auto">
       {/* Top Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-black text-white tracking-tight">
-            Folder & SOP Inspection Media Management
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Folder &amp; Media SOP{forcedPlant ? ` · ${forcedPlant}` : ''}
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Media (videos & photos) are organized into folders named after product barcodes. 
-            Videos loop continuously; photos display for a configurable duration before cycling.
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Video &amp; foto SOP tersusun dalam folder berdasarkan nomor part / barcode ({gpsPlantNote || 'KIIC / GIIC'}).
           </p>
         </div>
 
@@ -606,13 +633,13 @@ export const VideoManagement: React.FC = () => {
           onClick={() => {
             setErrorMsg('');
             setSuccessMsg('');
-            setNewPlant(selectedPlantTab === 'GIIC' ? 'GIIC' : 'KIIC');
+            setNewPlant(forcedPlant || (selectedPlantTab === 'GIIC' ? 'GIIC' : selectedPlantTab === 'KIIC' ? 'KIIC' : gpsPlant));
             setIsCreateFolderModalOpen(true);
           }}
-          className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
+          className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 shrink-0"
         >
           <FolderPlus className="w-4 h-4" />
-          <span>Create New Barcode Folder</span>
+          <span>Buat Folder Barcode</span>
         </button>
       </div>
 
@@ -652,7 +679,8 @@ export const VideoManagement: React.FC = () => {
               </button>
             </div>
 
-            {/* Plant Filter Tabs */}
+            {/* Plant Filter Tabs (hidden when locked to subnav plant) */}
+            {!forcedPlant && (
             <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800">
               <button
                 type="button"
@@ -697,6 +725,7 @@ export const VideoManagement: React.FC = () => {
                 </span>
               </button>
             </div>
+            )}
 
             {/* Search Input */}
             <div className="relative">
@@ -1103,7 +1132,7 @@ export const VideoManagement: React.FC = () => {
                   </div>
                 ) : (
                   <div className="p-10 rounded-xl bg-slate-900/40 border border-dashed border-slate-800 text-center space-y-3">
-                    <FileVideo className="w-10 h-10 text-slate-600 mx-auto" />
+                    <FileVideo className="w-10 h-10 text-slate-400 dark:text-slate-500 mx-auto" />
                     <div>
                       <p className="text-xs font-semibold text-slate-300">No media in this folder yet</p>
                       <p className="text-[11px] text-slate-500 mt-1">

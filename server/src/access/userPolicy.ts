@@ -9,6 +9,7 @@ export interface UserInput {
     employee_id: string | null;
     assigned_computer_code: string | null;
     plant: string;
+    customer_working_area_id?: number | null;
     is_active: boolean;
 }
 export function normalizeUser(input: Record<string, unknown>, before?: UserInput): UserInput {
@@ -29,10 +30,21 @@ export function normalizeUser(input: Record<string, unknown>, before?: UserInput
         fail(400, 'Pilih role aktif yang valid.');
     if(value.is_active !== undefined && typeof value.is_active !== 'boolean')
         fail(400, 'Status user tidak valid.');
-    const plant = text('plant', 10) || 'KIIC';
-    if(!['KIIC', 'GIIC'].includes(plant))
-        fail(400, 'Plant harus KIIC atau GIIC.');
-    return { username, email, name: text('name', 100, true), role_id: Number(value.role_id), employee_id, assigned_computer_code: text('assigned_computer_code', 50).toUpperCase() || null, plant, is_active: value.is_active !== false };
+    const plant = (text('plant', 20) || 'KIIC').toUpperCase();
+    if(!['KIIC', 'GIIC', 'CUSTOMER'].includes(plant))
+        fail(400, 'Plant harus KIIC, GIIC, atau CUSTOMER.');
+    let customer_working_area_id: number | null = null;
+    if (plant === 'CUSTOMER') {
+        const rawArea = value.customer_working_area_id;
+        if (rawArea !== undefined && rawArea !== null && rawArea !== '') {
+            const parsed = Number(rawArea);
+            if (!Number.isSafeInteger(parsed) || parsed < 1) {
+                fail(400, 'Area Customer tidak valid.');
+            }
+            customer_working_area_id = parsed;
+        }
+    }
+    return { username, email, name: text('name', 100, true), role_id: Number(value.role_id), employee_id, assigned_computer_code: text('assigned_computer_code', 50).toUpperCase() || null, plant, customer_working_area_id, is_active: value.is_active !== false };
 }
 export async function validateUser(db: PoolClient, actor: AccessUser, user: UserInput, id?: number) {
     const role = await roleDetail(db, user.role_id);
@@ -48,4 +60,75 @@ export async function validateUser(db: PoolClient, actor: AccessUser, user: User
         fail(409, 'Username, email, atau Employee ID sudah digunakan.');
     return role;
 }
-export async function insertUser(db: PoolClient, actor: AccessUser, user: UserInput, hash: string, mustChange: boolean) { const role = await validateUser(db, actor, user); return (await db.query('INSERT INTO users(username,email,name,role,role_id,employee_id,assigned_computer_code,plant,is_active,password_hash,must_change_password,mfa_enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,false) RETURNING ' + userFields, [user.username, user.email, user.name, role.permissions.includes('role.manage') ? 'admin' : 'operator', user.role_id, user.employee_id, user.assigned_computer_code, user.plant, user.is_active, hash, mustChange])).rows[0]; }
+export async function hasUserCustomerAreaColumn(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const isRealPg = Boolean(
+        (db as unknown as { connection?: unknown; processID?: unknown }).connection ||
+        (db as unknown as { processID?: unknown }).processID !== undefined ||
+        typeof (db as unknown as { connect?: unknown }).connect === 'function'
+    );
+    if (!isRealPg) return false;
+    const res = await db.query(
+        `SELECT 1 FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = current_schema()
+           AND c.relname = 'users'
+           AND a.attname = 'customer_working_area_id'
+           AND NOT a.attisdropped`
+    );
+    return Boolean(res.rowCount);
+}
+
+export async function insertUser(db: PoolClient, actor: AccessUser, user: UserInput, hash: string, mustChange: boolean) {
+    const role = await validateUser(db, actor, user);
+    const hasCustCol = await hasUserCustomerAreaColumn(db);
+    if (hasCustCol) {
+        if (user.plant === 'CUSTOMER' && user.customer_working_area_id) {
+            const areaCheck = await db.query(
+                'SELECT id FROM inspection_working_areas WHERE id = $1 AND is_active',
+                [user.customer_working_area_id]
+            );
+            if (!areaCheck.rowCount) fail(400, 'Area Customer tidak ditemukan atau tidak aktif.');
+        }
+        return (
+            await db.query(
+                'INSERT INTO users(username,email,name,role,role_id,employee_id,assigned_computer_code,plant,customer_working_area_id,is_active,password_hash,must_change_password,mfa_enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false) RETURNING ' +
+                    userFields +
+                    ',customer_working_area_id',
+                [
+                    user.username,
+                    user.email,
+                    user.name,
+                    role.permissions.includes('role.manage') ? 'admin' : 'operator',
+                    user.role_id,
+                    user.employee_id,
+                    user.assigned_computer_code,
+                    user.plant,
+                    user.plant === 'CUSTOMER' ? user.customer_working_area_id ?? null : null,
+                    user.is_active,
+                    hash,
+                    mustChange,
+                ]
+            )
+        ).rows[0];
+    }
+    return (
+        await db.query(
+            'INSERT INTO users(username,email,name,role,role_id,employee_id,assigned_computer_code,plant,is_active,password_hash,must_change_password,mfa_enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,false) RETURNING ' +
+                userFields,
+            [
+                user.username,
+                user.email,
+                user.name,
+                role.permissions.includes('role.manage') ? 'admin' : 'operator',
+                user.role_id,
+                user.employee_id,
+                user.assigned_computer_code,
+                user.plant,
+                user.is_active,
+                hash,
+                mustChange,
+            ]
+        )
+    ).rows[0];
+}

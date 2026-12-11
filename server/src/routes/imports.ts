@@ -51,6 +51,7 @@ router.post('/preview', handleUpload, async (req, res) => {
             sheet_name: typeof req.body?.sheet_name === 'string' ? req.body.sheet_name : undefined,
             source_format: typeof req.body?.source_format === 'string' ? req.body.source_format : undefined,
             operation_id: typeof req.body?.operation_id === 'string' ? req.body.operation_id : undefined,
+            plant: typeof req.body?.plant === 'string' ? req.body.plant : undefined,
         });
         return res.json({ success: true, ...result });
     } catch (error) {

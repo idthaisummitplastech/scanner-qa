@@ -13,13 +13,20 @@ import {
   ChevronRight, 
   Loader2,
   Info,
+  FileSpreadsheet,
   FileText,
   Lock
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
+import { DropdownMenu } from '../components/DropdownMenu';
+import { detectAutoPlantFromGps, PlantCode } from '../utils/plantLocation';
 
-export const LogsPage: React.FC = () => {
+interface LogsPageProps {
+  forcedPlant?: PlantCode;
+}
+
+export const LogsPage: React.FC<LogsPageProps> = ({ forcedPlant }) => {
   const { user } = useAuth();
   const canViewAllLogs = user?.permissions?.includes('scan_logs.view_all') ?? false;
   const { computerCode } = useStation();
@@ -32,6 +39,8 @@ export const LogsPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [plantFilter, setPlantFilter] = useState<'ALL' | PlantCode>(forcedPlant || 'ALL');
+  const [gpsPlantNote, setGpsPlantNote] = useState<string>('');
 
   // Filters
   const [fromDate, setFromDate] = useState('');
@@ -46,10 +55,29 @@ export const LogsPage: React.FC = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
 
+  // Sync forcedPlant or auto-detect via GPS when no subnav plant is forced
+  useEffect(() => {
+    if (forcedPlant) {
+      setPlantFilter(forcedPlant);
+      setGpsPlantNote(`Mode Plant ${forcedPlant} (${forcedPlant === 'KIIC' ? 'Karawang' : 'Cikarang'})`);
+      return;
+    }
+    let alive = true;
+    void detectAutoPlantFromGps(user?.plant).then((res) => {
+      if (!alive) return;
+      setPlantFilter(res.plant);
+      setGpsPlantNote(res.message);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [forcedPlant, user?.plant]);
+
   // Load computers list for filter dropdown
   const fetchComputers = async () => {
     try {
-      const res = await apiRequest<{ success: boolean; computers: Computer[] }>('/scan/computers');
+      const qs = plantFilter !== 'ALL' ? `?plant=${plantFilter}` : '';
+      const res = await apiRequest<{ success: boolean; computers: Computer[] }>(`/scan/computers${qs}`);
       if (res.success) {
         setComputers(res.computers);
       }
@@ -65,6 +93,10 @@ export const LogsPage: React.FC = () => {
       const params = new URLSearchParams();
       params.append('page', page.toString());
       params.append('limit', '20');
+
+      if (plantFilter !== 'ALL') {
+        params.append('plant', plantFilter);
+      }
 
       if (todayOnly) {
         params.append('today_only', 'true');
@@ -111,7 +143,7 @@ export const LogsPage: React.FC = () => {
 
   useEffect(() => {
     fetchComputers();
-  }, []);
+  }, [plantFilter]);
 
   useEffect(() => {
     if (!canViewAllLogs) {
@@ -122,7 +154,7 @@ export const LogsPage: React.FC = () => {
 
   useEffect(() => {
     fetchLogs(1);
-  }, [fromDate, toDate, todayOnly, selectedComputer, statusFilter]);
+  }, [fromDate, toDate, todayOnly, selectedComputer, statusFilter, plantFilter]);
 
   const handleResetFilter = () => {
     setFromDate('');
@@ -131,6 +163,7 @@ export const LogsPage: React.FC = () => {
     setSelectedComputer(!canViewAllLogs ? (user?.assigned_computer_code || computerCode || 'PC-LINE-01') : 'ALL');
     setStatusFilter('ALL');
     setSearch('');
+    if (!forcedPlant) setPlantFilter('ALL');
   };
 
   const handleToggleToday = () => {
@@ -148,6 +181,9 @@ export const LogsPage: React.FC = () => {
     setIsExporting(true);
     try {
       const params = new URLSearchParams();
+      if (plantFilter !== 'ALL') {
+        params.append('plant', plantFilter);
+      }
       if (todayOnly) {
         params.append('today_only', 'true');
       } else {
@@ -167,7 +203,8 @@ export const LogsPage: React.FC = () => {
         params.append('search', search.trim());
       }
 
-      await downloadAuthenticatedFile(`/logs/export?${params.toString()}`, `log_quality_${Date.now()}.xlsx`);
+      const plantSuffix = plantFilter !== 'ALL' ? `_${plantFilter.toLowerCase()}` : '';
+      await downloadAuthenticatedFile(`/logs/export?${params.toString()}`, `log_quality${plantSuffix}_${Date.now()}.xlsx`);
     } catch (err: unknown) {
       alert((err instanceof Error ? err.message : String(err)) || 'Failed to export logs.');
     } finally {
@@ -183,6 +220,9 @@ export const LogsPage: React.FC = () => {
       params.append('page', '1');
       params.append('limit', '10000');
       params.append('export', 'true');
+      if (plantFilter !== 'ALL') {
+        params.append('plant', plantFilter);
+      }
 
       if (todayOnly) {
         params.append('today_only', 'true');
@@ -222,23 +262,24 @@ export const LogsPage: React.FC = () => {
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(14);
       doc.setFont('helvetica', 'bold');
-      doc.text('SYSTEM-QGATE - QUALITY INSPECTION LOG REPORT', 18, 20);
+      doc.text(`SYSTEM-QGATE - QUALITY INSPECTION LOG REPORT${plantFilter !== 'ALL' ? ` (${plantFilter})` : ''}`, 18, 20);
 
       // Subtitle
       doc.setTextColor(51, 65, 85);
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
-      const filterInfo = selectedComputer === 'ALL' ? 'All Workstations' : `Workstation: ${selectedComputer}`;
+      const filterInfo = `${plantFilter === 'ALL' ? 'All Plants' : `Plant: ${plantFilter}`} | ${selectedComputer === 'ALL' ? 'All Workstations' : `Workstation: ${selectedComputer}`}`;
       const totalCount = res.pagination?.total_records ?? rowsData.length;
       doc.text(`Exported At: ${new Date().toLocaleString('en-US')} | Filter: ${filterInfo} | Total: ${totalCount} Scans`, 14, 32);
 
       // AutoTable
       autoTable(doc, {
         startY: 36,
-        head: [['#', 'Scan Timestamp', 'Station Code', 'Workstation Name', 'Scanned Barcode', 'Part / Component', 'Status', 'Videos']],
+        head: [['#', 'Scan Timestamp', 'Plant', 'Station Code', 'Workstation Name', 'Scanned Barcode', 'Part / Component', 'Status', 'Videos']],
         body: rowsData.map((row, idx) => [
           idx + 1,
           new Date(row.created_at).toLocaleString('en-US'),
+          row.plant || 'KIIC',
           row.computer_code || '-',
           row.computer_name || '-',
           row.barcode,
@@ -250,7 +291,7 @@ export const LogsPage: React.FC = () => {
         styles: { fontSize: 8, cellPadding: 2 },
         headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
         didParseCell: (data) => {
-          if (data.section === 'body' && data.column.index === 6) {
+          if (data.section === 'body' && data.column.index === 7) {
             if (data.cell.raw === 'MATCH') {
               data.cell.styles.textColor = [6, 95, 70];
               data.cell.styles.fontStyle = 'bold';
@@ -263,7 +304,8 @@ export const LogsPage: React.FC = () => {
       });
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      await saveOrDownloadBlob(doc.output('blob'), `log_quality_${timestamp}.pdf`);
+      const plantSuffix = plantFilter !== 'ALL' ? `_${plantFilter.toLowerCase()}` : '';
+      await saveOrDownloadBlob(doc.output('blob'), `log_quality${plantSuffix}_${timestamp}.pdf`);
     } catch (err: unknown) {
       alert((err instanceof Error ? err.message : String(err)) || 'Failed to export logs to PDF.');
     } finally {
@@ -272,50 +314,50 @@ export const LogsPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="px-3.5 sm:px-6 py-4 sm:py-6 space-y-5 max-w-7xl mx-auto">
       {/* Header Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-black text-white tracking-tight">
-            Quality Gate Scan Logs & Report Export
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Log Scan Quality Gate{forcedPlant ? ` · ${forcedPlant}` : ''}
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Barcode scanning history from all workstations. 
-            Can be exported to multi-sheet Excel (.xlsx) and PDF (.pdf) formats.
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Riwayat pemindaian barcode dari workstation ({gpsPlantNote || 'KIIC & GIIC'}).
           </p>
         </div>
 
-        {/* Export Buttons */}
-        <div className="flex items-center gap-3">
-          {/* Excel Export Button */}
-          <button
-            onClick={handleExportExcel}
-            disabled={isExporting || totalRecords === 0}
-            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-emerald-950"
-            title="Download logs as Excel file (.xlsx)"
-          >
-            {isExporting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
-            <span>Export Excel (.xlsx)</span>
-          </button>
-
-          {/* PDF Export Button */}
-          <button
-            onClick={handleExportPdf}
-            disabled={isExportingPdf || totalRecords === 0}
-            className="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-rose-950"
-            title="Download logs as PDF file (.pdf)"
-          >
-            {isExportingPdf ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <FileText className="w-4 h-4" />
-            )}
-            <span>Export PDF (.pdf)</span>
-          </button>
+        {/* Clean Single Export Dropdown */}
+        <div className="flex items-center gap-2 shrink-0">
+          <DropdownMenu
+            label={isExporting || isExportingPdf ? 'Mengekspor...' : 'Ekspor Log'}
+            icon={
+              isExporting || isExportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500" />
+              ) : (
+                <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              )
+            }
+            disabled={isExporting || isExportingPdf || totalRecords === 0}
+            menuWidthClass="w-60"
+            items={[
+              {
+                id: 'excel',
+                label: 'Ekspor ke Excel (.xlsx)',
+                description: 'Multi-sheet per workstation',
+                icon: <FileSpreadsheet className="w-4 h-4 text-slate-400" />,
+                disabled: isExporting || totalRecords === 0,
+                onClick: () => void handleExportExcel(),
+              },
+              {
+                id: 'pdf',
+                label: 'Ekspor ke PDF (.pdf)',
+                description: 'Laporan siap cetak (A4 landscape)',
+                icon: <FileText className="w-4 h-4 text-slate-400" />,
+                disabled: isExportingPdf || totalRecords === 0,
+                onClick: () => void handleExportPdf(),
+              },
+            ]}
+          />
         </div>
       </div>
 
@@ -349,7 +391,7 @@ export const LogsPage: React.FC = () => {
 
       {/* Filter Control Card */}
       <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-4 shadow-xl">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-teal-400" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
@@ -357,13 +399,35 @@ export const LogsPage: React.FC = () => {
             </h2>
           </div>
 
-          <button
-            onClick={handleResetFilter}
-            className="text-xs text-slate-400 hover:text-white flex items-center gap-1 transition"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Filters</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {!forcedPlant && (
+              <div className="inline-flex rounded-xl border border-slate-700 overflow-hidden text-xs font-bold">
+                {(['ALL', 'KIIC', 'GIIC'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPlantFilter(p)}
+                    className={`px-3 py-1 transition ${
+                      plantFilter === p
+                        ? p === 'GIIC'
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-teal-600 text-white'
+                        : 'bg-slate-900 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {p === 'ALL' ? 'Semua' : p}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={handleResetFilter}
+              className="text-xs text-slate-400 hover:text-white flex items-center gap-1 transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Filters</span>
+            </button>
+          </div>
         </div>
 
         {/* Filter Inputs Grid */}
@@ -513,12 +577,56 @@ export const LogsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800 -mx-2 px-2">
+          {isLoading ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              <Loader2 className="w-5 h-5 text-teal-400 animate-spin mx-auto mb-2" />
+              Memuat log scan...
+            </div>
+          ) : logs.length > 0 ? (
+            logs.map((log) => (
+              <div key={log.id} className="py-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-slate-900 dark:text-white truncate">
+                    {log.barcode}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 border ${
+                      log.status === 'MATCH'
+                        ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                        : 'bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                    }`}
+                  >
+                    {log.status}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                  {log.part_name || 'Part tidak terdaftar'}
+                </p>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="font-mono truncate">
+                    {log.computer_code} · {log.plant || 'KIIC'}
+                  </span>
+                  <span className="shrink-0">{new Date(log.created_at).toLocaleString('id-ID')}</span>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="py-10 text-center text-xs text-slate-500">
+              Tidak ada data log scan pada filter ini.
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400 uppercase font-semibold">
                 <th className="pb-3 pl-2">#</th>
                 <th className="pb-3">Scan Timestamp</th>
+                <th className="pb-3">Plant</th>
                 <th className="pb-3">Workstation</th>
                 <th className="pb-3">Scanned Barcode</th>
                 <th className="pb-3">Part / Component</th>
@@ -529,7 +637,7 @@ export const LogsPage: React.FC = () => {
             <tbody className="divide-y divide-slate-800/60 font-medium">
               {isLoading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     <Loader2 className="w-6 h-6 text-teal-400 animate-spin mx-auto mb-2" />
                     Loading inspection logs...
                   </td>
@@ -542,6 +650,17 @@ export const LogsPage: React.FC = () => {
                     </td>
                     <td className="py-3 font-mono text-slate-300">
                       {new Date(log.created_at).toLocaleString('en-US')}
+                    </td>
+                    <td className="py-3">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          (log.plant || 'KIIC') === 'GIIC'
+                            ? 'bg-purple-950/70 text-purple-300 border-purple-700'
+                            : 'bg-teal-950/70 text-teal-300 border-teal-700'
+                        }`}
+                      >
+                        {log.plant || 'KIIC'}
+                      </span>
                     </td>
                     <td className="py-3">
                       <div>

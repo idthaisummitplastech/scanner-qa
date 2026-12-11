@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-    Database,
     Plus,
     Edit,
     RefreshCw,
@@ -12,12 +11,23 @@ import {
     AlertTriangle,
     MapPin,
     Sliders,
+    Layers,
+    DoorOpen,
+    Copy,
+    Printer,
+    QrCode,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { apiRequest } from '../utils/api';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { MasterImportModal } from '../components/MasterImportModal';
+import { DropdownMenu } from '../components/DropdownMenu';
+import { MasterLinkPicker, LinkOptionItem } from '../components/MasterLinkPicker';
+import { AreaPartLinkModal } from '../components/AreaPartLinkModal';
+import { QrBarcodeScannerModal } from '../components/QrBarcodeScannerModal';
 
-type TabKey = 'parts' | 'ng_types' | 'areas' | 'references';
+type TabKey = 'parts' | 'subparts' | 'ng_types' | 'qgates' | 'areas' | 'references';
+type PlantCode = 'KIIC' | 'GIIC';
 
 interface WorkingArea {
     id: number;
@@ -25,6 +35,7 @@ interface WorkingArea {
     name: string;
     area_type: 'internal' | 'external';
     plant: string;
+    site_plant?: PlantCode;
     source_check_areas: string[];
     part_scope_mode: 'mapped' | 'all_active';
     is_active: boolean;
@@ -59,17 +70,54 @@ interface MethodItem {
     sort_order: number;
 }
 
+interface LinkedPartBrief {
+    id: number;
+    part_number: string;
+    check_area_code?: string;
+    material_description?: string;
+    model?: string;
+    plant?: string;
+}
+
 interface NgTypeItem {
     id: number;
     code: string;
     name: string;
     ng_group: string;
+    plant?: 'ALL' | PlantCode;
+    part_variant_ids?: number[];
+    parts?: LinkedPartBrief[];
+    part_variants?: LinkedPartBrief[];
+    is_active: boolean;
+    sort_order: number;
+}
+
+interface QGateItem {
+    id: number;
+    code: string;
+    name: string;
+    plant: PlantCode;
+    working_area_id?: number | null;
+    working_area_name?: string | null;
+    is_active: boolean;
+    sort_order: number;
+}
+
+interface SubpartItem {
+    id: number;
+    code: string;
+    name: string;
+    plant: PlantCode;
+    part_variant_ids?: number[];
+    parts?: LinkedPartBrief[];
+    part_variants?: LinkedPartBrief[];
     is_active: boolean;
     sort_order: number;
 }
 
 interface PartItem {
     id: number;
+    plant?: PlantCode;
     part_number: string;
     check_area_code: string;
     material_description: string;
@@ -86,6 +134,9 @@ interface PartItem {
     working_areas?: { id: number; name: string; code: string }[];
     working_area_ids?: number[];
     barcode_aliases?: string[];
+    subpart_ids?: number[];
+    subparts?: { id: number; code: string; name: string }[];
+    ng_type_ids?: number[];
 }
 
 const inputClass =
@@ -93,7 +144,8 @@ const inputClass =
 const buttonClass =
     'inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-700 text-sm hover:border-teal-500 disabled:opacity-40 disabled:cursor-not-allowed';
 
-export const MasterData: React.FC = () => {
+export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant }) => {
+    const [plant, setPlant] = useState<PlantCode>(forcedPlant || 'KIIC');
     const [tab, setTab] = useState<TabKey>('parts');
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -106,6 +158,12 @@ export const MasterData: React.FC = () => {
     const [shifts, setShifts] = useState<ShiftItem[]>([]);
     const [types, setTypes] = useState<InspectionTypeItem[]>([]);
     const [methods, setMethods] = useState<MethodItem[]>([]);
+    const [qgates, setQgates] = useState<QGateItem[]>([]);
+    const [subparts, setSubparts] = useState<SubpartItem[]>([]);
+    const [allNgTypes, setAllNgTypes] = useState<NgTypeItem[]>([]);
+    const [subpartSearch, setSubpartSearch] = useState('');
+    const [partScanModalOpen, setPartScanModalOpen] = useState(false);
+    const [areaLinkModal, setAreaLinkModal] = useState<WorkingArea | null>(null);
 
     // Parts state
     const [parts, setParts] = useState<PartItem[]>([]);
@@ -128,6 +186,7 @@ export const MasterData: React.FC = () => {
     // Modals state
     const [partModal, setPartModal] = useState<{
         id: number;
+        plant: PlantCode;
         part_number: string;
         check_area_code: string;
         material_description: string;
@@ -141,6 +200,8 @@ export const MasterData: React.FC = () => {
         unique_code: string;
         barcode_aliases_text: string;
         working_area_ids: number[];
+        subpart_ids: number[];
+        ng_type_ids: number[];
         is_active: boolean;
     } | null>(null);
 
@@ -149,6 +210,30 @@ export const MasterData: React.FC = () => {
         code: string;
         name: string;
         ng_group: string;
+        plant: 'ALL' | PlantCode;
+        part_variant_ids: number[];
+        initial_parts: LinkOptionItem[];
+        sort_order: number;
+        is_active: boolean;
+    } | null>(null);
+
+    const [qgateModal, setQgateModal] = useState<{
+        id: number;
+        code: string;
+        name: string;
+        plant: PlantCode;
+        working_area_id: string;
+        sort_order: number;
+        is_active: boolean;
+    } | null>(null);
+
+    const [subpartModal, setSubpartModal] = useState<{
+        id: number;
+        code: string;
+        name: string;
+        plant: PlantCode;
+        part_variant_ids: number[];
+        initial_parts: LinkOptionItem[];
         sort_order: number;
         is_active: boolean;
     } | null>(null);
@@ -159,6 +244,7 @@ export const MasterData: React.FC = () => {
         name: string;
         area_type: 'internal' | 'external';
         plant: string;
+        site_plant: PlantCode;
         check_areas_text: string;
         part_scope_mode: 'mapped' | 'all_active';
         sort_order: number;
@@ -185,36 +271,61 @@ export const MasterData: React.FC = () => {
 
     const partModalRef = useRef<HTMLDivElement>(null);
     const ngModalRef = useRef<HTMLDivElement>(null);
+    const qgateModalRef = useRef<HTMLDivElement>(null);
+    const subpartModalRef = useRef<HTMLDivElement>(null);
     const areaModalRef = useRef<HTMLDivElement>(null);
     const syncModalRef = useRef<HTMLDivElement>(null);
     const refModalRef = useRef<HTMLDivElement>(null);
 
     useDialogFocus(partModalRef, () => setPartModal(null), saving, Boolean(partModal));
     useDialogFocus(ngModalRef, () => setNgModal(null), saving, Boolean(ngModal));
+    useDialogFocus(qgateModalRef, () => setQgateModal(null), saving, Boolean(qgateModal));
+    useDialogFocus(subpartModalRef, () => setSubpartModal(null), saving, Boolean(subpartModal));
     useDialogFocus(areaModalRef, () => setAreaModal(null), saving, Boolean(areaModal));
     useDialogFocus(syncModalRef, () => setSyncModal(null), saving, Boolean(syncModal));
     useDialogFocus(refModalRef, () => setRefModal(null), saving, Boolean(refModal));
 
-    const anyModalOpen = Boolean(partModal || ngModal || areaModal || syncModal || refModal);
+    const anyModalOpen = Boolean(partModal || ngModal || qgateModal || subpartModal || areaModal || syncModal || refModal);
     useEffect(() => {
         if (anyModalOpen) setError('');
     }, [anyModalOpen]);
 
+    useEffect(() => {
+        if (forcedPlant && forcedPlant !== plant) {
+            setPlant(forcedPlant);
+            setPartPage(1);
+            setNgPage(1);
+            setPartAreaFilter('');
+        }
+    }, [forcedPlant, plant]);
+
     const loadAreasAndRefs = useCallback(async () => {
-        const [aRes, sRes, tRes, mRes] = await Promise.all([
+        const [aRes, sRes, tRes, mRes, qRes, spRes, ngAllRes] = await Promise.all([
             apiRequest<{ items: WorkingArea[] }>('/master/areas'),
             apiRequest<{ items: ShiftItem[] }>('/master/shifts'),
             apiRequest<{ items: InspectionTypeItem[] }>('/master/inspection-types'),
             apiRequest<{ items: MethodItem[] }>('/master/methods'),
+            apiRequest<{ items: QGateItem[] }>(`/master/qgates?plant=${plant}`),
+            apiRequest<{ items: SubpartItem[] }>(`/master/subparts?plant=${plant}&limit=100`),
+            apiRequest<{ items: NgTypeItem[] }>(`/master/ng-types?plant=${plant}&limit=100&active=true`),
         ]);
-        setAreas(aRes.items);
+        const scopedAreas = (aRes.items || []).filter(
+            (a) =>
+                a.area_type === 'external' ||
+                (a.site_plant as string) === 'CUSTOMER' ||
+                (a.site_plant || a.plant) === plant
+        );
+        setAreas(scopedAreas);
         setShifts(sRes.items);
         setTypes(tRes.items);
         setMethods(mRes.items);
-    }, []);
+        setQgates(qRes.items || []);
+        setSubparts(spRes.items || []);
+        setAllNgTypes(ngAllRes.items || []);
+    }, [plant]);
 
     const loadParts = useCallback(async () => {
-        const qs = new URLSearchParams({ page: String(partPage) });
+        const qs = new URLSearchParams({ page: String(partPage), plant });
         if (partSearch.trim()) qs.set('search', partSearch.trim());
         if (partCheckArea) qs.set('check_area', partCheckArea);
         if (partAreaFilter) qs.set('working_area_id', partAreaFilter);
@@ -225,10 +336,10 @@ export const MasterData: React.FC = () => {
         setParts(res.items);
         setPartTotal(res.total);
         setCheckAreas(res.check_areas);
-    }, [partPage, partSearch, partCheckArea, partAreaFilter, partActiveFilter]);
+    }, [plant, partPage, partSearch, partCheckArea, partAreaFilter, partActiveFilter]);
 
     const loadNgTypes = useCallback(async () => {
-        const qs = new URLSearchParams({ page: String(ngPage) });
+        const qs = new URLSearchParams({ page: String(ngPage), plant });
         if (ngSearch.trim()) qs.set('search', ngSearch.trim());
         if (ngGroupFilter) qs.set('group', ngGroupFilter);
         const res = await apiRequest<{ items: NgTypeItem[]; groups: string[]; total: number }>(
@@ -237,7 +348,7 @@ export const MasterData: React.FC = () => {
         setNgTypes(res.items);
         setNgTotal(res.total);
         setNgGroups(res.groups);
-    }, [ngPage, ngSearch, ngGroupFilter]);
+    }, [plant, ngPage, ngSearch, ngGroupFilter]);
 
     const refreshActive = useCallback(async () => {
         setLoading(true);
@@ -264,6 +375,7 @@ export const MasterData: React.FC = () => {
             const p = res.item;
             setPartModal({
                 id: p.id,
+                plant: p.plant || plant,
                 part_number: p.part_number,
                 check_area_code: p.check_area_code,
                 material_description: p.material_description || '',
@@ -277,6 +389,8 @@ export const MasterData: React.FC = () => {
                 unique_code: p.unique_code || '',
                 barcode_aliases_text: (p.barcode_aliases || []).join(', '),
                 working_area_ids: p.working_area_ids || [],
+                subpart_ids: p.subpart_ids || [],
+                ng_type_ids: p.ng_type_ids || [],
                 is_active: p.is_active,
             });
         } catch (e: unknown) {
@@ -292,6 +406,7 @@ export const MasterData: React.FC = () => {
         setNotice('');
         try {
             const payload = {
+                plant: partModal.plant,
                 part_number: partModal.part_number,
                 check_area_code: partModal.check_area_code,
                 material_description: partModal.material_description,
@@ -308,14 +423,74 @@ export const MasterData: React.FC = () => {
                     .map((s) => s.trim())
                     .filter(Boolean),
                 working_area_ids: partModal.working_area_ids,
+                subpart_ids: partModal.subpart_ids,
+                ng_type_ids: partModal.ng_type_ids,
                 is_active: partModal.is_active,
             };
             await apiRequest(`/master/parts${partModal.id ? `/${partModal.id}` : ''}`, {
                 method: partModal.id ? 'PUT' : 'POST',
                 body: JSON.stringify(payload),
             });
-            setNotice(partModal.id ? 'Part master diperbarui.' : 'Part master ditambahkan.');
+            setNotice(
+                `${partModal.id ? 'Part master diperbarui.' : 'Part master ditambahkan.'} Folder video ${partModal.part_number} (${partModal.plant}) siap digunakan.`
+            );
             setPartModal(null);
+            await refreshActive();
+        } catch (e: unknown) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const saveQGate = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!qgateModal || saving) return;
+        setSaving(true);
+        setError('');
+        setNotice('');
+        try {
+            await apiRequest(`/master/qgates${qgateModal.id ? `/${qgateModal.id}` : ''}`, {
+                method: qgateModal.id ? 'PUT' : 'POST',
+                body: JSON.stringify({
+                    code: qgateModal.code,
+                    name: qgateModal.name,
+                    plant: qgateModal.plant,
+                    working_area_id: qgateModal.working_area_id ? Number(qgateModal.working_area_id) : null,
+                    sort_order: qgateModal.sort_order,
+                    is_active: qgateModal.is_active,
+                }),
+            });
+            setNotice(qgateModal.id ? 'QGate diperbarui.' : 'QGate ditambahkan.');
+            setQgateModal(null);
+            await refreshActive();
+        } catch (e: unknown) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const saveSubpart = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!subpartModal || saving) return;
+        setSaving(true);
+        setError('');
+        setNotice('');
+        try {
+            await apiRequest(`/master/subparts${subpartModal.id ? `/${subpartModal.id}` : ''}`, {
+                method: subpartModal.id ? 'PUT' : 'POST',
+                body: JSON.stringify({
+                    code: subpartModal.code,
+                    name: subpartModal.name,
+                    plant: subpartModal.plant,
+                    part_variant_ids: subpartModal.part_variant_ids,
+                    sort_order: subpartModal.sort_order,
+                    is_active: subpartModal.is_active,
+                }),
+            });
+            setNotice(subpartModal.id ? 'Subpart diperbarui.' : 'Subpart ditambahkan.');
+            setSubpartModal(null);
             await refreshActive();
         } catch (e: unknown) {
             setError(e instanceof Error ? e.message : String(e));
@@ -333,11 +508,19 @@ export const MasterData: React.FC = () => {
         try {
             await apiRequest(`/master/ng-types${ngModal.id ? `/${ngModal.id}` : ''}`, {
                 method: ngModal.id ? 'PUT' : 'POST',
-                body: JSON.stringify(ngModal),
+                body: JSON.stringify({
+                    code: ngModal.code,
+                    name: ngModal.name,
+                    ng_group: ngModal.ng_group,
+                    plant: ngModal.plant,
+                    part_variant_ids: ngModal.part_variant_ids,
+                    sort_order: ngModal.sort_order,
+                    is_active: ngModal.is_active,
+                }),
             });
             setNotice(ngModal.id ? 'Jenis NG diperbarui.' : 'Jenis NG ditambahkan.');
             setNgModal(null);
-            await loadNgTypes();
+            await refreshActive();
         } catch (e: unknown) {
             setError(e instanceof Error ? e.message : String(e));
         } finally {
@@ -357,6 +540,7 @@ export const MasterData: React.FC = () => {
                 name: areaModal.name,
                 area_type: areaModal.area_type,
                 plant: areaModal.plant,
+                site_plant: areaModal.site_plant,
                 source_check_areas: areaModal.check_areas_text
                     .split(/[;,]/)
                     .map((s) => s.trim().toUpperCase())
@@ -422,61 +606,111 @@ export const MasterData: React.FC = () => {
     };
 
     return (
-        <div className="p-4 md:p-7 max-w-[1440px] mx-auto space-y-6">
-            <header className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex gap-3">
-                    <div className="rounded-2xl p-3 bg-teal-500/10 text-teal-400 border border-teal-500/20">
-                        <Database />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-bold text-white">Data Master Inspeksi</h1>
-                        <p className="text-sm text-slate-400 mt-1">
-                            Kelola daftar part, jenis NG, area kerja &amp; mapping Excel, shift, jenis, dan metode pemeriksaan.
-                        </p>
-                    </div>
+        <div className="px-3.5 sm:px-6 py-4 sm:py-6 max-w-7xl mx-auto space-y-5">
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+                        Data Master Inspeksi &middot; {plant}
+                    </h1>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                        Kelola part ({plant === 'KIIC' ? 'Karawang' : 'Cikarang'}), subpart, jenis NG, QGate, dan area kerja. Part baru otomatis membuat folder di <span className="font-mono text-teal-600 dark:text-teal-400">/videos</span>.
+                    </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!forcedPlant && (
+                        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-xs font-semibold">
+                            {(['KIIC', 'GIIC'] as const).map((p) => (
+                                <button
+                                    key={p}
+                                    type="button"
+                                    onClick={() => {
+                                        setPlant(p);
+                                        setPartPage(1);
+                                        setNgPage(1);
+                                        setPartAreaFilter('');
+                                    }}
+                                    className={`px-3 py-2 transition ${
+                                        plant === p
+                                            ? 'bg-teal-600 text-white'
+                                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                >
+                                    {p}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <Link
+                        to={`/barcodes/${plant.toLowerCase()}`}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 transition"
+                    >
+                        <Printer size={15} className="text-slate-500 dark:text-slate-400" />
+                        <span>Cetak Barcode</span>
+                    </Link>
+                    <DropdownMenu
+                        label={`Impor ${plant}`}
+                        icon={<FileSpreadsheet size={15} className="text-slate-500 dark:text-slate-400" />}
+                        items={[
+                            {
+                                id: 'import-parts',
+                                label: `Impor Part Master (${plant})`,
+                                description: 'Excel part & auto-buat folder video',
+                                icon: <Package size={15} className="text-slate-400" />,
+                                onClick: () => setImportTarget('parts'),
+                            },
+                            {
+                                id: 'import-ng',
+                                label: `Impor Jenis NG (${plant})`,
+                                description: 'Daftar master NG & pengelompokan',
+                                icon: <AlertTriangle size={15} className="text-slate-400" />,
+                                onClick: () => setImportTarget('ng_types'),
+                            },
+                        ]}
+                        menuWidthClass="w-60"
+                    />
                     <button
                         type="button"
-                        className={buttonClass}
-                        onClick={() => setImportTarget(tab === 'ng_types' ? 'ng_types' : 'parts')}
+                        onClick={() => void refreshActive()}
+                        title="Segarkan data"
+                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition"
                     >
-                        <FileSpreadsheet size={16} className="text-teal-400" />
-                        Impor Excel Master
-                    </button>
-                    <button type="button" className={buttonClass} onClick={() => void refreshActive()}>
-                        <RefreshCw size={16} className={loading ? 'animate-spin text-teal-400' : ''} />
+                        <RefreshCw size={15} className={loading ? 'animate-spin text-teal-500' : ''} />
                     </button>
                 </div>
             </header>
 
             {error && (
-                <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-4 text-rose-300 text-sm">
+                <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 p-3.5 text-rose-700 dark:text-rose-300 text-xs sm:text-sm">
                     {error}
                 </div>
             )}
             {notice && (
-                <div role="status" className="rounded-xl border border-teal-700 bg-teal-950/30 p-4 text-teal-300 text-sm">
+                <div role="status" className="rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 p-3.5 text-teal-700 dark:text-teal-300 text-xs sm:text-sm">
                     {notice}
                 </div>
             )}
 
-            {/* Tabs */}
-            <nav aria-label="Kategori data master" className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+            {/* Clean Horizontally Scrollable Underline Tabs */}
+            <nav
+                aria-label="Kategori data master"
+                className="flex items-center gap-4 sm:gap-5 border-b border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0"
+            >
                 {([
                     ['parts', 'Part Master', Package],
+                    ['subparts', 'Subpart', Layers],
                     ['ng_types', 'Jenis NG', AlertTriangle],
-                    ['areas', 'Area Kerja & Mapping', MapPin],
-                    ['references', 'Shift, Jenis & Metode', Sliders],
+                    ['qgates', 'QGate', DoorOpen],
+                    ['areas', 'Area Kerja', MapPin],
+                    ['references', 'Referensi', Sliders],
                 ] as const).map(([key, label, Icon]) => (
                     <button
                         key={key}
                         type="button"
                         onClick={() => setTab(key)}
-                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition border ${
+                        className={`inline-flex items-center gap-1.5 pb-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 transition-colors shrink-0 ${
                             tab === key
-                                ? 'bg-teal-600 text-white border-teal-500 shadow-lg shadow-teal-900/30'
-                                : 'bg-slate-900/60 text-slate-300 border-slate-800 hover:border-teal-500/50'
+                                ? 'border-teal-600 dark:border-teal-400 text-teal-700 dark:text-teal-300'
+                                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                         }`}
                     >
                         <Icon size={15} />
@@ -487,22 +721,32 @@ export const MasterData: React.FC = () => {
 
             {/* Tab 1: Part Master */}
             {tab === 'parts' && (
-                <section className="rounded-2xl bg-[#0f172a] border border-slate-800 p-4 md:p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap gap-2 flex-1 min-w-[260px]">
-                            <input
-                                aria-label="Cari part master"
-                                placeholder="Cari Part Number, deskripsi, model, atau customer..."
-                                className={`${inputClass} max-w-xs`}
-                                value={partSearch}
-                                onChange={(e) => {
-                                    setPartPage(1);
-                                    setPartSearch(e.target.value);
-                                }}
-                            />
+                <section className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                                <input
+                                    aria-label="Cari part master"
+                                    placeholder="Cari Part Number, model, customer..."
+                                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
+                                    value={partSearch}
+                                    onChange={(e) => {
+                                        setPartPage(1);
+                                        setPartSearch(e.target.value);
+                                    }}
+                                />
+                                <button
+                                    type="button"
+                                    title="Scan QR / Barcode untuk cari part"
+                                    onClick={() => setPartScanModalOpen(true)}
+                                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-500 text-teal-600 dark:text-teal-400 shrink-0 transition"
+                                >
+                                    <QrCode size={15} />
+                                </button>
+                            </div>
                             <select
                                 aria-label="Filter Check Area"
-                                className={`${inputClass} w-auto min-w-[140px]`}
+                                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white"
                                 value={partCheckArea}
                                 onChange={(e) => {
                                     setPartPage(1);
@@ -518,7 +762,7 @@ export const MasterData: React.FC = () => {
                             </select>
                             <select
                                 aria-label="Filter Area Kerja"
-                                className={`${inputClass} w-auto min-w-[180px]`}
+                                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white"
                                 value={partAreaFilter}
                                 onChange={(e) => {
                                     setPartPage(1);
@@ -534,7 +778,7 @@ export const MasterData: React.FC = () => {
                             </select>
                             <select
                                 aria-label="Filter Status Part"
-                                className={`${inputClass} w-auto min-w-[130px]`}
+                                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white"
                                 value={partActiveFilter}
                                 onChange={(e) => {
                                     setPartPage(1);
@@ -548,16 +792,17 @@ export const MasterData: React.FC = () => {
                         </div>
                         <button
                             type="button"
-                            className={`${buttonClass} bg-teal-600 text-white border-teal-500`}
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold transition shrink-0"
                             onClick={() =>
                                 setPartModal({
                                     id: 0,
+                                    plant,
                                     part_number: '',
                                     check_area_code: 'AS1',
                                     material_description: '',
                                     model: '',
                                     product_type: 'Finished Goods',
-                                    manufactured_by: 'KIIC',
+                                    manufactured_by: plant,
                                     customer: '',
                                     delivery_by: '',
                                     supplier_name: '',
@@ -565,15 +810,62 @@ export const MasterData: React.FC = () => {
                                     unique_code: '',
                                     barcode_aliases_text: '',
                                     working_area_ids: [],
+                                    subpart_ids: [],
+                                    ng_type_ids: [],
                                     is_active: true,
                                 })
                             }
                         >
-                            <Plus size={16} /> Tambah Part
+                            <Plus size={15} /> Tambah Part
                         </button>
                     </div>
 
-                    <div className="overflow-x-auto">
+                    {/* Mobile Cards for Part Master */}
+                    <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800 -mx-3.5 px-3.5">
+                        {parts.map((p) => (
+                            <div key={p.id} className="py-3 space-y-1.5">
+                                <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                                                {p.part_number}
+                                            </span>
+                                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                                {p.check_area_code}
+                                            </span>
+                                        </div>
+                                        <p className="text-xs text-slate-700 dark:text-slate-300 truncate mt-0.5">
+                                            {p.material_description || '—'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        title="Edit part"
+                                        onClick={() => void openEditPart(p.id)}
+                                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0"
+                                    >
+                                        <Edit size={14} />
+                                    </button>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                    <span className="truncate">
+                                        {p.model || '—'} {p.customer ? `· ${p.customer}` : ''}
+                                    </span>
+                                    <span className={p.is_active ? 'text-teal-600 dark:text-teal-400 font-medium shrink-0' : 'text-amber-600 dark:text-amber-400 shrink-0'}>
+                                        {p.is_active ? 'Aktif' : 'Nonaktif'}
+                                    </span>
+                                </div>
+                            </div>
+                        ))}
+                        {!loading && !parts.length && (
+                            <p className="py-8 text-center text-slate-500 dark:text-slate-400 text-xs">
+                                Belum ada data part yang cocok.
+                            </p>
+                        )}
+                    </div>
+
+                    {/* Desktop Table for Part Master */}
+                    <div className="hidden md:block overflow-x-auto">
                         <table className="w-full text-left text-sm">
                             <thead className="text-slate-400 text-xs uppercase">
                                 <tr>
@@ -708,6 +1000,9 @@ export const MasterData: React.FC = () => {
                                     code: '',
                                     name: '',
                                     ng_group: 'Appearance',
+                                    plant: 'ALL',
+                                    part_variant_ids: [],
+                                    initial_parts: [],
                                     sort_order: 0,
                                     is_active: true,
                                 })
@@ -723,17 +1018,40 @@ export const MasterData: React.FC = () => {
                                 <tr>
                                     <th className="pb-3 pr-4">Nama Jenis NG</th>
                                     <th className="pb-3 pr-4">Kode</th>
-                                    <th className="pb-3 pr-4">Grup NG</th>
+                                    <th className="pb-3 pr-4">Plant &amp; Grup</th>
+                                    <th className="pb-3 pr-4">Part Terkait</th>
                                     <th className="pb-3 pr-4">Status</th>
                                     <th className="pb-3">Tindakan</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {ngTypes.map((ng) => (
+                                {ngTypes.map((ng) => {
+                                    const linkedNgParts = ng.parts?.length ? ng.parts : ng.part_variants || [];
+                                    return (
                                     <tr key={ng.id} className="border-t border-slate-800">
                                         <td className="py-3 pr-4 font-semibold text-white">{ng.name}</td>
                                         <td className="py-3 pr-4 font-mono text-xs">{ng.code}</td>
-                                        <td className="py-3 pr-4 text-slate-300">{ng.ng_group}</td>
+                                        <td className="py-3 pr-4 text-slate-300 text-xs">
+                                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-teal-300 font-mono mr-1.5">
+                                                {ng.plant || 'ALL'}
+                                            </span>
+                                            {ng.ng_group}
+                                        </td>
+                                        <td className="py-3 pr-4 text-xs text-slate-300">
+                                            {linkedNgParts.length > 0 ? (
+                                                <div className="flex flex-wrap items-center gap-1">
+                                                    <span className="px-1.5 py-0.5 rounded bg-teal-950/60 border border-teal-700/60 text-teal-300 font-mono text-[10px]">
+                                                        {linkedNgParts.length} part
+                                                    </span>
+                                                    <span>
+                                                        {linkedNgParts.slice(0, 3).map((p) => p.part_number).join(', ')}
+                                                        {linkedNgParts.length > 3 ? ` (+${linkedNgParts.length - 3})` : ''}
+                                                    </span>
+                                                </div>
+                                            ) : (
+                                                'Semua Part (Umum)'
+                                            )}
+                                        </td>
                                         <td className="py-3 pr-4 text-xs">
                                             <span className={ng.is_active ? 'text-teal-300' : 'text-amber-400'}>
                                                 {ng.is_active ? 'Aktif' : 'Nonaktif'}
@@ -742,15 +1060,33 @@ export const MasterData: React.FC = () => {
                                         <td className="py-3">
                                             <button
                                                 type="button"
-                                                title="Edit jenis NG"
+                                                title="Edit & tautkan part untuk jenis NG"
                                                 className={buttonClass}
-                                                onClick={() => setNgModal({ ...ng })}
+                                                onClick={() =>
+                                                    setNgModal({
+                                                        id: ng.id,
+                                                        code: ng.code,
+                                                        name: ng.name,
+                                                        ng_group: ng.ng_group,
+                                                        plant: ng.plant || 'ALL',
+                                                        part_variant_ids: ng.part_variant_ids || linkedNgParts.map((p) => p.id),
+                                                        initial_parts: linkedNgParts.map((p) => ({
+                                                            id: p.id,
+                                                            code: p.part_number,
+                                                            label: p.material_description || p.part_number,
+                                                            meta: [p.check_area_code, p.model, p.plant].filter(Boolean).join(' · '),
+                                                        })),
+                                                        sort_order: ng.sort_order,
+                                                        is_active: ng.is_active,
+                                                    })
+                                                }
                                             >
                                                 <Edit size={14} />
                                             </button>
                                         </td>
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                         </table>
                     </div>
@@ -783,12 +1119,204 @@ export const MasterData: React.FC = () => {
                 </section>
             )}
 
+            {/* Tab 2b: Subparts */}
+            {tab === 'subparts' && (
+                <section className="rounded-2xl bg-[#0f172a] border border-slate-800 p-4 md:p-5 space-y-4">
+                    <div className="flex flex-wrap justify-between items-center gap-3">
+                        <input
+                            aria-label="Cari subpart"
+                            placeholder="Cari nama atau kode subpart..."
+                            className={`${inputClass} max-w-xs`}
+                            value={subpartSearch}
+                            onChange={(e) => setSubpartSearch(e.target.value)}
+                        />
+                        <button
+                            type="button"
+                            className={`${buttonClass} bg-teal-600 text-white border-teal-500`}
+                            onClick={() =>
+                                setSubpartModal({
+                                    id: 0,
+                                    code: '',
+                                    name: '',
+                                    plant,
+                                    part_variant_ids: [],
+                                    initial_parts: [],
+                                    sort_order: subparts.length + 1,
+                                    is_active: true,
+                                })
+                            }
+                        >
+                            <Plus size={16} /> Tambah Subpart ({plant})
+                        </button>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead className="text-slate-400 text-xs uppercase">
+                                <tr>
+                                    <th className="pb-3 pr-4">Nama Subpart</th>
+                                    <th className="pb-3 pr-4">Kode</th>
+                                    <th className="pb-3 pr-4">Plant</th>
+                                    <th className="pb-3 pr-4">Part Induk Terkait</th>
+                                    <th className="pb-3 pr-4">Status</th>
+                                    <th className="pb-3">Tindakan</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {subparts
+                                    .filter((sp) => {
+                                        const q = subpartSearch.trim().toLowerCase();
+                                        return !q || sp.name.toLowerCase().includes(q) || sp.code.toLowerCase().includes(q);
+                                    })
+                                    .map((sp) => {
+                                        const linkedSpParts = sp.parts?.length ? sp.parts : sp.part_variants || [];
+                                        const linkedCount = linkedSpParts.length || (sp.part_variant_ids?.length ?? 0);
+                                        return (
+                                        <tr key={sp.id} className="border-t border-slate-800">
+                                            <td className="py-3 pr-4 font-semibold text-white">{sp.name}</td>
+                                            <td className="py-3 pr-4 font-mono text-xs">{sp.code}</td>
+                                            <td className="py-3 pr-4 text-xs font-mono text-teal-300">{sp.plant}</td>
+                                            <td className="py-3 pr-4 text-xs text-slate-300">
+                                                {linkedCount > 0 ? (
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <span className="px-1.5 py-0.5 rounded bg-teal-950/60 border border-teal-700/60 text-teal-300 font-mono text-[10px] shrink-0">
+                                                            {linkedCount} part
+                                                        </span>
+                                                        <span>
+                                                            {linkedSpParts.length > 0
+                                                                ? linkedSpParts.slice(0, 4).map((p) => p.part_number).join(', ') +
+                                                                  (linkedSpParts.length > 4 ? ` (+${linkedSpParts.length - 4} lainnya)` : '')
+                                                                : `${linkedCount} part tertaut`}
+                                                        </span>
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-slate-400">Belum ditautkan ke part</span>
+                                                )}
+                                            </td>
+                                            <td className="py-3 pr-4 text-xs">
+                                                <span className={sp.is_active ? 'text-teal-300' : 'text-amber-400'}>
+                                                    {sp.is_active ? 'Aktif' : 'Nonaktif'}
+                                                </span>
+                                            </td>
+                                            <td className="py-3">
+                                                <button
+                                                    type="button"
+                                                    title="Edit & tautkan part ke subpart"
+                                                    className={buttonClass}
+                                                    onClick={() =>
+                                                        setSubpartModal({
+                                                            id: sp.id,
+                                                            code: sp.code,
+                                                            name: sp.name,
+                                                            plant: sp.plant,
+                                                            part_variant_ids: sp.part_variant_ids || linkedSpParts.map((p) => p.id),
+                                                            initial_parts: linkedSpParts.map((p) => ({
+                                                                id: p.id,
+                                                                code: p.part_number,
+                                                                label: p.material_description || p.part_number,
+                                                                meta: [p.check_area_code, p.model, p.plant].filter(Boolean).join(' · '),
+                                                            })),
+                                                            sort_order: sp.sort_order,
+                                                            is_active: sp.is_active,
+                                                        })
+                                                    }
+                                                >
+                                                    <Edit size={14} />
+                                                </button>
+                                            </td>
+                                        </tr>
+                                        );
+                                    })}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            )}
+
+            {/* Tab 2c: QGates */}
+            {tab === 'qgates' && (
+                <section className="rounded-2xl bg-[#0f172a] border border-slate-800 p-4 md:p-5 space-y-4">
+                    <div className="flex flex-wrap justify-between items-center gap-3">
+                        <p className="text-xs text-slate-400">
+                            Daftar QGate pada Plant <strong className="text-white">{plant}</strong> (mis. QGate 1..dst, QGate A..dst).
+                        </p>
+                        <button
+                            type="button"
+                            className={`${buttonClass} bg-teal-600 text-white border-teal-500`}
+                            onClick={() =>
+                                setQgateModal({
+                                    id: 0,
+                                    code: '',
+                                    name: '',
+                                    plant,
+                                    working_area_id: '',
+                                    sort_order: qgates.length + 1,
+                                    is_active: true,
+                                })
+                            }
+                        >
+                            <Plus size={16} /> Tambah QGate ({plant})
+                        </button>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead className="text-slate-400 text-xs uppercase">
+                                <tr>
+                                    <th className="pb-3 pr-4">Nama QGate</th>
+                                    <th className="pb-3 pr-4">Kode</th>
+                                    <th className="pb-3 pr-4">Plant</th>
+                                    <th className="pb-3 pr-4">Area Kerja Khusus</th>
+                                    <th className="pb-3 pr-4">Status</th>
+                                    <th className="pb-3">Tindakan</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {qgates.map((qg) => (
+                                    <tr key={qg.id} className="border-t border-slate-800">
+                                        <td className="py-3 pr-4 font-semibold text-white">{qg.name}</td>
+                                        <td className="py-3 pr-4 font-mono text-xs">{qg.code}</td>
+                                        <td className="py-3 pr-4 font-mono text-xs text-teal-300">{qg.plant}</td>
+                                        <td className="py-3 pr-4 text-xs text-slate-300">
+                                            {qg.working_area_name || 'Semua Area (' + qg.plant + ')'}
+                                        </td>
+                                        <td className="py-3 pr-4 text-xs">
+                                            <span className={qg.is_active ? 'text-teal-300' : 'text-amber-400'}>
+                                                {qg.is_active ? 'Aktif' : 'Nonaktif'}
+                                            </span>
+                                        </td>
+                                        <td className="py-3">
+                                            <button
+                                                type="button"
+                                                title="Edit QGate"
+                                                className={buttonClass}
+                                                onClick={() =>
+                                                    setQgateModal({
+                                                        id: qg.id,
+                                                        code: qg.code,
+                                                        name: qg.name,
+                                                        plant: qg.plant,
+                                                        working_area_id: qg.working_area_id ? String(qg.working_area_id) : '',
+                                                        sort_order: qg.sort_order,
+                                                        is_active: qg.is_active,
+                                                    })
+                                                }
+                                            >
+                                                <Edit size={14} />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            )}
+
             {/* Tab 3: Working Areas & Mapping */}
             {tab === 'areas' && (
                 <section className="rounded-2xl bg-[#0f172a] border border-slate-800 p-4 md:p-5 space-y-4">
                     <div className="flex flex-wrap justify-between items-center gap-3">
                         <p className="text-xs text-slate-400">
-                            Area kerja terhubung dengan batasan scope pada Manajemen Role serta penyaringan daftar part di Form Inspeksi.
+                            Gunakan <strong>Kode Barcode Area</strong> untuk dipindai di Form Inspeksi (Honeywell EDA52). Sekali scan tersimpan sampai operator scan area lain.
                         </p>
                         <button
                             type="button"
@@ -799,7 +1327,8 @@ export const MasterData: React.FC = () => {
                                     code: '',
                                     name: '',
                                     area_type: 'internal',
-                                    plant: 'KIIC',
+                                    plant,
+                                    site_plant: plant,
                                     check_areas_text: '',
                                     part_scope_mode: 'mapped',
                                     sort_order: areas.length + 1,
@@ -807,7 +1336,7 @@ export const MasterData: React.FC = () => {
                                 })
                             }
                         >
-                            <Plus size={16} /> Tambah Area Kerja
+                            <Plus size={16} /> Tambah Area Kerja ({plant})
                         </button>
                     </div>
                     <div className="overflow-x-auto">
@@ -833,7 +1362,20 @@ export const MasterData: React.FC = () => {
                                             </span>
                                         </td>
                                         <td className="py-3 pr-4 font-mono text-xs">
-                                            {a.code} ({a.plant})
+                                            <div className="flex items-center gap-2">
+                                                <span>{a.code} ({a.site_plant || a.plant})</span>
+                                                <button
+                                                    type="button"
+                                                    title="Salin kode barcode area kerja"
+                                                    onClick={() => {
+                                                        void navigator.clipboard?.writeText(a.code);
+                                                        setNotice(`Kode barcode area "${a.code}" disalin.`);
+                                                    }}
+                                                    className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-teal-300"
+                                                >
+                                                    <Copy size={12} />
+                                                </button>
+                                            </div>
                                         </td>
                                         <td className="py-3 pr-4 font-mono text-xs">
                                             {a.source_check_areas.length ? a.source_check_areas.join(', ') : '—'}
@@ -860,6 +1402,7 @@ export const MasterData: React.FC = () => {
                                                             name: a.name,
                                                             area_type: a.area_type,
                                                             plant: a.plant,
+                                                            site_plant: a.site_plant || (a.plant.toUpperCase() === 'GIIC' ? 'GIIC' : 'KIIC'),
                                                             check_areas_text: a.source_check_areas.join(', '),
                                                             part_scope_mode: a.part_scope_mode,
                                                             sort_order: a.sort_order,
@@ -868,6 +1411,14 @@ export const MasterData: React.FC = () => {
                                                     }
                                                 >
                                                     <Edit size={14} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    title="Tautkan part manual (Cari / Scan QR & Barcode)"
+                                                    className={buttonClass}
+                                                    onClick={() => setAreaLinkModal(a)}
+                                                >
+                                                    <QrCode size={14} />
                                                 </button>
                                                 <button
                                                     type="button"
@@ -1094,7 +1645,18 @@ export const MasterData: React.FC = () => {
                                 <span>Check Area Code *</span>
                                 <input className={inputClass} required value={partModal.check_area_code} onChange={(e) => setPartModal({ ...partModal, check_area_code: e.target.value.toUpperCase() })} />
                             </label>
-                            <label className="text-xs space-y-1 text-slate-300 sm:col-span-2">
+                            <label className="text-xs space-y-1 text-slate-300">
+                                <span>Plant *</span>
+                                <select
+                                    className={inputClass}
+                                    value={partModal.plant}
+                                    onChange={(e) => setPartModal({ ...partModal, plant: e.target.value as PlantCode })}
+                                >
+                                    <option value="KIIC">KIIC (Karawang)</option>
+                                    <option value="GIIC">GIIC (Cikarang)</option>
+                                </select>
+                            </label>
+                            <label className="text-xs space-y-1 text-slate-300">
                                 <span>Material Description (Part Name)</span>
                                 <input className={inputClass} value={partModal.material_description} onChange={(e) => setPartModal({ ...partModal, material_description: e.target.value })} />
                             </label>
@@ -1131,29 +1693,54 @@ export const MasterData: React.FC = () => {
                                 <input className={inputClass} value={partModal.barcode_aliases_text} onChange={(e) => setPartModal({ ...partModal, barcode_aliases_text: e.target.value })} />
                             </label>
                         </div>
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold text-slate-300">Tampilkan Part di Area Kerja:</p>
-                            <div className="grid sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-3 rounded-xl bg-slate-900 border border-slate-800">
-                                {areas.map((a) => (
-                                    <label key={a.id} className="flex items-center gap-2 text-xs text-slate-200">
-                                        <input
-                                            type="checkbox"
-                                            className="accent-teal-500"
-                                            checked={partModal.working_area_ids.includes(a.id)}
-                                            onChange={() =>
-                                                setPartModal({
-                                                    ...partModal,
-                                                    working_area_ids: partModal.working_area_ids.includes(a.id)
-                                                        ? partModal.working_area_ids.filter((id) => id !== a.id)
-                                                        : [...partModal.working_area_ids, a.id],
-                                                })
-                                            }
-                                        />
-                                        {a.name}
-                                    </label>
-                                ))}
-                            </div>
-                        </div>
+                        <MasterLinkPicker
+                            title="Area Kerja Terkait"
+                            helperText="Cari nama/kode area atau scan QR/Barcode Area Kerja (mis. KIIC_INC, CUS_MMKI)."
+                            placeholder="Cari area kerja atau scan barcode area lalu Enter..."
+                            mode="local"
+                            lookupKind="area"
+                            plant={partModal.plant}
+                            options={areas.map((a) => ({
+                                id: a.id,
+                                code: a.code,
+                                label: a.name,
+                                meta: a.area_type === 'external' ? 'Customer / Eksternal' : a.site_plant || a.plant,
+                            }))}
+                            selectedIds={partModal.working_area_ids}
+                            onChange={(ids) => setPartModal({ ...partModal, working_area_ids: ids })}
+                        />
+                        <MasterLinkPicker
+                            title="Subpart pada Part Ini"
+                            helperText="1 subpart dapat tertaut ke beberapa part. Cari atau scan QR/Barcode subpart."
+                            placeholder="Cari nama/kode subpart atau scan barcode lalu Enter..."
+                            mode="local"
+                            lookupKind="subpart"
+                            plant={partModal.plant}
+                            options={subparts.map((sp) => ({
+                                id: sp.id,
+                                code: sp.code,
+                                label: sp.name,
+                                meta: sp.plant,
+                            }))}
+                            selectedIds={partModal.subpart_ids}
+                            onChange={(ids) => setPartModal({ ...partModal, subpart_ids: ids })}
+                        />
+                        <MasterLinkPicker
+                            title="Jenis NG Khusus Part Ini (Opsional)"
+                            helperText="Tautkan Jenis NG yang sering muncul di part ini lewat pencarian atau scan QR/Barcode."
+                            placeholder="Cari nama/kode jenis NG atau scan barcode lalu Enter..."
+                            mode="local"
+                            lookupKind="ng_type"
+                            plant={partModal.plant}
+                            options={allNgTypes.map((n) => ({
+                                id: n.id,
+                                code: n.code,
+                                label: n.name,
+                                meta: n.ng_group,
+                            }))}
+                            selectedIds={partModal.ng_type_ids}
+                            onChange={(ids) => setPartModal({ ...partModal, ng_type_ids: ids })}
+                        />
                         <label className="flex items-center gap-2 text-xs text-slate-200">
                             <input
                                 type="checkbox"
@@ -1177,26 +1764,55 @@ export const MasterData: React.FC = () => {
 
             {/* Modal Add/Edit NG Type */}
             {ngModal && (
-                <div ref={ngModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center">
-                    <form onSubmit={saveNgType} className="w-full max-w-md rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4">
+                <div ref={ngModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center overflow-y-auto">
+                    <form onSubmit={saveNgType} className="w-full max-w-lg rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4 my-4">
                         <h2 className="text-lg font-bold text-white">{ngModal.id ? 'Edit Jenis NG' : 'Tambah Jenis NG'}</h2>
                         {error && (
                             <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
                                 {error}
                             </div>
                         )}
-                        <label className="block text-xs space-y-1 text-slate-300">
-                            <span>Nama Jenis NG *</span>
-                            <input className={inputClass} required value={ngModal.name} onChange={(e) => setNgModal({ ...ngModal, name: e.target.value })} />
-                        </label>
-                        <label className="block text-xs space-y-1 text-slate-300">
-                            <span>Kode (opsional saat tambah)</span>
-                            <input className={inputClass} value={ngModal.code} onChange={(e) => setNgModal({ ...ngModal, code: e.target.value.toUpperCase() })} />
-                        </label>
-                        <label className="block text-xs space-y-1 text-slate-300">
-                            <span>Grup NG</span>
-                            <input className={inputClass} value={ngModal.ng_group} onChange={(e) => setNgModal({ ...ngModal, ng_group: e.target.value })} />
-                        </label>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Nama Jenis NG *</span>
+                                <input className={inputClass} required value={ngModal.name} onChange={(e) => setNgModal({ ...ngModal, name: e.target.value })} />
+                            </label>
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Plant</span>
+                                <select
+                                    className={inputClass}
+                                    value={ngModal.plant}
+                                    onChange={(e) => setNgModal({ ...ngModal, plant: e.target.value as 'ALL' | PlantCode })}
+                                >
+                                    <option value="ALL">Semua Plant (KIIC &amp; GIIC)</option>
+                                    <option value="KIIC">KIIC</option>
+                                    <option value="GIIC">GIIC</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Kode (opsional saat tambah)</span>
+                                <input className={inputClass} value={ngModal.code} onChange={(e) => setNgModal({ ...ngModal, code: e.target.value.toUpperCase() })} />
+                            </label>
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Grup NG</span>
+                                <input className={inputClass} value={ngModal.ng_group} onChange={(e) => setNgModal({ ...ngModal, ng_group: e.target.value })} />
+                            </label>
+                        </div>
+                        <MasterLinkPicker
+                            title={`Tautkan ke Part (${ngModal.plant === 'ALL' ? plant : ngModal.plant})`}
+                            helperText="Opsional — kosong berarti berlaku untuk semua part (Umum). Cari semua part atau scan QR/Barcode Part."
+                            placeholder="Cari Part Number / nama / model atau scan barcode lalu Enter..."
+                            mode="server_parts"
+                            lookupKind="part"
+                            plant={ngModal.plant === 'ALL' ? plant : ngModal.plant}
+                            selectedIds={ngModal.part_variant_ids}
+                            initialSelectedItems={ngModal.initial_parts}
+                            onChange={(ids, items) =>
+                                setNgModal({ ...ngModal, part_variant_ids: ids, initial_parts: items })
+                            }
+                        />
                         <label className="flex items-center gap-2 text-xs text-slate-200">
                             <input
                                 type="checkbox"
@@ -1218,6 +1834,110 @@ export const MasterData: React.FC = () => {
                 </div>
             )}
 
+            {/* Modal Add/Edit QGate */}
+            {qgateModal && (
+                <div ref={qgateModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center">
+                    <form onSubmit={saveQGate} className="w-full max-w-md rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4">
+                        <h2 className="text-lg font-bold text-white">{qgateModal.id ? 'Edit QGate' : 'Tambah QGate'}</h2>
+                        {error && (
+                            <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
+                                {error}
+                            </div>
+                        )}
+                        <div className="grid sm:grid-cols-2 gap-3">
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Kode QGate *</span>
+                                <input className={inputClass} required placeholder="QGATE_1" value={qgateModal.code} onChange={(e) => setQgateModal({ ...qgateModal, code: e.target.value.toUpperCase() })} />
+                            </label>
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Plant *</span>
+                                <select className={inputClass} value={qgateModal.plant} onChange={(e) => setQgateModal({ ...qgateModal, plant: e.target.value as PlantCode })}>
+                                    <option value="KIIC">KIIC</option>
+                                    <option value="GIIC">GIIC</option>
+                                </select>
+                            </label>
+                        </div>
+                        <label className="block text-xs space-y-1 text-slate-300">
+                            <span>Nama QGate *</span>
+                            <input className={inputClass} required placeholder="QGate 1 / QGate A" value={qgateModal.name} onChange={(e) => setQgateModal({ ...qgateModal, name: e.target.value })} />
+                        </label>
+                        <label className="block text-xs space-y-1 text-slate-300">
+                            <span>Khusus Area Kerja (opsional)</span>
+                            <select className={inputClass} value={qgateModal.working_area_id} onChange={(e) => setQgateModal({ ...qgateModal, working_area_id: e.target.value })}>
+                                <option value="">Berlaku di Semua Area Plant Ini</option>
+                                {areas.map((a) => (
+                                    <option key={a.id} value={a.id}>{a.name}</option>
+                                ))}
+                            </select>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-200">
+                            <input type="checkbox" className="accent-teal-500" checked={qgateModal.is_active} onChange={(e) => setQgateModal({ ...qgateModal, is_active: e.target.checked })} />
+                            QGate aktif
+                        </label>
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                            <button type="button" disabled={saving} className={buttonClass} onClick={() => setQgateModal(null)}>Batal</button>
+                            <button type="submit" disabled={saving} className={`${buttonClass} bg-teal-600 text-white border-teal-500`}>{saving ? 'Menyimpan...' : 'Simpan'}</button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Modal Add/Edit Subpart */}
+            {subpartModal && (
+                <div ref={subpartModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center overflow-y-auto">
+                    <form onSubmit={saveSubpart} className="w-full max-w-lg rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4 my-4">
+                        <h2 className="text-lg font-bold text-white">{subpartModal.id ? 'Edit Subpart' : 'Tambah Subpart'}</h2>
+                        {error && (
+                            <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
+                                {error}
+                            </div>
+                        )}
+                        <div className="grid sm:grid-cols-2 gap-3">
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Kode Subpart *</span>
+                                <input className={inputClass} required placeholder="SP_COVER" value={subpartModal.code} onChange={(e) => setSubpartModal({ ...subpartModal, code: e.target.value.toUpperCase() })} />
+                            </label>
+                            <label className="block text-xs space-y-1 text-slate-300">
+                                <span>Plant *</span>
+                                <select className={inputClass} value={subpartModal.plant} onChange={(e) => setSubpartModal({ ...subpartModal, plant: e.target.value as PlantCode })}>
+                                    <option value="KIIC">KIIC</option>
+                                    <option value="GIIC">GIIC</option>
+                                </select>
+                            </label>
+                        </div>
+                        <label className="block text-xs space-y-1 text-slate-300">
+                            <span>Nama Subpart *</span>
+                            <input className={inputClass} required placeholder="Cover Bracket LH" value={subpartModal.name} onChange={(e) => setSubpartModal({ ...subpartModal, name: e.target.value })} />
+                        </label>
+                        <MasterLinkPicker
+                            title={`Tautkan ke Part Induk (${subpartModal.plant})`}
+                            helperText="1 subpart dapat muncul di banyak part. Ketik untuk mencari semua part atau scan QR/Barcode Part."
+                            placeholder="Cari Part Number / nama / model atau scan barcode lalu Enter..."
+                            mode="server_parts"
+                            lookupKind="part"
+                            plant={subpartModal.plant}
+                            selectedIds={subpartModal.part_variant_ids}
+                            initialSelectedItems={subpartModal.initial_parts}
+                            onChange={(ids, items) =>
+                                setSubpartModal({
+                                    ...subpartModal,
+                                    part_variant_ids: ids,
+                                    initial_parts: items,
+                                })
+                            }
+                        />
+                        <label className="flex items-center gap-2 text-xs text-slate-200">
+                            <input type="checkbox" className="accent-teal-500" checked={subpartModal.is_active} onChange={(e) => setSubpartModal({ ...subpartModal, is_active: e.target.checked })} />
+                            Subpart aktif
+                        </label>
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                            <button type="button" disabled={saving} className={buttonClass} onClick={() => setSubpartModal(null)}>Batal</button>
+                            <button type="submit" disabled={saving} className={`${buttonClass} bg-teal-600 text-white border-teal-500`}>{saving ? 'Menyimpan...' : 'Simpan'}</button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
             {/* Modal Add/Edit Working Area */}
             {areaModal && (
                 <div ref={areaModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center">
@@ -1230,12 +1950,25 @@ export const MasterData: React.FC = () => {
                         )}
                         <div className="grid sm:grid-cols-2 gap-3">
                             <label className="text-xs space-y-1 text-slate-300">
-                                <span>Kode Area *</span>
+                                <span>Kode Area (Barcode) *</span>
                                 <input className={inputClass} required value={areaModal.code} onChange={(e) => setAreaModal({ ...areaModal, code: e.target.value.toUpperCase() })} />
                             </label>
                             <label className="text-xs space-y-1 text-slate-300">
-                                <span>Plant *</span>
-                                <input className={inputClass} required value={areaModal.plant} onChange={(e) => setAreaModal({ ...areaModal, plant: e.target.value.toUpperCase() })} />
+                                <span>Site Plant *</span>
+                                <select
+                                    className={inputClass}
+                                    value={areaModal.site_plant}
+                                    onChange={(e) =>
+                                        setAreaModal({
+                                            ...areaModal,
+                                            site_plant: e.target.value as PlantCode,
+                                            plant: e.target.value,
+                                        })
+                                    }
+                                >
+                                    <option value="KIIC">KIIC (Karawang)</option>
+                                    <option value="GIIC">GIIC (Cikarang)</option>
+                                </select>
                             </label>
                         </div>
                         <label className="block text-xs space-y-1 text-slate-300">
@@ -1390,9 +2123,35 @@ export const MasterData: React.FC = () => {
                 </div>
             )}
 
+            {areaLinkModal && (
+                <AreaPartLinkModal
+                    area={areaLinkModal}
+                    plant={plant}
+                    onClose={() => setAreaLinkModal(null)}
+                    onChanged={() => {
+                        void loadAreasAndRefs();
+                        if (tab === 'parts') void loadParts();
+                    }}
+                />
+            )}
+
+            <QrBarcodeScannerModal
+                isOpen={partScanModalOpen}
+                title="Scan QR / Barcode Part Master"
+                subtitle="Pindai barcode Part untuk langsung mencari datanya di tabel Part Master."
+                continuous={false}
+                onScan={(code) => {
+                    setPartPage(1);
+                    setPartSearch(code);
+                    setNotice(`Menampilkan hasil pencarian part untuk "${code}".`);
+                }}
+                onClose={() => setPartScanModalOpen(false)}
+            />
+
             {importTarget && (
                 <MasterImportModal
                     defaultTarget={importTarget}
+                    plant={plant}
                     onClose={() => setImportTarget(null)}
                     onImported={(importedTarget) => {
                         setTab(importedTarget);

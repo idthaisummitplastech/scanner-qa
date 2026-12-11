@@ -3,6 +3,7 @@ import { pool } from '../db';
 import { requireAuth, requirePermission } from '../middleware/auth';
 import { errorResponse, fail } from '../access/administration';
 import { cleanText, parseStrictPositiveInt, validateIsoDateString } from '../irq/validation';
+import { hasSimplificationSchema, normalizePlacementPlantFilter } from '../irq/masters';
 
 const router = Router();
 router.use(requireAuth, requirePermission('audit.view', 'audit.log'));
@@ -19,8 +20,15 @@ router.get('/', async (req, res) => {
         const limit = Math.min(100, Math.max(1, rawLimit));
         const offset = (page - 1) * limit;
 
+        const hasExt = await hasSimplificationSchema(pool);
         const conditions: string[] = [];
         const params: unknown[] = [];
+
+        const plantFilter = normalizePlacementPlantFilter(req.query.plant);
+        if (plantFilter && hasExt) {
+            params.push(plantFilter);
+            conditions.push(`al.plant = $${params.length}`);
+        }
 
         const action = cleanText(req.query.action, 100);
         if (action) {
@@ -77,7 +85,8 @@ router.get('/', async (req, res) => {
 
         const listParams = [...params, limit, offset];
         const rowsRes = await pool.query(
-            `SELECT al.id, al.actor_user_id, u.name AS actor_name, u.username AS actor_username,
+            `SELECT al.id, ${hasExt ? 'al.plant,' : 'NULL::text AS plant,'}
+                    al.actor_user_id, u.name AS actor_name, u.username AS actor_username,
                     al.action, al.entity_type, al.entity_id, al.before_value, al.after_value, al.created_at
              FROM audit_logs al
              LEFT JOIN users u ON u.id = al.actor_user_id

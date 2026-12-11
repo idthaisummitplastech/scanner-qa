@@ -40,7 +40,28 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
     const user = result.rows[0];
     if (!user)
         return null;
-    user.menus = visibleMenus(user.menus, user.permissions);
+    const perms: string[] = Array.isArray(user.permissions) ? user.permissions : [];
+    // Super Admin, Admin, and Supervisor manage/monitor both KIIC and GIIC;
+    // Operators stay strictly scoped to their assigned plant (KIIC, GIIC, or CUSTOMER).
+    const isMultiPlantManager =
+        !user.workstation_bound &&
+        (perms.includes('role.manage') ||
+            perms.includes('user.manage') ||
+            perms.includes('master.manage') ||
+            perms.includes('inspection.approve') ||
+            perms.includes('inspection.view_all') ||
+            perms.includes('dashboard.view'));
+    const userPlant = typeof user.plant === 'string' && user.plant.trim() ? user.plant.trim().toUpperCase() : 'KIIC';
+    const rawMenus = Array.isArray(user.menus) ? user.menus : [];
+    const plantScopedCatalog = isMultiPlantManager
+        ? rawMenus
+        : rawMenus.filter((menu: { key?: string }) => {
+              const key = menu.key || '';
+              if (key.endsWith('.kiic')) return userPlant === 'KIIC';
+              if (key.endsWith('.giic')) return userPlant === 'GIIC';
+              return true;
+          });
+    user.menus = visibleMenus(plantScopedCatalog, user.permissions);
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));
     user.landing_route = user.must_change_password ? '/profile' : user.menus.find((menu: AccessMenu) => !parentKeys.has(menu.key))?.route || '/profile';
     return user;

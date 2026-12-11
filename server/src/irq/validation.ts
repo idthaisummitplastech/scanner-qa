@@ -2,6 +2,24 @@ import { createHash } from 'crypto';
 import type { PoolClient } from 'pg';
 import type { AccessUser } from '../access/repository';
 import { AccessError, fail } from '../access/administration';
+import {
+    hasPlacementSchema,
+    hasSimplificationSchema,
+    normalizePlacementPlantFilter,
+    normalizePlantFilter,
+    PlacementPlant,
+} from './masters';
+import { computeJakartaShiftAndWorkingDate } from './shiftSchedule';
+
+export const MAX_INSPECTION_PHOTO_BYTES = 1_048_576; // 1 MB per photo
+export const MAX_INSPECTION_PHOTOS_PER_LINE = 3;
+
+export interface StagedPhotoMeta {
+    staged_rel_path: string;
+    original_name: string;
+    mime_type: string;
+    file_size: number;
+}
 
 export interface InspectionFieldError {
     field: string;
@@ -32,6 +50,7 @@ export interface ValidatedLine {
     line_order: number;
     method_id: number;
     method_name_snapshot: string;
+    is_sme_check: boolean;
     part_variant_id: number;
     part_number: string;
     part_name: string;
@@ -39,21 +58,28 @@ export interface ValidatedLine {
     product_type: string;
     manufactured_by: string;
     customer: string;
+    subpart_id: number | null;
+    subpart_name_snapshot: string;
     total_ok: number;
     total_ng: number;
     total_instant_repair: number;
     remarks: string;
     defects: ValidatedDefect[];
+    keep_photo_ids: number[];
+    staged_photos: StagedPhotoMeta[];
 }
 
 export interface ValidatedInspectionPayload {
+    plant: PlacementPlant;
     working_date: string;
     shift_id: number;
     shift_name_snapshot: string;
-    inspection_type_id: number;
+    inspection_type_id: number | null;
     inspection_type_name_snapshot: string;
     working_area_id: number;
     working_area_name_snapshot: string;
+    qgate_id: number | null;
+    qgate_name_snapshot: string;
     notes: string;
     lines: ValidatedLine[];
 }
@@ -171,9 +197,25 @@ export async function getActorScopeConstraint(
     if (!hasExplicitScopes) {
         return { unrestricted: true, allowedAreaIds: [] };
     }
+    const allowedIds = scopeRes.rows.map((r: { id: number }) => r.id);
+    // Operators placed at CUSTOMER by Admin/SuperAdmin also gain access to their assigned customer area (or external customer areas)
+    if (actor.plant === 'CUSTOMER' && (await hasPlacementSchema(db))) {
+        const uRes = await db.query('SELECT customer_working_area_id FROM users WHERE id = $1', [actor.id]);
+        const custAreaId = (uRes.rows[0]?.customer_working_area_id as number | null) ?? null;
+        if (custAreaId) {
+            if (!allowedIds.includes(custAreaId)) allowedIds.push(custAreaId);
+        } else {
+            const extRes = await db.query(
+                "SELECT id FROM inspection_working_areas WHERE is_active AND (area_type = 'external' OR site_plant = 'CUSTOMER')"
+            );
+            for (const row of extRes.rows as { id: number }[]) {
+                if (!allowedIds.includes(row.id)) allowedIds.push(row.id);
+            }
+        }
+    }
     return {
         unrestricted: false,
-        allowedAreaIds: scopeRes.rows.map((r: { id: number }) => r.id),
+        allowedAreaIds: allowedIds,
     };
 }
 
@@ -187,16 +229,24 @@ export async function actorCanAccessAreaId(
     return scope.allowedAreaIds.includes(areaId);
 }
 
+export function isSmeCheckMethod(method: { code?: string; name?: string } | null | undefined): boolean {
+    if (!method) return false;
+    return (method.code || '').toUpperCase() === 'SME' || /\bsme\b/i.test(method.name || '');
+}
+
 export function canonicalInspectionHash(validated: ValidatedInspectionPayload): string {
     const normalized = {
+        plant: validated.plant,
         working_date: validated.working_date,
         shift_id: validated.shift_id,
         inspection_type_id: validated.inspection_type_id,
         working_area_id: validated.working_area_id,
+        qgate_id: validated.qgate_id,
         notes: validated.notes,
         lines: validated.lines.map((line) => ({
             method_id: line.method_id,
             part_variant_id: line.part_variant_id,
+            subpart_id: line.subpart_id,
             total_ok: line.total_ok,
             total_ng: line.total_ng,
             total_instant_repair: line.total_instant_repair,
@@ -220,6 +270,7 @@ interface AreaRow {
     source_check_areas: string[];
     part_scope_mode: string;
     is_active: boolean;
+    site_plant?: string;
 }
 
 interface PartRow {
@@ -238,7 +289,11 @@ export async function validateAndResolveInspectionPayload(
     actor: AccessUser,
     rawBody: unknown,
     db: Pick<PoolClient, 'query'>,
-    options: { enforceAreaScope?: boolean } = {}
+    options: {
+        enforceAreaScope?: boolean;
+        uploadedPhotoCountsByLine?: Map<number, number>;
+        skipSmePhotoCheck?: boolean;
+    } = {}
 ): Promise<ValidatedInspectionPayload> {
     if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
         throw new InspectionValidationError('Payload inspeksi harus berupa objek JSON.');
@@ -247,31 +302,67 @@ export async function validateAndResolveInspectionPayload(
     const body = rawBody as Record<string, unknown>;
     const fieldErrors: InspectionFieldError[] = [];
     const enforceAreaScope = options.enforceAreaScope !== false;
+    const hasExt = await hasSimplificationSchema(db);
+    const useAutoSchedule = body.auto_schedule === true;
 
-    const workingDate = validateIsoDateString(body.working_date);
-    if (!workingDate) {
-        fieldErrors.push({
-            field: 'working_date',
-            message: 'Tanggal kerja wajib berformat YYYY-MM-DD dan valid.',
-        });
+    let workingDate: string | null;
+    let shiftId: number | null;
+    if (useAutoSchedule) {
+        const sched = computeJakartaShiftAndWorkingDate();
+        workingDate = sched.working_date;
+        const autoShiftRes = await db.query(
+            'SELECT id FROM inspection_shifts WHERE is_active AND upper(code) = $1 ORDER BY sort_order ASC, id ASC LIMIT 1',
+            [sched.shift_code]
+        );
+        shiftId = autoShiftRes.rows[0]?.id ?? null;
+        if (!shiftId) {
+            const fallbackShiftRes = await db.query(
+                'SELECT id FROM inspection_shifts WHERE is_active ORDER BY sort_order ASC, id ASC LIMIT 1'
+            );
+            shiftId = fallbackShiftRes.rows[0]?.id ?? null;
+        }
+        if (!shiftId) {
+            fieldErrors.push({ field: 'shift_id', message: 'Shift kerja aktif belum tersedia di Data Master.' });
+        }
     } else {
-        const maxDate = getJakartaDatePlusDays(2);
-        if (workingDate < '2020-01-01' || workingDate > maxDate) {
+        workingDate = validateIsoDateString(body.working_date);
+        if (!workingDate) {
             fieldErrors.push({
                 field: 'working_date',
-                message: `Tanggal kerja harus antara 2020-01-01 dan ${maxDate}.`,
+                message: 'Tanggal kerja wajib berformat YYYY-MM-DD dan valid.',
             });
+        } else {
+            const maxDate = getJakartaDatePlusDays(2);
+            if (workingDate < '2020-01-01' || workingDate > maxDate) {
+                fieldErrors.push({
+                    field: 'working_date',
+                    message: `Tanggal kerja harus antara 2020-01-01 dan ${maxDate}.`,
+                });
+            }
+        }
+
+        shiftId = parseStrictPositiveInt(body.shift_id);
+        if (!shiftId) {
+            fieldErrors.push({ field: 'shift_id', message: 'Shift kerja wajib dipilih.' });
         }
     }
 
-    const shiftId = parseStrictPositiveInt(body.shift_id);
-    if (!shiftId) {
-        fieldErrors.push({ field: 'shift_id', message: 'Shift kerja wajib dipilih.' });
+    const hasTypeValue =
+        body.inspection_type_id !== undefined &&
+        body.inspection_type_id !== null &&
+        body.inspection_type_id !== '';
+    const inspectionTypeId = hasTypeValue ? parseStrictPositiveInt(body.inspection_type_id) : null;
+    if (!hasExt && !inspectionTypeId) {
+        fieldErrors.push({ field: 'inspection_type_id', message: 'Jenis inspeksi wajib dipilih.' });
+    } else if (hasTypeValue && !inspectionTypeId) {
+        fieldErrors.push({ field: 'inspection_type_id', message: 'Jenis inspeksi tidak valid.' });
     }
 
-    const inspectionTypeId = parseStrictPositiveInt(body.inspection_type_id);
-    if (!inspectionTypeId) {
-        fieldErrors.push({ field: 'inspection_type_id', message: 'Jenis inspeksi wajib dipilih.' });
+    const hasQgateValue =
+        body.qgate_id !== undefined && body.qgate_id !== null && body.qgate_id !== '';
+    const qgateId = hasQgateValue ? parseStrictPositiveInt(body.qgate_id) : null;
+    if (hasQgateValue && !qgateId) {
+        fieldErrors.push({ field: 'qgate_id', message: 'QGate tidak valid.' });
     }
 
     const workingAreaId = parseStrictPositiveInt(body.working_area_id);
@@ -285,7 +376,9 @@ export async function validateAndResolveInspectionPayload(
     let areaRow: AreaRow | null = null;
     if (workingAreaId) {
         const areaRes = await db.query(
-            'SELECT id, name, source_check_areas, part_scope_mode, is_active FROM inspection_working_areas WHERE id = $1',
+            `SELECT id, name, source_check_areas, part_scope_mode, is_active${
+                hasExt ? ', site_plant' : ''
+            } FROM inspection_working_areas WHERE id = $1`,
             [workingAreaId]
         );
         areaRow = (areaRes.rows[0] as AreaRow | undefined) || null;
@@ -329,6 +422,60 @@ export async function validateAndResolveInspectionPayload(
         }
     }
 
+    let qgateRow: { id: number; name: string; plant: string; working_area_id: number | null; is_active: boolean } | null = null;
+    if (hasExt) {
+        if (qgateId) {
+            const qgRes = await db.query(
+                'SELECT id, name, plant, working_area_id, is_active FROM inspection_qgates WHERE id = $1',
+                [qgateId]
+            );
+            qgateRow = qgRes.rows[0] || null;
+            if (!qgateRow || !qgateRow.is_active) {
+                fieldErrors.push({ field: 'qgate_id', message: 'QGate tidak ditemukan atau tidak aktif.' });
+            } else {
+                if (areaRow?.site_plant && areaRow.site_plant !== 'CUSTOMER' && qgateRow.plant !== areaRow.site_plant) {
+                    fieldErrors.push({
+                        field: 'qgate_id',
+                        message: `QGate "${qgateRow.name}" (${qgateRow.plant}) tidak sesuai dengan plant area kerja (${areaRow.site_plant}).`,
+                    });
+                }
+                if (qgateRow.working_area_id && areaRow && qgateRow.working_area_id !== areaRow.id) {
+                    fieldErrors.push({
+                        field: 'qgate_id',
+                        message: `QGate "${qgateRow.name}" khusus untuk area kerja lain.`,
+                    });
+                }
+            }
+        } else if (!hasQgateValue) {
+            const checkPlant =
+                areaRow?.site_plant ||
+                normalizePlacementPlantFilter(body.plant) ||
+                (actor.plant === 'GIIC' ? 'GIIC' : actor.plant === 'CUSTOMER' ? 'CUSTOMER' : 'KIIC');
+            const availableQgate = await db.query(
+                `SELECT 1 FROM inspection_qgates
+                 WHERE is_active
+                   AND ($1 = 'CUSTOMER' OR plant = $1)
+                   AND (working_area_id IS NULL OR working_area_id = $2)
+                 LIMIT 1`,
+                [checkPlant, areaRow?.id ?? 0]
+            );
+            if (availableQgate.rowCount) {
+                fieldErrors.push({ field: 'qgate_id', message: 'QGate wajib dipilih terlebih dahulu.' });
+            }
+        }
+    }
+
+    const hasPlace = await hasPlacementSchema(db);
+    const plant: PlacementPlant = hasPlace
+        ? actor.plant === 'CUSTOMER'
+            ? 'CUSTOMER'
+            : normalizePlacementPlantFilter(areaRow?.site_plant) ||
+              normalizePlacementPlantFilter(body.plant) ||
+              (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC')
+        : normalizePlantFilter(body.plant) ||
+          normalizePlantFilter(areaRow?.site_plant) ||
+          (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC');
+
     if (!Array.isArray(body.lines) || body.lines.length === 0) {
         fieldErrors.push({ field: 'lines', message: 'Minimal 1 part inspeksi wajib diisi.' });
     } else if (body.lines.length > MAX_LINES) {
@@ -342,14 +489,17 @@ export async function validateAndResolveInspectionPayload(
     const requestedPartIds = new Set<number>();
     const requestedMethodIds = new Set<number>();
     const requestedNgTypeIds = new Set<number>();
+    const requestedSubpartIds = new Set<number>();
 
     for (const rawLine of rawLines) {
         if (!rawLine || typeof rawLine !== 'object') continue;
         const l = rawLine as Record<string, unknown>;
         const pId = parseStrictPositiveInt(l.part_variant_id);
         const mId = parseStrictPositiveInt(l.method_id);
+        const spId = parseStrictPositiveInt(l.subpart_id);
         if (pId) requestedPartIds.add(pId);
         if (mId) requestedMethodIds.add(mId);
+        if (spId) requestedSubpartIds.add(spId);
         if (Array.isArray(l.defects)) {
             for (const rawDef of l.defects.slice(0, MAX_DEFECTS_PER_LINE)) {
                 if (!rawDef || typeof rawDef !== 'object') continue;
@@ -375,7 +525,7 @@ export async function validateAndResolveInspectionPayload(
               )
             : { rows: [] };
     const methodsRes = requestedMethodIds.size
-        ? await db.query('SELECT id, name, is_active FROM inspection_methods WHERE id = ANY($1::int[])', [
+        ? await db.query('SELECT id, code, name, is_active FROM inspection_methods WHERE id = ANY($1::int[])', [
               [...requestedMethodIds],
           ])
         : { rows: [] };
@@ -384,6 +534,12 @@ export async function validateAndResolveInspectionPayload(
               [...requestedNgTypeIds],
           ])
         : { rows: [] };
+    const subpartsRes =
+        hasExt && requestedSubpartIds.size
+            ? await db.query('SELECT id, name, plant, is_active FROM subparts WHERE id = ANY($1::int[])', [
+                  [...requestedSubpartIds],
+              ])
+            : { rows: [] };
 
     const partMap = new Map<number, PartRow>((partsRes.rows as PartRow[]).map((p) => [p.id, p]));
     const partInAreaSet = new Set<number>(
@@ -392,11 +548,14 @@ export async function validateAndResolveInspectionPayload(
     const sourceCheckSet = new Set<string>(
         (areaRow?.source_check_areas || []).map((c) => c.trim().toUpperCase())
     );
-    const methodMap = new Map<number, { id: number; name: string; is_active: boolean }>(
-        (methodsRes.rows as { id: number; name: string; is_active: boolean }[]).map((m) => [m.id, m])
+    const methodMap = new Map<number, { id: number; code: string; name: string; is_active: boolean }>(
+        (methodsRes.rows as { id: number; code: string; name: string; is_active: boolean }[]).map((m) => [m.id, m])
     );
     const ngTypeMap = new Map<number, { id: number; name: string; is_active: boolean }>(
         (ngTypesRes.rows as { id: number; name: string; is_active: boolean }[]).map((n) => [n.id, n])
+    );
+    const subpartMap = new Map<number, { id: number; name: string; plant: string; is_active: boolean }>(
+        (subpartsRes.rows as { id: number; name: string; plant: string; is_active: boolean }[]).map((s) => [s.id, s])
     );
 
     const validatedLines: ValidatedLine[] = [];
@@ -443,7 +602,58 @@ export async function validateAndResolveInspectionPayload(
             }
         }
 
-        const totalOk = parseStrictNonNegInt(l.total_ok);
+        const hasSubpartValue =
+            l.subpart_id !== undefined && l.subpart_id !== null && l.subpart_id !== '';
+        const subpartId = hasSubpartValue ? parseStrictPositiveInt(l.subpart_id) : null;
+        let subpartRow: { id: number; name: string; plant: string; is_active: boolean } | null = null;
+        if (hasExt && hasSubpartValue) {
+            if (!subpartId) {
+                fieldErrors.push({
+                    field: 'subpart_id',
+                    lineIndex: i,
+                    message: 'Subpart tidak valid.',
+                });
+            } else {
+                subpartRow = subpartMap.get(subpartId) || null;
+                if (!subpartRow || !subpartRow.is_active) {
+                    fieldErrors.push({
+                        field: 'subpart_id',
+                        lineIndex: i,
+                        message: 'Subpart tidak ditemukan atau tidak aktif.',
+                    });
+                }
+            }
+        }
+
+        const keepPhotoIds = Array.isArray(l.keep_photo_ids)
+            ? [...new Set(l.keep_photo_ids.map(parseStrictPositiveInt).filter((n): n is number => n !== null))]
+            : [];
+        const stagedPhotos: StagedPhotoMeta[] = Array.isArray(l.staged_photos)
+            ? l.staged_photos.filter(
+                  (s): s is StagedPhotoMeta =>
+                      Boolean(s && typeof s === 'object' && typeof (s as StagedPhotoMeta).staged_rel_path === 'string')
+              )
+            : [];
+        const uploadedCount = options.uploadedPhotoCountsByLine?.get(i) || 0;
+        const totalPhotoCount = uploadedCount + keepPhotoIds.length + stagedPhotos.length;
+        const isSme = isSmeCheckMethod(method);
+
+        if (totalPhotoCount > MAX_INSPECTION_PHOTOS_PER_LINE) {
+            fieldErrors.push({
+                field: 'photos',
+                lineIndex: i,
+                message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`,
+            });
+        }
+        if (isSme && !options.skipSmePhotoCheck && totalPhotoCount < 1) {
+            fieldErrors.push({
+                field: 'photos',
+                lineIndex: i,
+                message: 'Metode SME Check wajib mengunggah minimal 1 foto (maksimal 3 foto, maks. 1 MB/foto).',
+            });
+        }
+
+        const totalOk = isSme ? 0 : parseStrictNonNegInt(l.total_ok);
         if (totalOk === null) {
             fieldErrors.push({
                 field: 'total_ok',
@@ -452,7 +662,7 @@ export async function validateAndResolveInspectionPayload(
             });
         }
 
-        const totalNg = parseStrictNonNegInt(l.total_ng);
+        const totalNg = isSme ? 0 : parseStrictNonNegInt(l.total_ng);
         if (totalNg === null) {
             fieldErrors.push({
                 field: 'total_ng',
@@ -461,10 +671,11 @@ export async function validateAndResolveInspectionPayload(
             });
         }
 
-        const totalRepair =
-            l.total_instant_repair === undefined || l.total_instant_repair === null
-                ? 0
-                : parseStrictNonNegInt(l.total_instant_repair);
+        const totalRepair = isSme
+            ? 0
+            : l.total_instant_repair === undefined || l.total_instant_repair === null
+              ? 0
+              : parseStrictNonNegInt(l.total_instant_repair);
         if (totalRepair === null) {
             fieldErrors.push({
                 field: 'total_instant_repair',
@@ -473,7 +684,7 @@ export async function validateAndResolveInspectionPayload(
             });
         }
 
-        if (totalOk !== null && totalNg !== null && totalOk + totalNg <= 0) {
+        if (!isSme && totalOk !== null && totalNg !== null && totalOk + totalNg <= 0) {
             fieldErrors.push({
                 field: 'total_ok',
                 lineIndex: i,
@@ -490,7 +701,7 @@ export async function validateAndResolveInspectionPayload(
         }
 
         const remarks = cleanText(l.remarks, 500);
-        const rawDefects = l.defects === undefined ? [] : l.defects;
+        const rawDefects = isSme ? [] : l.defects === undefined ? [] : l.defects;
         if (!Array.isArray(rawDefects)) {
             fieldErrors.push({
                 field: 'defects',
@@ -623,6 +834,7 @@ export async function validateAndResolveInspectionPayload(
                 line_order: i + 1,
                 method_id: method.id,
                 method_name_snapshot: method.name,
+                is_sme_check: isSme,
                 part_variant_id: part.id,
                 part_number: part.part_number,
                 part_name: part.material_description,
@@ -630,29 +842,36 @@ export async function validateAndResolveInspectionPayload(
                 product_type: part.product_type,
                 manufactured_by: part.manufactured_by,
                 customer: part.customer,
+                subpart_id: subpartRow ? subpartRow.id : null,
+                subpart_name_snapshot: subpartRow ? subpartRow.name : '',
                 total_ok: totalOk,
                 total_ng: totalNg,
                 total_instant_repair: totalRepair,
                 remarks,
                 defects: validatedDefects,
+                keep_photo_ids: keepPhotoIds,
+                staged_photos: stagedPhotos,
             });
         }
     }
 
-    if (fieldErrors.length > 0 || !workingDate || !shiftRow || !typeRow || !areaRow) {
+    if (fieldErrors.length > 0 || !workingDate || !shiftRow || (!hasExt && !typeRow) || !areaRow) {
         const summaryMsg =
             fieldErrors[0]?.message || 'Data inspeksi belum lengkap atau tidak valid.';
         throw new InspectionValidationError(summaryMsg, fieldErrors);
     }
 
     return {
+        plant,
         working_date: workingDate,
         shift_id: shiftRow.id,
         shift_name_snapshot: shiftRow.name,
-        inspection_type_id: typeRow.id,
-        inspection_type_name_snapshot: typeRow.name,
+        inspection_type_id: typeRow ? typeRow.id : null,
+        inspection_type_name_snapshot: typeRow ? typeRow.name : '',
         working_area_id: areaRow.id,
         working_area_name_snapshot: areaRow.name,
+        qgate_id: qgateRow ? qgateRow.id : null,
+        qgate_name_snapshot: qgateRow ? qgateRow.name : '',
         notes,
         lines: validatedLines,
     };

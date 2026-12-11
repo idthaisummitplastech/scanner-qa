@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
     AlertCircle,
+    Camera,
+    ImagePlus,
     Loader2,
     Plus,
     Save,
@@ -12,17 +14,24 @@ import { ApiError, apiRequest } from '../utils/api';
 import { generateUuid } from '../utils/browser';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import {
+    MAX_INSPECTION_PHOTOS_PER_LINE,
+    formatPhotoSizeKb,
+    prepareInspectionPhoto,
+} from '../utils/imageUpload';
+import {
     FieldErrorEntry,
     FormDefectDraft,
     FormLineDraft,
-    IrqNgTypeOption,
     IrqOptionsPayload,
+    LinePhotoDraft,
     PartSelectorField,
     applyDefectRepairChange,
     applyLineNgChange,
     applyLineRepairChange,
+    buildGroupedNgTypesForPart,
     createBlankDefect,
     createBlankLine,
+    isSmeMethodOption,
 } from '../pages/InspectionForm';
 
 export interface InspectionDefectDetail {
@@ -34,11 +43,22 @@ export interface InspectionDefectDetail {
     specified_ng_part: string;
 }
 
+export interface InspectionLinePhotoDetail {
+    id: number;
+    photo_order: number;
+    filename: string;
+    original_name: string;
+    file_size: number;
+    mime_type: string;
+    view_url: string;
+}
+
 export interface InspectionLineDetail {
     id: number;
     line_order: number;
     method_id: number | null;
     method_name: string;
+    is_sme_check?: boolean;
     part_variant_id: number | null;
     part_number: string;
     part_name: string;
@@ -46,17 +66,21 @@ export interface InspectionLineDetail {
     product_type: string;
     manufactured_by: string;
     customer: string;
+    subpart_id?: number | null;
+    subpart_name?: string;
     total_ok: number;
     total_ng: number;
     total_instant_repair: number;
     remarks: string;
     defects: InspectionDefectDetail[];
+    photos?: InspectionLinePhotoDetail[];
 }
 
 export interface InspectionEditRequestRecord {
     id: number;
     batch_id: number;
     receipt_code?: string;
+    batch_plant?: 'KIIC' | 'GIIC' | 'CUSTOMER';
     batch_working_date?: string;
     batch_working_area_name?: string;
     batch_inspector_name?: string;
@@ -81,16 +105,19 @@ export interface InspectionBatchDetail {
     id: number;
     receipt_code: string;
     operation_id: string;
+    plant?: 'KIIC' | 'GIIC' | 'CUSTOMER';
     working_date: string;
     shift_id: number;
     shift_name: string;
     inspector_user_id: number | null;
     inspector_name: string;
     inspector_username: string | null;
-    inspection_type_id: number;
+    inspection_type_id: number | null;
     inspection_type_name: string;
     working_area_id: number;
     working_area_name: string;
+    qgate_id?: number | null;
+    qgate_name?: string;
     source_type: string;
     notes: string;
     status: 'active' | 'deleted';
@@ -146,15 +173,27 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
     useDialogFocus(dialogRef, onClose, saving, true);
 
     const [operationId] = useState<string>(() => generateUuid());
+    const batchPlant = batch.plant || 'KIIC';
     const [workingDate, setWorkingDate] = useState(batch.working_date);
     const [workingAreaId, setWorkingAreaId] = useState(String(batch.working_area_id));
     const [shiftId, setShiftId] = useState(String(batch.shift_id));
-    const [inspectionTypeId, setInspectionTypeId] = useState(String(batch.inspection_type_id));
+    const [qgateId, setQgateId] = useState(batch.qgate_id ? String(batch.qgate_id) : '');
+    const [inspectionTypeId, setInspectionTypeId] = useState(
+        batch.inspection_type_id ? String(batch.inspection_type_id) : ''
+    );
     const [notes, setNotes] = useState(batch.notes || '');
     const [reason, setReason] = useState('');
-    const [lines, setLines] = useState<FormLineDraft[]>(() =>
+    const [keptPhotoIdsByLine, setKeptPhotoIdsByLine] = useState<Record<string, InspectionLinePhotoDetail[]>>(() => {
+        const init: Record<string, InspectionLinePhotoDetail[]> = {};
+        for (const l of batch.lines) {
+            init[String(l.id)] = l.photos || [];
+        }
+        return init;
+    });
+    const [lines, setLines] = useState<(FormLineDraft & { origLineId?: string })[]>(() =>
         batch.lines.map((l) => ({
             localKey: generateUuid(),
+            origLineId: String(l.id),
             method_id: l.method_id ? String(l.method_id) : '',
             part_variant_id: l.part_variant_id ?? null,
             part_snapshot: l.part_variant_id
@@ -168,8 +207,12 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                       manufactured_by: l.manufactured_by,
                       customer: l.customer,
                       unique_code: '',
+                      subparts: l.subpart_id
+                          ? [{ id: l.subpart_id, code: '', name: l.subpart_name || `#${l.subpart_id}` }]
+                          : [],
                   }
                 : null,
+            subpart_id: l.subpart_id ? String(l.subpart_id) : '',
             total_ok: String(l.total_ok),
             total_ng: String(l.total_ng),
             total_instant_repair: String(l.total_instant_repair),
@@ -183,21 +226,16 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                     specified_ng_part: d.specified_ng_part || '',
                 })
             ),
+            photos: [],
         }))
     );
     const [fieldErrors, setFieldErrors] = useState<FieldErrorEntry[]>([]);
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-    const groupedNgTypes = useMemo(() => {
-        const groups = new Map<string, IrqNgTypeOption[]>();
-        for (const ng of options.ng_types) {
-            const g = ng.ng_group || 'Lainnya';
-            const list = groups.get(g) || [];
-            list.push(ng);
-            groups.set(g, list);
-        }
-        return Array.from(groups.entries());
-    }, [options.ng_types]);
+    const plantQgates = useMemo(
+        () => (options.qgates || []).filter((qg) => batchPlant === 'CUSTOMER' || qg.plant === batchPlant),
+        [options.qgates, batchPlant]
+    );
 
     const getLineError = (lineIndex: number, field?: string, defectIndex?: number) =>
         fieldErrors.find(
@@ -210,8 +248,43 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
     const getHeaderError = (field: string) =>
         fieldErrors.find((e) => e.lineIndex === undefined && e.field === field)?.message;
 
-    const updateLine = (index: number, updater: (prev: FormLineDraft) => FormLineDraft) => {
+    const updateLine = (
+        index: number,
+        updater: (prev: FormLineDraft & { origLineId?: string }) => FormLineDraft & { origLineId?: string }
+    ) => {
         setLines((prev) => prev.map((line, i) => (i === index ? updater(line) : line)));
+    };
+
+    const handleEditLinePhotos = async (lineIndex: number, fileList: FileList | null) => {
+        if (!fileList?.length) return;
+        setErrorBanner(null);
+        const line = lines[lineIndex];
+        const keptCount = line.origLineId ? (keptPhotoIdsByLine[line.origLineId] || []).length : 0;
+        const remaining = MAX_INSPECTION_PHOTOS_PER_LINE - (keptCount + line.photos.length);
+        if (remaining <= 0) {
+            setErrorBanner(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`);
+            return;
+        }
+        const added: LinePhotoDraft[] = [];
+        for (const f of Array.from(fileList).slice(0, remaining)) {
+            try {
+                const compressed = await prepareInspectionPhoto(f);
+                added.push({
+                    localKey: generateUuid(),
+                    file: compressed,
+                    previewUrl: URL.createObjectURL(compressed),
+                    sizeBytes: compressed.size,
+                });
+            } catch (err) {
+                setErrorBanner(err instanceof Error ? err.message : 'Gagal memproses foto.');
+            }
+        }
+        if (added.length) {
+            updateLine(lineIndex, (prev) => ({
+                ...prev,
+                photos: [...prev.photos, ...added],
+            }));
+        }
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -232,62 +305,95 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
             return;
         }
 
+        if (plantQgates.length > 0 && !qgateId) {
+            setFieldErrors([{ field: 'qgate_id', message: 'QGate wajib dipilih terlebih dahulu.' }]);
+            setErrorBanner('QGate wajib dipilih terlebih dahulu.');
+            formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+        }
+
+        const methodMap = new Map(options.methods.map((m) => [String(m.id), m]));
         const payloadBody = {
+            plant: batchPlant,
             working_date: workingDate,
             working_area_id: Number(workingAreaId),
             shift_id: Number(shiftId),
-            inspection_type_id: Number(inspectionTypeId),
+            qgate_id: qgateId ? Number(qgateId) : null,
+            inspection_type_id: inspectionTypeId ? Number(inspectionTypeId) : null,
             notes: notes.trim(),
-            lines: lines.map((line) => ({
-                method_id: Number(line.method_id),
-                part_variant_id: line.part_variant_id,
-                total_ok: /^\d+$/.test(line.total_ok.trim()) ? Number(line.total_ok) : -1,
-                total_ng: /^\d+$/.test(line.total_ng.trim()) ? Number(line.total_ng) : -1,
-                total_instant_repair:
-                    line.total_instant_repair.trim() === ''
+            lines: lines.map((line) => {
+                const isSme = isSmeMethodOption(methodMap.get(line.method_id));
+                const keepIds = line.origLineId
+                    ? (keptPhotoIdsByLine[line.origLineId] || []).map((p) => p.id)
+                    : [];
+                return {
+                    method_id: Number(line.method_id),
+                    part_variant_id: line.part_variant_id,
+                    subpart_id: line.subpart_id ? Number(line.subpart_id) : null,
+                    keep_photo_ids: keepIds,
+                    total_ok: isSme ? 0 : /^\d+$/.test(line.total_ok.trim()) ? Number(line.total_ok) : -1,
+                    total_ng: isSme ? 0 : /^\d+$/.test(line.total_ng.trim()) ? Number(line.total_ng) : -1,
+                    total_instant_repair: isSme
                         ? 0
-                        : /^\d+$/.test(line.total_instant_repair.trim())
-                          ? Number(line.total_instant_repair)
-                          : -1,
-                remarks: line.remarks.trim(),
-                defects:
-                    toIntOrZero(line.total_ng) > 0
-                        ? line.defects.map((d) => ({
-                              ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
-                              ng_qty: /^\d+$/.test(d.ng_qty.trim()) ? Number(d.ng_qty) : -1,
-                              repair_ok_qty:
-                                  d.repair_ok_qty.trim() === ''
-                                      ? 0
-                                      : /^\d+$/.test(d.repair_ok_qty.trim())
-                                        ? Number(d.repair_ok_qty)
-                                        : -1,
-                              specified_ng_part: d.specified_ng_part.trim(),
-                          }))
-                        : [],
-            })),
+                        : line.total_instant_repair.trim() === ''
+                          ? 0
+                          : /^\d+$/.test(line.total_instant_repair.trim())
+                            ? Number(line.total_instant_repair)
+                            : -1,
+                    remarks: line.remarks.trim(),
+                    defects:
+                        !isSme && toIntOrZero(line.total_ng) > 0
+                            ? line.defects.map((d) => ({
+                                  ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
+                                  ng_qty: /^\d+$/.test(d.ng_qty.trim()) ? Number(d.ng_qty) : -1,
+                                  repair_ok_qty:
+                                      d.repair_ok_qty.trim() === ''
+                                          ? 0
+                                          : /^\d+$/.test(d.repair_ok_qty.trim())
+                                            ? Number(d.repair_ok_qty)
+                                            : -1,
+                                  specified_ng_part: d.specified_ng_part.trim(),
+                              }))
+                            : [],
+                };
+            }),
+        };
+
+        const hasNewPhotos = lines.some((l) => l.photos.length > 0);
+        const buildMultipart = (jsonObj: Record<string, unknown>): FormData => {
+            const fd = new FormData();
+            fd.append('payload', JSON.stringify(jsonObj));
+            lines.forEach((line, idx) => {
+                for (const photo of line.photos) {
+                    fd.append(`line_photos_${idx}`, photo.file, photo.file.name);
+                }
+            });
+            return fd;
         };
 
         setSaving(true);
         try {
             if (mode === 'request_edit') {
+                const reqPayload = {
+                    operation_id: operationId,
+                    reason: reason.trim(),
+                    proposed_payload: payloadBody,
+                };
                 await apiRequest(`/inspections/${batch.id}/edit-requests`, {
                     method: 'POST',
-                    body: JSON.stringify({
-                        operation_id: operationId,
-                        reason: reason.trim(),
-                        proposed_payload: payloadBody,
-                    }),
+                    body: hasNewPhotos ? buildMultipart(reqPayload) : JSON.stringify(reqPayload),
                 });
                 onSaved(
                     `Pengajuan perubahan untuk ${batch.receipt_code} dikirim ke antrean approval Supervisor. Data aktif tetap utuh hingga disetujui.`
                 );
             } else {
+                const directPayload = {
+                    ...payloadBody,
+                    reason: reason.trim() || undefined,
+                };
                 await apiRequest(`/inspections/${batch.id}`, {
                     method: 'PUT',
-                    body: JSON.stringify({
-                        ...payloadBody,
-                        reason: reason.trim() || undefined,
-                    }),
+                    body: hasNewPhotos ? buildMultipart(directPayload) : JSON.stringify(directPayload),
                 });
                 onSaved(`Data inspeksi ${batch.receipt_code} berhasil diperbarui langsung.`);
             }
@@ -469,43 +575,31 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                         </div>
                         <div className="space-y-1">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Jenis Inspeksi
+                                QGate <span className="text-rose-500">*</span>
                             </label>
                             <select
-                                value={inspectionTypeId}
-                                onChange={(e) => setInspectionTypeId(e.target.value)}
+                                required={plantQgates.length > 0}
+                                value={qgateId}
+                                onChange={(e) => setQgateId(e.target.value)}
                                 className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
-                                    getHeaderError('inspection_type_id')
+                                    getHeaderError('qgate_id')
                                         ? 'border-rose-500'
                                         : 'border-slate-300 dark:border-slate-700'
                                 }`}
                             >
-                                <option value="">-- Pilih Jenis --</option>
-                                {options.inspection_types.map((t) => (
-                                    <option key={t.id} value={t.id}>
-                                        {t.name}
+                                <option value="">-- Pilih QGate (Wajib) --</option>
+                                {plantQgates.map((qg) => (
+                                    <option key={qg.id} value={qg.id}>
+                                        {qg.name}
                                     </option>
                                 ))}
                             </select>
-                            {getHeaderError('inspection_type_id') && (
-                                <p className="text-[11px] text-rose-500">
-                                    {getHeaderError('inspection_type_id')}
-                                </p>
+                            {getHeaderError('qgate_id') && (
+                                <p className="text-[11px] text-rose-500">{getHeaderError('qgate_id')}</p>
                             )}
                         </div>
-                    </div>
-
-                    <div className="space-y-1">
-                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                            Catatan Batch
-                        </label>
-                        <input
-                            type="text"
-                            maxLength={1000}
-                            value={notes}
-                            onChange={(e) => setNotes(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
-                        />
+                        <input type="hidden" value={inspectionTypeId} onChange={(e) => setInspectionTypeId(e.target.value)} />
+                        <input type="hidden" value={notes} onChange={(e) => setNotes(e.target.value)} />
                     </div>
 
                     {/* Lines */}
@@ -531,8 +625,11 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                         </div>
 
                         {lines.map((line, lineIndex) => {
-                            const ngNum = toIntOrZero(line.total_ng);
-                            const repairNum = toIntOrZero(line.total_instant_repair);
+                            const selectedMethod = options.methods.find((m) => String(m.id) === line.method_id);
+                            const isSme = isSmeMethodOption(selectedMethod);
+                            const keptPhotos = line.origLineId ? keptPhotoIdsByLine[line.origLineId] || [] : [];
+                            const ngNum = isSme ? 0 : toIntOrZero(line.total_ng);
+                            const repairNum = isSme ? 0 : toIntOrZero(line.total_instant_repair);
                             const sumNg = line.defects.reduce((s, d) => s + toIntOrZero(d.ng_qty), 0);
                             const sumRep = line.defects.reduce(
                                 (s, d) => s + toIntOrZero(d.repair_ok_qty),
@@ -543,8 +640,17 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                 line.defects.map((d) => d.ng_type_id).filter(Boolean)
                             );
                             const lineDefectsError = getLineError(lineIndex, 'defects');
+                            const photoErr = getLineError(lineIndex, 'photos');
                             const showDefects =
-                                ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0);
+                                !isSme && (ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0));
+                            const lineSubparts = line.part_snapshot?.subparts || [];
+                            const catalogPlant =
+                                batchPlant === 'KIIC' || batchPlant === 'GIIC' ? batchPlant : undefined;
+                            const groupedNgForPart = buildGroupedNgTypesForPart(
+                                options.ng_types,
+                                line.part_variant_id,
+                                catalogPlant
+                            );
 
                             return (
                                 <div
@@ -567,10 +673,11 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                         </button>
                                     </div>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                                         <div className="md:col-span-2">
                                             <PartSelectorField
                                                 areaId={workingAreaId}
+                                                plant={catalogPlant}
                                                 selectedPart={line.part_snapshot}
                                                 errorMessage={getLineError(lineIndex, 'part_variant_id')}
                                                 onSelect={(part) =>
@@ -578,6 +685,10 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                         ...prev,
                                                         part_variant_id: part.id,
                                                         part_snapshot: part,
+                                                        subpart_id:
+                                                            part.subparts && part.subparts.length === 1
+                                                                ? String(part.subparts[0].id)
+                                                                : '',
                                                     }))
                                                 }
                                                 onClear={() =>
@@ -585,9 +696,33 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                         ...prev,
                                                         part_variant_id: null,
                                                         part_snapshot: null,
+                                                        subpart_id: '',
                                                     }))
                                                 }
                                             />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                                Subpart
+                                            </label>
+                                            <select
+                                                value={line.subpart_id}
+                                                disabled={!line.part_variant_id || lineSubparts.length === 0}
+                                                onChange={(e) =>
+                                                    updateLine(lineIndex, (prev) => ({
+                                                        ...prev,
+                                                        subpart_id: e.target.value,
+                                                    }))
+                                                }
+                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                                            >
+                                                <option value="">-- Subpart --</option>
+                                                {lineSubparts.map((sp) => (
+                                                    <option key={sp.id} value={sp.id}>
+                                                        {sp.name}
+                                                    </option>
+                                                ))}
+                                            </select>
                                         </div>
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -595,12 +730,17 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                             </label>
                                             <select
                                                 value={line.method_id}
-                                                onChange={(e) =>
+                                                onChange={(e) => {
+                                                    const nextMethod = options.methods.find((m) => String(m.id) === e.target.value);
+                                                    const nextIsSme = isSmeMethodOption(nextMethod);
                                                     updateLine(lineIndex, (prev) => ({
                                                         ...prev,
                                                         method_id: e.target.value,
-                                                    }))
-                                                }
+                                                        ...(nextIsSme
+                                                            ? { total_ok: '0', total_ng: '0', total_instant_repair: '0', defects: [] }
+                                                            : {}),
+                                                    }));
+                                                }}
                                                 className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
                                                     getLineError(lineIndex, 'method_id')
                                                         ? 'border-rose-500'
@@ -622,7 +762,13 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                         </div>
                                     </div>
 
-                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                    {isSme ? (
+                                        <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                                            <Camera className="w-3.5 h-3.5 shrink-0" />
+                                            <span>Mode SME Check: cukup unggah 1–3 foto (maks. 1 MB/foto), Qty OK/NG bernilai 0.</span>
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                                 Total OK
@@ -718,6 +864,72 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                             />
                                         </div>
                                     </div>
+                                    )}
+
+                                    {/* Foto Inspeksi pada Modal Edit */}
+                                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-950/40 p-3 space-y-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                                                Foto Pemeriksaan ({keptPhotos.length + line.photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE})
+                                            </span>
+                                            {keptPhotos.length + line.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
+                                                <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-teal-600 hover:bg-teal-500 px-2.5 py-1 text-[11px] font-semibold text-white">
+                                                    <ImagePlus className="w-3 h-3" />
+                                                    Tambah Foto
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        multiple
+                                                        className="sr-only"
+                                                        onChange={(e) => {
+                                                            void handleEditLinePhotos(lineIndex, e.target.files);
+                                                            e.target.value = '';
+                                                        }}
+                                                    />
+                                                </label>
+                                            )}
+                                        </div>
+                                        {photoErr && <p className="text-[11px] text-rose-500">{photoErr}</p>}
+                                        {(keptPhotos.length > 0 || line.photos.length > 0) && (
+                                            <div className="flex flex-wrap gap-2">
+                                                {keptPhotos.map((kp) => (
+                                                    <div key={kp.id} className="w-24 rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900">
+                                                        <img src={kp.view_url} alt={kp.original_name} className="w-full h-14 object-cover" />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setKeptPhotoIdsByLine((prev) => ({
+                                                                    ...prev,
+                                                                    [line.origLineId!]: (prev[line.origLineId!] || []).filter((x) => x.id !== kp.id),
+                                                                }))
+                                                            }
+                                                            className="w-full text-[10px] py-0.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                                        >
+                                                            Hapus
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                                {line.photos.map((np) => (
+                                                    <div key={np.localKey} className="w-24 rounded-lg border border-teal-500/40 overflow-hidden bg-white dark:bg-slate-900">
+                                                        <img src={np.previewUrl} alt={np.file.name} className="w-full h-14 object-cover" />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                URL.revokeObjectURL(np.previewUrl);
+                                                                updateLine(lineIndex, (prev) => ({
+                                                                    ...prev,
+                                                                    photos: prev.photos.filter((x) => x.localKey !== np.localKey),
+                                                                }));
+                                                            }}
+                                                            className="w-full text-[10px] py-0.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                                        >
+                                                            {formatPhotoSizeKb(np.sizeBytes)} · Hapus
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
 
                                     {showDefects && (
                                         <div className="space-y-2.5 border-t border-slate-200 dark:border-slate-800 pt-3">
@@ -784,7 +996,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                             }`}
                                                         >
                                                             <option value="">-- Pilih Jenis NG --</option>
-                                                            {groupedNgTypes.map(([g, list]) => (
+                                                            {groupedNgForPart.map(([g, list]) => (
                                                                 <optgroup key={g} label={g}>
                                                                     {list.map((ng) => (
                                                                         <option

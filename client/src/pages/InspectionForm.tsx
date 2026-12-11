@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     AlertCircle,
     Barcode,
+    Camera,
     CheckCircle2,
-    ClipboardList,
     Copy,
     History,
+    ImagePlus,
     Loader2,
+    MapPin,
     Plus,
     RotateCcw,
     Save,
@@ -20,6 +22,19 @@ import { useAuth } from '../context/AuthContext';
 import { ApiError, apiRequest } from '../utils/api';
 import { generateUuid } from '../utils/browser';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import {
+    PlacementDetectionResult,
+    PlacementPlant,
+    PlantCode,
+    detectAutoPlantFromGps,
+    detectPlantFromGpsOrAccount,
+    saveManualPlant,
+} from '../utils/plantLocation';
+import {
+    MAX_INSPECTION_PHOTOS_PER_LINE,
+    formatPhotoSizeKb,
+    prepareInspectionPhoto,
+} from '../utils/imageUpload';
 
 export interface IrqWorkingAreaOption {
     id: number;
@@ -27,6 +42,7 @@ export interface IrqWorkingAreaOption {
     name: string;
     area_type: string;
     plant: string;
+    site_plant?: PlacementPlant;
     part_scope_mode: string;
 }
 
@@ -51,11 +67,33 @@ export interface IrqMethodOption {
     name: string;
 }
 
+export interface IrqQGateOption {
+    id: number;
+    code: string;
+    name: string;
+    plant: PlantCode;
+    working_area_id: number | null;
+}
+
 export interface IrqNgTypeOption {
     id: number;
     code: string;
     name: string;
     ng_group: string;
+    plant?: 'ALL' | PlantCode;
+    mapped_part_ids?: number[];
+}
+
+export interface IrqAutoContext {
+    working_date: string;
+    shift_id: number | null;
+    shift_code: string;
+    shift_name: string;
+    jakarta_date: string;
+    jakarta_time: string;
+    actor_plant?: PlacementPlant | string;
+    customer_working_area_id?: number | null;
+    customer_working_area_name?: string | null;
 }
 
 export interface IrqOptionsPayload {
@@ -64,10 +102,19 @@ export interface IrqOptionsPayload {
     inspection_types: IrqTypeOption[];
     methods: IrqMethodOption[];
     ng_types: IrqNgTypeOption[];
+    qgates?: IrqQGateOption[];
+    auto_context?: IrqAutoContext;
+}
+
+export interface PartSubpartOption {
+    id: number;
+    code: string;
+    name: string;
 }
 
 export interface PartSearchItem {
     id: number;
+    plant?: PlantCode;
     part_number: string;
     check_area_code: string;
     material_description: string;
@@ -78,6 +125,15 @@ export interface PartSearchItem {
     delivery_by?: string;
     supplier_name?: string;
     unique_code: string;
+    usage_count?: number;
+    subparts?: PartSubpartOption[];
+}
+
+export interface LinePhotoDraft {
+    localKey: string;
+    file: File;
+    previewUrl: string;
+    sizeBytes: number;
 }
 
 export interface FormDefectDraft {
@@ -93,11 +149,44 @@ export interface FormLineDraft {
     method_id: string;
     part_variant_id: number | null;
     part_snapshot: PartSearchItem | null;
+    subpart_id: string;
     total_ok: string;
     total_ng: string;
     total_instant_repair: string;
     remarks: string;
     defects: FormDefectDraft[];
+    photos: LinePhotoDraft[];
+}
+
+export function isSmeMethodOption(method?: { code?: string; name?: string } | null): boolean {
+    if (!method) return false;
+    return (method.code || '').toUpperCase() === 'SME' || /\bsme\b/i.test(method.name || '');
+}
+
+export function buildGroupedNgTypesForPart(
+    allNgTypes: IrqNgTypeOption[],
+    partVariantId: number | null,
+    activePlant?: PlantCode
+): [string, IrqNgTypeOption[]][] {
+    const filtered = allNgTypes.filter(
+        (ng) => !activePlant || !ng.plant || ng.plant === 'ALL' || ng.plant === activePlant
+    );
+    const groups = new Map<string, IrqNgTypeOption[]>();
+    const partSpecific: IrqNgTypeOption[] = [];
+    for (const ng of filtered) {
+        if (partVariantId && ng.mapped_part_ids?.includes(partVariantId)) {
+            partSpecific.push(ng);
+        }
+        const g = ng.ng_group || 'Lainnya';
+        const list = groups.get(g) || [];
+        list.push(ng);
+        groups.set(g, list);
+    }
+    const entries = Array.from(groups.entries());
+    if (partSpecific.length > 0) {
+        return [['Disarankan untuk Part Ini', partSpecific], ...entries];
+    }
+    return entries;
 }
 
 export interface FieldErrorEntry {
@@ -122,11 +211,13 @@ export function createBlankLine(defaultMethodId = ''): FormLineDraft {
         method_id: defaultMethodId,
         part_variant_id: null,
         part_snapshot: null,
+        subpart_id: '',
         total_ok: '0',
         total_ng: '0',
         total_instant_repair: '0',
         remarks: '',
         defects: [],
+        photos: [],
     };
 }
 
@@ -236,21 +327,27 @@ export function applyDefectRepairChange(
 
 interface PartSelectorProps {
     areaId: string;
+    plant?: PlantCode;
     selectedPart: PartSearchItem | null;
     onSelect: (part: PartSearchItem) => void;
     onClear: () => void;
     errorMessage?: string;
+    disabledReason?: string;
 }
 
 export const PartSelectorField: React.FC<PartSelectorProps> = ({
     areaId,
+    plant,
     selectedPart,
     onSelect,
     onClear,
     errorMessage,
+    disabledReason,
 }) => {
+    const isLocked = !areaId || Boolean(disabledReason);
     const [searchText, setSearchText] = useState('');
     const [results, setResults] = useState<PartSearchItem[]>([]);
+    const [frequentParts, setFrequentParts] = useState<PartSearchItem[]>([]);
     const [openDropdown, setOpenDropdown] = useState(false);
     const [loadingSearch, setLoadingSearch] = useState(false);
     const [showBarcodeBox, setShowBarcodeBox] = useState(false);
@@ -259,6 +356,26 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
     const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
     const [multiMatches, setMultiMatches] = useState<PartSearchItem[]>([]);
     const wrapperRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!areaId) {
+            setFrequentParts([]);
+            return;
+        }
+        let cancelled = false;
+        const params = new URLSearchParams({ working_area_id: areaId, limit: '8' });
+        if (plant) params.set('plant', plant);
+        void apiRequest<{ items: PartSearchItem[] }>(`/irq/parts/search?${params.toString()}`)
+            .then((res) => {
+                if (!cancelled) setFrequentParts(res.items || []);
+            })
+            .catch(() => {
+                if (!cancelled) setFrequentParts([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [areaId, plant]);
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -279,6 +396,7 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                     working_area_id: areaId,
                     limit: '25',
                 });
+                if (plant) params.set('plant', plant);
                 if (searchText.trim()) params.set('q', searchText.trim());
                 const res = await apiRequest<{ items: PartSearchItem[] }>(
                     `/irq/parts/search?${params.toString()}`
@@ -291,7 +409,7 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
             }
         }, 200);
         return () => window.clearTimeout(timer);
-    }, [openDropdown, areaId, searchText]);
+    }, [openDropdown, areaId, plant, searchText]);
 
     const handleBarcodeLookup = async (e?: React.FormEvent) => {
         if (e) e.preventDefault();
@@ -301,7 +419,7 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
             return;
         }
         if (!areaId) {
-            setBarcodeNotice('Pilih Area Kerja terlebih dahulu sebelum scan barcode.');
+            setBarcodeNotice('Scan barcode Area Kerja terlebih dahulu sebelum scan barcode part.');
             return;
         }
         setBarcodeLoading(true);
@@ -345,12 +463,13 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                 </label>
                 <button
                     type="button"
+                    disabled={isLocked}
                     onClick={() => {
                         setShowBarcodeBox((prev) => !prev);
                         setBarcodeNotice(null);
                         setMultiMatches([]);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:text-teal-600 dark:hover:text-teal-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                     <Barcode className="w-3.5 h-3.5" />
                     {showBarcodeBox ? 'Tutup Scan Barcode' : 'Scan Barcode'}
@@ -472,16 +591,18 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                         <input
                             type="text"
                             value={searchText}
-                            disabled={!areaId}
+                            disabled={isLocked}
                             onFocus={() => setOpenDropdown(true)}
                             onChange={(e) => {
                                 setSearchText(e.target.value);
                                 setOpenDropdown(true);
                             }}
                             placeholder={
-                                areaId
-                                    ? 'Cari part number, nama part, model, atau customer...'
-                                    : 'Pilih Area Kerja terlebih dahulu'
+                                !areaId
+                                    ? 'Scan barcode Area Kerja terlebih dahulu'
+                                    : disabledReason
+                                      ? disabledReason
+                                      : 'Cari part number, nama part, model, atau customer...'
                             }
                             className={`w-full rounded-xl border bg-white dark:bg-slate-900 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60 ${
                                 errorMessage
@@ -490,7 +611,7 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                             }`}
                         />
                     </div>
-                    {openDropdown && areaId && (
+                    {openDropdown && !isLocked && (
                         <div className="absolute z-30 mt-1 w-full max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl">
                             {loadingSearch ? (
                                 <div className="flex items-center gap-2 px-3 py-3 text-xs text-slate-500">
@@ -542,6 +663,36 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                     <span>{errorMessage}</span>
                 </p>
             )}
+
+            {!selectedPart && !isLocked && frequentParts.length > 0 && (
+                <div className="space-y-1">
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Part Sering Diperiksa di Area Ini:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                        {frequentParts.map((fp) => (
+                            <button
+                                key={fp.id}
+                                type="button"
+                                onClick={() => {
+                                    onSelect(fp);
+                                    setOpenDropdown(false);
+                                    setSearchText('');
+                                }}
+                                title={`${fp.material_description || fp.part_number} (${fp.model || '-'})`}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:border-teal-500 hover:bg-teal-50 dark:hover:bg-teal-950/40 px-2.5 py-1 text-xs font-mono text-slate-800 dark:text-slate-100 transition"
+                            >
+                                <span className="font-bold">{fp.part_number}</span>
+                                {fp.model && (
+                                    <span className="text-[10px] font-sans text-slate-500 dark:text-slate-400 truncate max-w-[90px]">
+                                        {fp.model}
+                                    </span>
+                                )}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
@@ -549,9 +700,11 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
 interface ReceiptState {
     id: number;
     receipt_code: string;
+    plant?: PlacementPlant;
     working_date: string;
     working_area_name: string;
     shift_name: string;
+    qgate_name?: string;
     inspection_type_name: string;
     totals: {
         line_count: number;
@@ -563,19 +716,38 @@ interface ReceiptState {
 }
 
 export const InspectionForm: React.FC = () => {
-    const { user } = useAuth();
+    const { user, can } = useAuth();
     const navigate = useNavigate();
+    const canSwitchPlantManually = can('user.manage') || can('role.manage') || can('master.manage');
+    const isCustomerPlacement = user?.plant === 'CUSTOMER';
 
     const [options, setOptions] = useState<IrqOptionsPayload | null>(null);
     const [loadingOptions, setLoadingOptions] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
 
+    const [plantInfo, setPlantInfo] = useState<PlacementDetectionResult>(() => ({
+        plant:
+            user?.plant === 'CUSTOMER'
+                ? 'CUSTOMER'
+                : user?.plant === 'GIIC'
+                  ? 'GIIC'
+                  : 'KIIC',
+        source: user?.plant === 'CUSTOMER' ? 'customer' : 'account',
+        message:
+            user?.plant === 'CUSTOMER'
+                ? 'Penempatan Customer / Luar Area KIIC & GIIC (diatur Admin).'
+                : 'Mendeteksi lokasi pabrik via GPS...',
+    }));
+    const [detectingPlant, setDetectingPlant] = useState(false);
+
     const [operationId, setOperationId] = useState<string>(() => generateUuid());
     const [workingDate, setWorkingDate] = useState<string>(() => getJakartaTodayIso());
     const [workingAreaId, setWorkingAreaId] = useState<string>('');
     const [shiftId, setShiftId] = useState<string>('');
-    const [inspectionTypeId, setInspectionTypeId] = useState<string>('');
-    const [notes, setNotes] = useState<string>('');
+    const [qgateId, setQgateId] = useState<string>('');
+    const qgateSelectRef = useRef<HTMLSelectElement>(null);
+    const [areaBarcodeLoading, setAreaBarcodeLoading] = useState(false);
+    const [areaBarcodeNotice, setAreaBarcodeNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
     const [lines, setLines] = useState<FormLineDraft[]>([createBlankLine()]);
 
     const [fieldErrors, setFieldErrors] = useState<FieldErrorEntry[]>([]);
@@ -588,7 +760,54 @@ export const InspectionForm: React.FC = () => {
 
     const receiptModalRef = useRef<HTMLDivElement>(null);
 
-    const draftKey = user ? `qgate_inspection_draft_v1_${user.id}` : null;
+    const draftKey = user ? `qgate_inspection_draft_v2_${user.id}` : null;
+    const stickyAreaKey = user ? `qgate_sticky_area_v1_${user.id}` : null;
+
+    const persistStickyArea = useCallback(
+        (id: string) => {
+            if (!stickyAreaKey) return;
+            try {
+                if (id) localStorage.setItem(stickyAreaKey, id);
+                else localStorage.removeItem(stickyAreaKey);
+            } catch {
+                /* ignore */
+            }
+        },
+        [stickyAreaKey]
+    );
+
+    const readStickyArea = useCallback(() => {
+        if (!stickyAreaKey) return '';
+        try {
+            return localStorage.getItem(stickyAreaKey) || '';
+        } catch {
+            return '';
+        }
+    }, [stickyAreaKey]);
+
+    const runPlantDetect = useCallback(async () => {
+        if (isCustomerPlacement) {
+            setPlantInfo({
+                plant: 'CUSTOMER',
+                source: 'customer',
+                message: 'Penempatan Customer / Luar Area KIIC & GIIC (diatur Admin).',
+            });
+            return;
+        }
+        setDetectingPlant(true);
+        try {
+            const res = canSwitchPlantManually
+                ? await detectPlantFromGpsOrAccount(user?.plant, true)
+                : await detectAutoPlantFromGps(user?.plant);
+            setPlantInfo(res);
+        } finally {
+            setDetectingPlant(false);
+        }
+    }, [canSwitchPlantManually, isCustomerPlacement, user?.plant]);
+
+    useEffect(() => {
+        void runPlantDetect();
+    }, [runPlantDetect]);
 
     const loadOptions = useCallback(async () => {
         setLoadingOptions(true);
@@ -598,9 +817,36 @@ export const InspectionForm: React.FC = () => {
             setOptions(data);
 
             const defaultMethod = data.methods[0]?.id ? String(data.methods[0].id) : '';
-            const defaultShift = data.shifts[0]?.id ? String(data.shifts[0].id) : '';
-            const defaultType = data.inspection_types[0]?.id ? String(data.inspection_types[0].id) : '';
-            const singleArea = data.working_areas.length === 1 ? String(data.working_areas[0].id) : '';
+            const autoWorkingDate = data.auto_context?.working_date || getJakartaTodayIso();
+            const autoShiftId = data.auto_context?.shift_id
+                ? String(data.auto_context.shift_id)
+                : data.shifts[0]?.id
+                  ? String(data.shifts[0].id)
+                  : '';
+
+            setWorkingDate(autoWorkingDate);
+            setShiftId(autoShiftId);
+
+            const savedStickyAreaId = readStickyArea();
+            const stickyValid = savedStickyAreaId && data.working_areas.some((a) => String(a.id) === savedStickyAreaId);
+            const assignedCustomerAreaId =
+                isCustomerPlacement && data.auto_context?.customer_working_area_id
+                    ? String(data.auto_context.customer_working_area_id)
+                    : '';
+            const assignedCustomerValid =
+                Boolean(assignedCustomerAreaId) &&
+                data.working_areas.some((a) => String(a.id) === assignedCustomerAreaId);
+
+            if (isCustomerPlacement) {
+                const custAreaLabel = data.auto_context?.customer_working_area_name;
+                setPlantInfo({
+                    plant: 'CUSTOMER',
+                    source: 'customer',
+                    message: custAreaLabel
+                        ? `Penempatan Customer: ${custAreaLabel} (di luar KIIC & GIIC, diatur Admin).`
+                        : 'Penempatan Customer / Luar Area KIIC & GIIC (diatur Admin).',
+                });
+            }
 
             let loadedDraft = false;
             if (draftKey) {
@@ -609,25 +855,26 @@ export const InspectionForm: React.FC = () => {
                     if (raw) {
                         const parsed = JSON.parse(raw);
                         if (parsed && Array.isArray(parsed.lines) && parsed.lines.length > 0) {
-                            setWorkingDate(parsed.workingDate || getJakartaTodayIso());
-                            const areaAllowed = data.working_areas.some(
+                            const draftAreaAllowed = data.working_areas.some(
                                 (a) => String(a.id) === String(parsed.workingAreaId)
                             );
-                            setWorkingAreaId(areaAllowed ? String(parsed.workingAreaId) : singleArea);
-                            setShiftId(
-                                data.shifts.some((s) => String(s.id) === String(parsed.shiftId))
-                                    ? String(parsed.shiftId)
-                                    : defaultShift
+                            const resolvedAreaId = assignedCustomerValid
+                                ? assignedCustomerAreaId
+                                : stickyValid
+                                  ? savedStickyAreaId
+                                  : draftAreaAllowed
+                                    ? String(parsed.workingAreaId)
+                                    : '';
+                            setWorkingAreaId(resolvedAreaId);
+                            if (parsed.qgateId) setQgateId(String(parsed.qgateId));
+                            setLines(
+                                parsed.lines.map((l: Partial<FormLineDraft>) => ({
+                                    ...createBlankLine(defaultMethod),
+                                    ...l,
+                                    subpart_id: typeof l.subpart_id === 'string' ? l.subpart_id : '',
+                                    photos: [],
+                                }))
                             );
-                            setInspectionTypeId(
-                                data.inspection_types.some(
-                                    (t) => String(t.id) === String(parsed.inspectionTypeId)
-                                )
-                                    ? String(parsed.inspectionTypeId)
-                                    : defaultType
-                            );
-                            setNotes(typeof parsed.notes === 'string' ? parsed.notes : '');
-                            setLines(parsed.lines);
                             setOperationId(
                                 typeof parsed.operationId === 'string' && parsed.operationId
                                     ? parsed.operationId
@@ -643,9 +890,12 @@ export const InspectionForm: React.FC = () => {
             }
 
             if (!loadedDraft) {
-                setWorkingAreaId((prev) => prev || singleArea);
-                setShiftId((prev) => prev || defaultShift);
-                setInspectionTypeId((prev) => prev || defaultType);
+                const resolvedAreaId = assignedCustomerValid
+                    ? assignedCustomerAreaId
+                    : stickyValid
+                      ? savedStickyAreaId
+                      : '';
+                setWorkingAreaId((prev) => (assignedCustomerValid ? assignedCustomerAreaId : prev || resolvedAreaId));
                 setLines((prev) =>
                     prev.map((line) => (line.method_id ? line : { ...line, method_id: defaultMethod }))
                 );
@@ -657,13 +907,30 @@ export const InspectionForm: React.FC = () => {
         } finally {
             setLoadingOptions(false);
         }
-    }, [draftKey]);
+    }, [draftKey, isCustomerPlacement, readStickyArea]);
 
     useEffect(() => {
         void loadOptions();
     }, [loadOptions]);
 
-    // Auto-persist local draft per user id
+    // Auto-persist local draft per user id (without File blobs)
+    const buildSerializableLines = useCallback(
+        (items: FormLineDraft[]) =>
+            items.map((l) => ({
+                localKey: l.localKey,
+                method_id: l.method_id,
+                part_variant_id: l.part_variant_id,
+                part_snapshot: l.part_snapshot,
+                subpart_id: l.subpart_id,
+                total_ok: l.total_ok,
+                total_ng: l.total_ng,
+                total_instant_repair: l.total_instant_repair,
+                remarks: l.remarks,
+                defects: l.defects,
+            })),
+        []
+    );
+
     useEffect(() => {
         if (!draftKey || loadingOptions || receipt) return;
         const timer = window.setTimeout(() => {
@@ -672,12 +939,9 @@ export const InspectionForm: React.FC = () => {
                     draftKey,
                     JSON.stringify({
                         operationId,
-                        workingDate,
                         workingAreaId,
-                        shiftId,
-                        inspectionTypeId,
-                        notes,
-                        lines,
+                        qgateId,
+                        lines: buildSerializableLines(lines),
                         savedAt: new Date().toISOString(),
                     })
                 );
@@ -686,18 +950,7 @@ export const InspectionForm: React.FC = () => {
             }
         }, 400);
         return () => window.clearTimeout(timer);
-    }, [
-        draftKey,
-        loadingOptions,
-        receipt,
-        operationId,
-        workingDate,
-        workingAreaId,
-        shiftId,
-        inspectionTypeId,
-        notes,
-        lines,
-    ]);
+    }, [draftKey, loadingOptions, receipt, operationId, workingAreaId, qgateId, lines, buildSerializableLines]);
 
     const saveDraftExplicitly = () => {
         if (!draftKey) return;
@@ -706,35 +959,39 @@ export const InspectionForm: React.FC = () => {
                 draftKey,
                 JSON.stringify({
                     operationId,
-                    workingDate,
                     workingAreaId,
-                    shiftId,
-                    inspectionTypeId,
-                    notes,
-                    lines,
+                    qgateId,
+                    lines: buildSerializableLines(lines),
                     savedAt: new Date().toISOString(),
                 })
             );
-            setDraftMessage('Draft tersimpan di browser ini.');
-            window.setTimeout(() => setDraftMessage(null), 3000);
+            setDraftMessage('Draft tersimpan di browser ini (lampiran foto perlu dipilih ulang jika halaman dimuat ulang).');
+            window.setTimeout(() => setDraftMessage(null), 3500);
         } catch {
             setSubmitError('Gagal menyimpan draft ke browser.');
         }
     };
 
     const clearDraft = (keepHeader: boolean) => {
+        for (const l of lines) {
+            for (const p of l.photos) URL.revokeObjectURL(p.previewUrl);
+        }
         const defaultMethod = options?.methods[0]?.id ? String(options.methods[0].id) : '';
         if (!keepHeader) {
-            setWorkingDate(getJakartaTodayIso());
-            setWorkingAreaId(
-                options?.working_areas.length === 1 ? String(options.working_areas[0].id) : ''
-            );
-            setShiftId(options?.shifts[0]?.id ? String(options.shifts[0].id) : '');
-            setInspectionTypeId(
-                options?.inspection_types[0]?.id ? String(options.inspection_types[0].id) : ''
-            );
+            const sticky = readStickyArea();
+            if (!sticky) {
+                setWorkingAreaId('');
+                setQgateId('');
+            }
         }
-        setNotes('');
+        setWorkingDate(options?.auto_context?.working_date || getJakartaTodayIso());
+        setShiftId(
+            options?.auto_context?.shift_id
+                ? String(options.auto_context.shift_id)
+                : options?.shifts[0]?.id
+                  ? String(options.shifts[0].id)
+                  : ''
+        );
         setLines([createBlankLine(defaultMethod)]);
         setOperationId(generateUuid());
         setFieldErrors([]);
@@ -773,18 +1030,6 @@ export const InspectionForm: React.FC = () => {
         )?.message;
     };
 
-    const groupedNgTypes = useMemo(() => {
-        if (!options) return [];
-        const groups = new Map<string, IrqNgTypeOption[]>();
-        for (const ng of options.ng_types) {
-            const g = ng.ng_group || 'Lainnya';
-            const list = groups.get(g) || [];
-            list.push(ng);
-            groups.set(g, list);
-        }
-        return Array.from(groups.entries());
-    }, [options]);
-
     const totalsSummary = useMemo(() => {
         let totalOk = 0;
         let totalNg = 0;
@@ -803,20 +1048,241 @@ export const InspectionForm: React.FC = () => {
         };
     }, [lines]);
 
+    const selectedWorkingArea = useMemo(() => {
+        if (!options || !workingAreaId) return null;
+        return options.working_areas.find((a) => String(a.id) === workingAreaId) || null;
+    }, [options, workingAreaId]);
+
+    const plantQgates = useMemo(() => {
+        if (!options?.qgates) return [];
+        return options.qgates.filter(
+            (qg) =>
+                (plantInfo.plant === 'CUSTOMER' || qg.plant === plantInfo.plant) &&
+                (!qg.working_area_id || !workingAreaId || String(qg.working_area_id) === workingAreaId)
+        );
+    }, [options?.qgates, plantInfo.plant, workingAreaId]);
+
     const updateLine = (index: number, updater: (prev: FormLineDraft) => FormLineDraft) => {
         setLines((prev) => prev.map((line, i) => (i === index ? updater(line) : line)));
     };
 
-    const handleAreaChange = (newAreaId: string) => {
-        setWorkingAreaId(newAreaId);
-        // Clear any previously selected parts if switching area so parts stay strictly valid for the chosen area
-        setLines((prev) =>
-            prev.map((line) => ({
-                ...line,
-                part_variant_id: null,
-                part_snapshot: null,
-            }))
-        );
+    const areaScanInFlightRef = useRef(false);
+
+    const resolveAreaBarcode = useCallback(
+        async (rawCode: string) => {
+            const code = rawCode.trim();
+            if (!code || areaScanInFlightRef.current) return;
+
+            // Hands-free QGate QR/Barcode scan support
+            const lowerCode = code.toLowerCase();
+            const matchedQgate = plantQgates.find(
+                (qg) => qg.code.toLowerCase() === lowerCode || qg.name.toLowerCase() === lowerCode
+            );
+            if (matchedQgate) {
+                setQgateId(String(matchedQgate.id));
+                setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+                setAreaBarcodeNotice({
+                    type: 'ok',
+                    text: `QGate aktif dipilih via scan: ${matchedQgate.name} (${matchedQgate.code}).`,
+                });
+                return;
+            }
+
+            areaScanInFlightRef.current = true;
+            setAreaBarcodeLoading(true);
+            setAreaBarcodeNotice(null);
+            try {
+                const res = await apiRequest<{
+                    area: IrqWorkingAreaOption & { site_plant?: PlacementPlant };
+                }>(`/irq/areas/resolve-barcode?barcode=${encodeURIComponent(code)}&plant=${plantInfo.plant}`);
+                const scannedArea = res.area;
+                if (
+                    !isCustomerPlacement &&
+                    scannedArea.site_plant &&
+                    scannedArea.site_plant !== plantInfo.plant
+                ) {
+                    if (canSwitchPlantManually && (scannedArea.site_plant === 'KIIC' || scannedArea.site_plant === 'GIIC')) {
+                        saveManualPlant(scannedArea.site_plant);
+                    }
+                    setPlantInfo({
+                        plant: scannedArea.site_plant,
+                        source: scannedArea.site_plant === 'CUSTOMER' ? 'customer' : 'gps',
+                        message: `Lokasi disesuaikan ke ${scannedArea.site_plant} sesuai barcode area "${scannedArea.name}".`,
+                    });
+                }
+                const nextId = String(scannedArea.id);
+                persistStickyArea(nextId);
+                setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
+                if (nextId !== workingAreaId) {
+                    setWorkingAreaId(nextId);
+                    setQgateId('');
+                    setLines((prev) =>
+                        prev.map((line) => ({
+                            ...line,
+                            part_variant_id: null,
+                            part_snapshot: null,
+                            subpart_id: '',
+                        }))
+                    );
+                    setAreaBarcodeNotice({
+                        type: 'ok',
+                        text: `Area aktif: ${scannedArea.name} (${scannedArea.code}) — tersimpan otomatis hingga Anda scan area lain.`,
+                    });
+                } else {
+                    setAreaBarcodeNotice({
+                        type: 'ok',
+                        text: `Area aktif tetap di ${scannedArea.name} (${scannedArea.code}).`,
+                    });
+                }
+            } catch (err) {
+                setAreaBarcodeNotice({
+                    type: 'err',
+                    text: err instanceof Error ? err.message : 'Barcode area kerja tidak ditemukan.',
+                });
+            } finally {
+                areaScanInFlightRef.current = false;
+                setAreaBarcodeLoading(false);
+            }
+        },
+        [canSwitchPlantManually, isCustomerPlacement, persistStickyArea, plantInfo.plant, plantQgates, workingAreaId]
+    );
+
+    const resolveAreaBarcodeRef = useRef(resolveAreaBarcode);
+    resolveAreaBarcodeRef.current = resolveAreaBarcode;
+
+    const receiptOpenRef = useRef(Boolean(receipt));
+    receiptOpenRef.current = Boolean(receipt);
+
+    // Global hands-free hardware barcode scanner listener (Honeywell EDA52 / USB wedge).
+    // Captures rapid keystrokes + Enter/Tab without requiring the user to click any input.
+    useEffect(() => {
+        const MAX_INTER_KEY_MS = 180;
+        const IDLE_RESET_MS = 300;
+        let buffer = '';
+        let lastKeyTime = 0;
+        let idleTimer: number | null = null;
+
+        const clearBuffer = () => {
+            buffer = '';
+            if (idleTimer !== null) {
+                window.clearTimeout(idleTimer);
+                idleTimer = null;
+            }
+        };
+
+        const isEditableTarget = (target: EventTarget | null): boolean => {
+            if (!(target instanceof HTMLElement)) return false;
+            if (target.isContentEditable) return true;
+            if (target.tagName === 'TEXTAREA') return true;
+            if (target.tagName === 'INPUT') {
+                const inputType = ((target as HTMLInputElement).type || 'text').toLowerCase();
+                return !['button', 'submit', 'reset', 'checkbox', 'radio'].includes(inputType);
+            }
+            return false;
+        };
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (receiptOpenRef.current) return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (isEditableTarget(e.target)) {
+                clearBuffer();
+                return;
+            }
+            if (
+                e.key === 'Shift' ||
+                e.key === 'CapsLock' ||
+                e.key === 'Control' ||
+                e.key === 'Alt' ||
+                e.key === 'Meta'
+            ) {
+                return;
+            }
+
+            const now = Date.now();
+            const diff = now - lastKeyTime;
+
+            if (e.key === 'Enter' || e.key === 'Tab') {
+                if (buffer.length >= 2 && diff <= IDLE_RESET_MS) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+                        document.activeElement.blur();
+                    }
+                    const scanned = buffer.trim();
+                    clearBuffer();
+                    if (scanned.length >= 2) {
+                        void resolveAreaBarcodeRef.current(scanned);
+                    }
+                } else {
+                    clearBuffer();
+                }
+                return;
+            }
+
+            if (e.key === 'Backspace' || e.key === 'Escape') {
+                clearBuffer();
+                return;
+            }
+
+            if (e.key.length === 1) {
+                if (diff > MAX_INTER_KEY_MS) {
+                    buffer = '';
+                }
+                if (
+                    buffer.length >= 1 &&
+                    e.key === ' ' &&
+                    e.target instanceof HTMLElement &&
+                    e.target.tagName === 'BUTTON'
+                ) {
+                    e.preventDefault();
+                }
+                buffer += e.key;
+                lastKeyTime = now;
+                if (idleTimer !== null) window.clearTimeout(idleTimer);
+                idleTimer = window.setTimeout(() => {
+                    buffer = '';
+                    idleTimer = null;
+                }, IDLE_RESET_MS);
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown, true);
+            clearBuffer();
+        };
+    }, []);
+
+    const handleLinePhotosSelected = async (lineIndex: number, fileList: FileList | null) => {
+        if (!fileList || !fileList.length) return;
+        setSubmitError(null);
+        const currentCount = lines[lineIndex]?.photos.length || 0;
+        const remaining = MAX_INSPECTION_PHOTOS_PER_LINE - currentCount;
+        if (remaining <= 0) {
+            setSubmitError(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`);
+            return;
+        }
+        const selectedFiles = Array.from(fileList).slice(0, remaining);
+        const processed: LinePhotoDraft[] = [];
+        for (const f of selectedFiles) {
+            try {
+                const prepared = await prepareInspectionPhoto(f);
+                processed.push({
+                    localKey: generateUuid(),
+                    file: prepared,
+                    previewUrl: URL.createObjectURL(prepared),
+                    sizeBytes: prepared.size,
+                });
+            } catch (err) {
+                setSubmitError(err instanceof Error ? err.message : 'Gagal memproses foto.');
+            }
+        }
+        if (processed.length > 0) {
+            updateLine(lineIndex, (prev) => ({
+                ...prev,
+                photos: [...prev.photos, ...processed].slice(0, MAX_INSPECTION_PHOTOS_PER_LINE),
+            }));
+        }
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -827,28 +1293,23 @@ export const InspectionForm: React.FC = () => {
         setUncertainWarning(null);
 
         const clientErrors: FieldErrorEntry[] = [];
-        if (!workingDate) {
-            clientErrors.push({ field: 'working_date', message: 'Tanggal kerja wajib diisi.' });
-        }
         if (!workingAreaId) {
-            clientErrors.push({ field: 'working_area_id', message: 'Area kerja wajib dipilih.' });
+            clientErrors.push({ field: 'working_area_id', message: 'Scan barcode Area Kerja terlebih dahulu.' });
         }
-        if (!shiftId) {
-            clientErrors.push({ field: 'shift_id', message: 'Shift kerja wajib dipilih.' });
-        }
-        if (!inspectionTypeId) {
-            clientErrors.push({
-                field: 'inspection_type_id',
-                message: 'Jenis inspeksi wajib dipilih.',
-            });
+        if (plantQgates.length > 0 && !qgateId) {
+            clientErrors.push({ field: 'qgate_id', message: 'QGate wajib dipilih terlebih dahulu.' });
         }
 
+        const methodMap = new Map((options?.methods || []).map((m) => [String(m.id), m]));
+
         lines.forEach((line, idx) => {
+            const method = methodMap.get(line.method_id);
+            const isSme = isSmeMethodOption(method);
             if (!line.method_id) {
                 clientErrors.push({
                     field: 'method_id',
                     lineIndex: idx,
-                    message: 'Metode cek wajib dipilih.',
+                    message: 'Cara pemeriksaan wajib dipilih.',
                 });
             }
             if (!line.part_variant_id) {
@@ -858,68 +1319,108 @@ export const InspectionForm: React.FC = () => {
                     message: 'Part number wajib dipilih dari Data Master.',
                 });
             }
-            if (!isStrictIntText(line.total_ok)) {
+            if (line.photos.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
                 clientErrors.push({
-                    field: 'total_ok',
+                    field: 'photos',
                     lineIndex: idx,
-                    message: 'Total OK harus bilangan bulat >= 0.',
+                    message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`,
                 });
             }
-            if (!isStrictIntText(line.total_ng)) {
-                clientErrors.push({
-                    field: 'total_ng',
-                    lineIndex: idx,
-                    message: 'Total NG harus bilangan bulat >= 0.',
-                });
-            }
-            if (line.total_instant_repair.trim() !== '' && !isStrictIntText(line.total_instant_repair)) {
-                clientErrors.push({
-                    field: 'total_instant_repair',
-                    lineIndex: idx,
-                    message: 'Total OK setelah perbaikan harus bilangan bulat >= 0.',
-                });
+            if (isSme) {
+                if (line.photos.length < 1) {
+                    clientErrors.push({
+                        field: 'photos',
+                        lineIndex: idx,
+                        message: 'Metode SME Check wajib mengunggah minimal 1 foto (maks. 3 foto, maks. 1 MB/foto).',
+                    });
+                }
+            } else {
+                if (!isStrictIntText(line.total_ok)) {
+                    clientErrors.push({
+                        field: 'total_ok',
+                        lineIndex: idx,
+                        message: 'Total OK harus bilangan bulat >= 0.',
+                    });
+                }
+                if (!isStrictIntText(line.total_ng)) {
+                    clientErrors.push({
+                        field: 'total_ng',
+                        lineIndex: idx,
+                        message: 'Total NG harus bilangan bulat >= 0.',
+                    });
+                }
+                if (line.total_instant_repair.trim() !== '' && !isStrictIntText(line.total_instant_repair)) {
+                    clientErrors.push({
+                        field: 'total_instant_repair',
+                        lineIndex: idx,
+                        message: 'Total OK setelah perbaikan harus bilangan bulat >= 0.',
+                    });
+                }
             }
         });
 
         if (clientErrors.length > 0) {
             setFieldErrors(clientErrors);
             setSubmitError(clientErrors[0].message);
+            if (clientErrors.some((err) => err.field === 'qgate_id')) {
+                qgateSelectRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                qgateSelectRef.current?.focus();
+            }
             return;
         }
 
         const payload = {
             operation_id: operationId,
-            working_date: workingDate,
+            auto_schedule: true,
+            plant: plantInfo.plant,
             working_area_id: Number(workingAreaId),
-            shift_id: Number(shiftId),
-            inspection_type_id: Number(inspectionTypeId),
-            notes: notes.trim(),
-            lines: lines.map((line) => ({
-                method_id: Number(line.method_id),
-                part_variant_id: line.part_variant_id,
-                total_ok: Number(line.total_ok),
-                total_ng: Number(line.total_ng),
-                total_instant_repair:
-                    line.total_instant_repair.trim() === ''
+            qgate_id: qgateId ? Number(qgateId) : null,
+            lines: lines.map((line) => {
+                const isSme = isSmeMethodOption(methodMap.get(line.method_id));
+                return {
+                    method_id: Number(line.method_id),
+                    part_variant_id: line.part_variant_id,
+                    subpart_id: line.subpart_id ? Number(line.subpart_id) : null,
+                    total_ok: isSme ? 0 : Number(line.total_ok),
+                    total_ng: isSme ? 0 : Number(line.total_ng),
+                    total_instant_repair: isSme
                         ? 0
-                        : Number(line.total_instant_repair),
-                remarks: line.remarks.trim(),
-                defects:
-                    Number(line.total_ng) > 0
-                        ? line.defects.map((d) => ({
-                              ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
-                              ng_qty: isStrictIntText(d.ng_qty) ? Number(d.ng_qty) : -1,
-                              repair_ok_qty:
-                                  d.repair_ok_qty.trim() === ''
-                                      ? 0
-                                      : isStrictIntText(d.repair_ok_qty)
-                                        ? Number(d.repair_ok_qty)
-                                        : -1,
-                              specified_ng_part: d.specified_ng_part.trim(),
-                          }))
-                        : [],
-            })),
+                        : line.total_instant_repair.trim() === ''
+                          ? 0
+                          : Number(line.total_instant_repair),
+                    remarks: line.remarks.trim(),
+                    defects:
+                        !isSme && Number(line.total_ng) > 0
+                            ? line.defects.map((d) => ({
+                                  ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
+                                  ng_qty: isStrictIntText(d.ng_qty) ? Number(d.ng_qty) : -1,
+                                  repair_ok_qty:
+                                      d.repair_ok_qty.trim() === ''
+                                          ? 0
+                                          : isStrictIntText(d.repair_ok_qty)
+                                            ? Number(d.repair_ok_qty)
+                                            : -1,
+                                  specified_ng_part: d.specified_ng_part.trim(),
+                              }))
+                            : [],
+                };
+            }),
         };
+
+        const hasPhotos = lines.some((l) => l.photos.length > 0);
+        let requestBody: BodyInit;
+        if (hasPhotos) {
+            const fd = new FormData();
+            fd.append('payload', JSON.stringify(payload));
+            lines.forEach((line, idx) => {
+                for (const photo of line.photos) {
+                    fd.append(`line_photos_${idx}`, photo.file, photo.file.name);
+                }
+            });
+            requestBody = fd;
+        } else {
+            requestBody = JSON.stringify(payload);
+        }
 
         setSubmitting(true);
         try {
@@ -929,7 +1430,7 @@ export const InspectionForm: React.FC = () => {
                 idempotent_replay?: boolean;
             }>('/inspections', {
                 method: 'POST',
-                body: JSON.stringify(payload),
+                body: requestBody,
             });
 
             if (draftKey) localStorage.removeItem(draftKey);
@@ -1001,26 +1502,22 @@ export const InspectionForm: React.FC = () => {
     }
 
     return (
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-28 space-y-6">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-44 md:pb-24 space-y-5">
             {/* Page Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
-                    <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
-                        <ClipboardList className="w-4 h-4" />
-                        Form Inspeksi Produksi
-                    </div>
-                    <h1 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
                         Input Hasil Inspeksi
                     </h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
                         Catat hasil pemeriksaan part OK, NG, dan OK setelah perbaikan per batch shift.
                     </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                     <button
                         type="button"
                         onClick={() => clearDraft(false)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                     >
                         <RotateCcw className="w-3.5 h-3.5" />
                         Reset Form
@@ -1028,10 +1525,10 @@ export const InspectionForm: React.FC = () => {
                     <button
                         type="button"
                         onClick={() => navigate('/inspections')}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                     >
                         <History className="w-3.5 h-3.5" />
-                        Riwayat Input
+                        Riwayat
                     </button>
                 </div>
             </div>
@@ -1077,58 +1574,195 @@ export const InspectionForm: React.FC = () => {
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
                 {/* Bagian A: Konteks Batch */}
                 <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-5 shadow-sm space-y-4">
-                    <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-                        <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                            Bagian A · Konteks Inspeksi
-                        </h2>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                            Inspector terkunci ke akun login
-                        </span>
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+                        <div>
+                            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                                Bagian A · Konteks Inspeksi ({plantInfo.plant === 'CUSTOMER' ? 'CUSTOMER / LUAR PLANT' : plantInfo.plant})
+                            </h2>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
+                                <MapPin className="w-3 h-3 text-teal-500 shrink-0" />
+                                <span>{plantInfo.message}</span>
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {isCustomerPlacement ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 px-3 py-1 text-xs font-bold text-amber-700 dark:text-amber-300 select-none">
+                                    <MapPin className="w-3.5 h-3.5" />
+                                    Penempatan: Customer (Terkunci Admin)
+                                </span>
+                            ) : canSwitchPlantManually ? (
+                                <>
+                                    <div className="inline-flex rounded-xl border border-slate-300 dark:border-slate-700 overflow-hidden text-xs font-semibold">
+                                        {(['KIIC', 'GIIC'] as const).map((p) => (
+                                            <button
+                                                key={p}
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.currentTarget.blur();
+                                                    saveManualPlant(p);
+                                                    setPlantInfo({
+                                                        plant: p,
+                                                        source: 'manual',
+                                                        message: `Plant diatur ke ${p === 'KIIC' ? 'KIIC (Karawang)' : 'GIIC (Cikarang)'}.`,
+                                                    });
+                                                    setWorkingAreaId('');
+                                                    persistStickyArea('');
+                                                    setQgateId('');
+                                                }}
+                                                className={`px-3 py-1 transition ${
+                                                    plantInfo.plant === p
+                                                        ? 'bg-teal-600 text-white'
+                                                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                                                }`}
+                                            >
+                                                {p}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={detectingPlant}
+                                        onClick={(e) => {
+                                            e.currentTarget.blur();
+                                            saveManualPlant(null);
+                                            void runPlantDetect();
+                                        }}
+                                        title="Deteksi lokasi plant via GPS browser"
+                                        className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-teal-500"
+                                    >
+                                        <MapPin className="w-3 h-3" />
+                                        {detectingPlant ? 'Mendeteksi...' : 'GPS'}
+                                    </button>
+                                </>
+                            ) : (
+                                <span className="inline-flex items-center gap-1.5 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/40 px-3 py-1 text-xs font-semibold text-teal-700 dark:text-teal-300 select-none">
+                                    <MapPin className="w-3.5 h-3.5" />
+                                    {detectingPlant
+                                        ? 'Mendeteksi GPS...'
+                                        : `Plant Otomatis: ${plantInfo.plant === 'GIIC' ? 'GIIC (Cikarang)' : 'KIIC (Karawang)'}`}
+                                </span>
+                            )}
+                        </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {/* Hands-free Barcode Scan Working Area Status (No Click Required) */}
+                    <div
+                        aria-live="polite"
+                        className="rounded-xl border border-teal-500/30 bg-teal-50/50 dark:bg-teal-950/20 p-3.5 space-y-2 select-none"
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                                <span
+                                    className={`inline-block w-2 h-2 rounded-full ${
+                                        areaBarcodeLoading ? 'bg-amber-500 animate-ping' : 'bg-emerald-500 animate-pulse'
+                                    }`}
+                                />
+                                <Barcode className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                                <span>Scanner Barcode Area Kerja Siap (Otomatis Tanpa Klik)</span>
+                            </div>
+                            {areaBarcodeLoading ? (
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    Memproses scan...
+                                </span>
+                            ) : selectedWorkingArea ? (
+                                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                                    Area Aktif: {selectedWorkingArea.name} ({selectedWorkingArea.code})
+                                </span>
+                            ) : (
+                                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                                    Menunggu Scan Barcode Area
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                            {isCustomerPlacement
+                                ? selectedWorkingArea
+                                    ? 'Lokasi Customer aktif telah terisi. Anda tetap dapat scan barcode area Customer lain jika berpindah lokasi.'
+                                    : `Mode Customer aktif — scan barcode lokasi Customer Anda${
+                                          options.working_areas.some((a) => a.area_type === 'external' || a.site_plant === 'CUSTOMER')
+                                              ? ` (${options.working_areas
+                                                    .filter((a) => a.area_type === 'external' || a.site_plant === 'CUSTOMER')
+                                                    .map((a) => a.code)
+                                                    .join(', ')})`
+                                              : ''
+                                      } atau minta Admin mengunci lokasi Customer di Manajemen User.`
+                                : 'Arahkan scanner Honeywell EDA52 ke barcode Area Kerja lalu tekan tombol scan (tanpa perlu klik kolom). Area yang sudah di-scan akan tersimpan otomatis hingga Anda scan barcode area lain.'}
+                        </p>
+                        {areaBarcodeNotice && (
+                            <p className={`text-xs font-medium ${areaBarcodeNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-400'}`}>
+                                {areaBarcodeNotice.text}
+                            </p>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div className="space-y-1.5">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Tanggal Kerja <span className="text-rose-500">*</span>
+                                Tanggal Kerja (Otomatis WIB)
                             </label>
                             <input
                                 type="date"
                                 value={workingDate}
-                                onChange={(e) => setWorkingDate(e.target.value)}
-                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                    headerErrors.has('working_date')
-                                        ? 'border-rose-500'
-                                        : 'border-slate-300 dark:border-slate-700'
-                                }`}
+                                disabled
+                                aria-label="Tanggal Kerja Otomatis"
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-sm text-slate-700 dark:text-slate-300 cursor-not-allowed opacity-90"
                             />
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Shift malam lewat 00:00 WIB tetap gunakan tanggal mulai shift kerja.
+                                Shift 2 (20:00–08:00 WIB) otomatis tercatat ke quality tanggal kemarin setelah 00:00.
                             </p>
-                            {headerErrors.has('working_date') && (
-                                <p className="text-xs text-rose-500">{headerErrors.get('working_date')}</p>
-                            )}
                         </div>
 
                         <div className="space-y-1.5">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Area Kerja <span className="text-rose-500">*</span>
+                                Shift Kerja (Otomatis)
                             </label>
                             <select
-                                value={workingAreaId}
-                                onChange={(e) => handleAreaChange(e.target.value)}
-                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                    headerErrors.has('working_area_id')
-                                        ? 'border-rose-500'
-                                        : 'border-slate-300 dark:border-slate-700'
-                                }`}
+                                value={shiftId}
+                                disabled
+                                aria-label="Shift Kerja Otomatis"
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-sm text-slate-700 dark:text-slate-300 cursor-not-allowed opacity-90"
                             >
-                                <option value="">-- Pilih Area Kerja --</option>
-                                {options.working_areas.map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                        {a.name}
+                                <option value="">-- Otomatis Jam WIB --</option>
+                                {options.shifts.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.name}
+                                        {s.start_time && s.end_time ? ` (${s.start_time} - ${s.end_time})` : ''}
                                     </option>
                                 ))}
                             </select>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                S1: 08:00–17:00 (OT 20:00) · S2: 20:00–05:00 (OT 08:00)
+                            </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                Area Kerja (Otomatis Scan Barcode) <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={
+                                    selectedWorkingArea
+                                        ? `${selectedWorkingArea.name} (${selectedWorkingArea.code})`
+                                        : ''
+                                }
+                                placeholder="Belum di-scan — arahkan scanner ke barcode Area Kerja"
+                                disabled
+                                readOnly
+                                tabIndex={-1}
+                                aria-label="Area Kerja Otomatis dari Scan Barcode"
+                                className={`w-full rounded-xl border bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 cursor-not-allowed select-none pointer-events-none opacity-95 ${
+                                    headerErrors.has('working_area_id')
+                                        ? 'border-rose-500'
+                                        : selectedWorkingArea
+                                          ? 'border-emerald-500/50 font-medium'
+                                          : 'border-slate-300 dark:border-slate-700'
+                                }`}
+                            />
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Terkunci dari klik manual — hanya terisi saat scan barcode Area Kerja.
+                            </p>
                             {headerErrors.has('working_area_id') && (
                                 <p className="text-xs text-rose-500">
                                     {headerErrors.get('working_area_id')}
@@ -1138,84 +1772,54 @@ export const InspectionForm: React.FC = () => {
 
                         <div className="space-y-1.5">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Shift Kerja <span className="text-rose-500">*</span>
+                                QGate <span className="text-rose-500">*</span>
                             </label>
                             <select
-                                value={shiftId}
-                                onChange={(e) => setShiftId(e.target.value)}
+                                ref={qgateSelectRef}
+                                required={plantQgates.length > 0}
+                                value={qgateId}
+                                onChange={(e) => {
+                                    setQgateId(e.target.value);
+                                    if (e.target.value) {
+                                        setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+                                    }
+                                }}
                                 className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                    headerErrors.has('shift_id')
-                                        ? 'border-rose-500'
-                                        : 'border-slate-300 dark:border-slate-700'
+                                    headerErrors.has('qgate_id')
+                                        ? 'border-rose-500 ring-2 ring-rose-500/20'
+                                        : qgateId
+                                          ? 'border-emerald-500/60 font-medium'
+                                          : 'border-amber-500/70'
                                 }`}
                             >
-                                <option value="">-- Pilih Shift --</option>
-                                {options.shifts.map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                        {s.name}
-                                        {s.start_time && s.end_time ? ` (${s.start_time} - ${s.end_time})` : ''}
+                                <option value="">-- Pilih QGate (Wajib) --</option>
+                                {plantQgates.map((qg) => (
+                                    <option key={qg.id} value={qg.id}>
+                                        {qg.name}
                                     </option>
                                 ))}
                             </select>
-                            {headerErrors.has('shift_id') && (
-                                <p className="text-xs text-rose-500">{headerErrors.get('shift_id')}</p>
-                            )}
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Jenis Inspeksi <span className="text-rose-500">*</span>
-                            </label>
-                            <select
-                                value={inspectionTypeId}
-                                onChange={(e) => setInspectionTypeId(e.target.value)}
-                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                    headerErrors.has('inspection_type_id')
-                                        ? 'border-rose-500'
-                                        : 'border-slate-300 dark:border-slate-700'
+                            <p
+                                className={`text-[11px] ${
+                                    qgateId
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-amber-700 dark:text-amber-300 font-medium'
                                 }`}
                             >
-                                <option value="">-- Pilih Jenis Inspeksi --</option>
-                                {options.inspection_types.map((t) => (
-                                    <option key={t.id} value={t.id}>
-                                        {t.name}
-                                    </option>
-                                ))}
-                            </select>
-                            {headerErrors.has('inspection_type_id') && (
-                                <p className="text-xs text-rose-500">
-                                    {headerErrors.get('inspection_type_id')}
-                                </p>
+                                {qgateId
+                                    ? 'QGate terpilih — Anda siap mengisi daftar part.'
+                                    : 'Wajib dipilih dahulu (atau scan barcode QGate) sebelum mengisi part.'}
+                            </p>
+                            {headerErrors.has('qgate_id') && (
+                                <p className="text-xs text-rose-500">{headerErrors.get('qgate_id')}</p>
                             )}
                         </div>
+                    </div>
 
-                        <div className="space-y-1.5">
-                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Nama Inspector (Terkunci)
-                            </label>
-                            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2">
-                                <span className="truncate font-medium">
-                                    {user?.name || user?.username}
-                                </span>
-                                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
-                                    @{user?.username}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Catatan Batch (Opsional)
-                            </label>
-                            <input
-                                type="text"
-                                value={notes}
-                                maxLength={1000}
-                                onChange={(e) => setNotes(e.target.value)}
-                                placeholder="Catatan tambahan shift / kondisi lot..."
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                            />
-                        </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between pt-1">
+                        <span>
+                            Inspector: <strong className="text-slate-800 dark:text-slate-200">{user?.name || user?.username}</strong> (@{user?.username})
+                        </span>
                     </div>
                 </section>
 
@@ -1238,17 +1842,43 @@ export const InspectionForm: React.FC = () => {
                                     : '';
                                 setLines((prev) => [...prev, createBlankLine(defaultMethod)]);
                             }}
-                            disabled={lines.length >= 50}
+                            disabled={lines.length >= 50 || (plantQgates.length > 0 && !qgateId)}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors"
                         >
                             <Plus className="w-4 h-4" /> Tambah Part
                         </button>
                     </div>
 
+                    {plantQgates.length > 0 && !qgateId && (
+                        <div
+                            role="alert"
+                            className="rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200"
+                        >
+                            <div className="flex items-center gap-2">
+                                <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                                <span>
+                                    <strong>QGate belum dipilih.</strong> Pilih QGate di Bagian A terlebih dahulu agar data inspeksi tidak kosong.
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    qgateSelectRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                    qgateSelectRef.current?.focus();
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold shrink-0"
+                            >
+                                Pilih QGate
+                            </button>
+                        </div>
+                    )}
+
                     {lines.map((line, lineIndex) => {
-                        const ngNum = toIntOrZero(line.total_ng);
-                        const repairNum = toIntOrZero(line.total_instant_repair);
-                        const okNum = toIntOrZero(line.total_ok);
+                        const selectedMethod = options.methods.find((m) => String(m.id) === line.method_id);
+                        const isSme = isSmeMethodOption(selectedMethod);
+                        const ngNum = isSme ? 0 : toIntOrZero(line.total_ng);
+                        const repairNum = isSme ? 0 : toIntOrZero(line.total_instant_repair);
+                        const okNum = isSme ? 0 : toIntOrZero(line.total_ok);
                         const sumDefNg = line.defects.reduce((acc, d) => acc + toIntOrZero(d.ng_qty), 0);
                         const sumDefRepair = line.defects.reduce(
                             (acc, d) => acc + toIntOrZero(d.repair_ok_qty),
@@ -1259,8 +1889,15 @@ export const InspectionForm: React.FC = () => {
                         const ngBalanced = ngNum === 0 ? line.defects.length === 0 : ngDelta === 0 && repairBalanced;
 
                         const lineNgError = getLineError(lineIndex, 'defects');
+                        const photoError = getLineError(lineIndex, 'photos');
                         const usedNgIds = new Set(
                             line.defects.map((d) => d.ng_type_id).filter(Boolean)
+                        );
+                        const lineSubparts = line.part_snapshot?.subparts || [];
+                        const groupedNgForPart = buildGroupedNgTypesForPart(
+                            options.ng_types,
+                            line.part_variant_id,
+                            plantInfo.plant === 'CUSTOMER' ? undefined : plantInfo.plant
                         );
 
                         return (
@@ -1277,32 +1914,43 @@ export const InspectionForm: React.FC = () => {
                                             {line.part_snapshot?.part_number || 'Pilih Part Number'}
                                         </span>
                                         <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-300">
-                                            Total Cek: {okNum + ngNum}
+                                            {isSme ? `SME Check · ${line.photos.length}/3 foto` : `Total Cek: ${okNum + ngNum}`}
                                         </span>
                                     </div>
                                     <button
                                         type="button"
                                         disabled={lines.length <= 1}
-                                        onClick={() =>
-                                            setLines((prev) => prev.filter((_, i) => i !== lineIndex))
-                                        }
+                                        onClick={() => {
+                                            for (const p of line.photos) URL.revokeObjectURL(p.previewUrl);
+                                            setLines((prev) => prev.filter((_, i) => i !== lineIndex));
+                                        }}
                                         className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40 transition-colors"
                                     >
                                         <Trash2 className="w-3.5 h-3.5" /> Hapus Baris
                                     </button>
                                 </div>
 
-                                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                                <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
                                     <div className="lg:col-span-2">
                                         <PartSelectorField
                                             areaId={workingAreaId}
+                                            plant={plantInfo.plant === 'CUSTOMER' ? undefined : plantInfo.plant}
                                             selectedPart={line.part_snapshot}
                                             errorMessage={getLineError(lineIndex, 'part_variant_id')}
+                                            disabledReason={
+                                                plantQgates.length > 0 && !qgateId
+                                                    ? 'Pilih QGate di Bagian A terlebih dahulu'
+                                                    : undefined
+                                            }
                                             onSelect={(part) =>
                                                 updateLine(lineIndex, (prev) => ({
                                                     ...prev,
                                                     part_variant_id: part.id,
                                                     part_snapshot: part,
+                                                    subpart_id:
+                                                        part.subparts && part.subparts.length === 1
+                                                            ? String(part.subparts[0].id)
+                                                            : '',
                                                 }))
                                             }
                                             onClear={() =>
@@ -1310,9 +1958,49 @@ export const InspectionForm: React.FC = () => {
                                                     ...prev,
                                                     part_variant_id: null,
                                                     part_snapshot: null,
+                                                    subpart_id: '',
                                                 }))
                                             }
                                         />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                            Subpart {lineSubparts.length > 0 ? `(${lineSubparts.length} tersedia)` : ''}
+                                        </label>
+                                        <select
+                                            value={line.subpart_id}
+                                            disabled={!line.part_variant_id || lineSubparts.length === 0}
+                                            onChange={(e) =>
+                                                updateLine(lineIndex, (prev) => ({
+                                                    ...prev,
+                                                    subpart_id: e.target.value,
+                                                }))
+                                            }
+                                            className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60 ${
+                                                getLineError(lineIndex, 'subpart_id')
+                                                    ? 'border-rose-500'
+                                                    : 'border-slate-300 dark:border-slate-700'
+                                            }`}
+                                        >
+                                            <option value="">
+                                                {!line.part_variant_id
+                                                    ? '-- Pilih Part Dulu --'
+                                                    : lineSubparts.length === 0
+                                                      ? '-- Tidak Ada Subpart --'
+                                                      : '-- Pilih Subpart --'}
+                                            </option>
+                                            {lineSubparts.map((sp) => (
+                                                <option key={sp.id} value={sp.id}>
+                                                    {sp.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        {getLineError(lineIndex, 'subpart_id') && (
+                                            <p className="text-xs text-rose-500">
+                                                {getLineError(lineIndex, 'subpart_id')}
+                                            </p>
+                                        )}
                                     </div>
 
                                     <div className="space-y-1.5">
@@ -1321,12 +2009,22 @@ export const InspectionForm: React.FC = () => {
                                         </label>
                                         <select
                                             value={line.method_id}
-                                            onChange={(e) =>
+                                            onChange={(e) => {
+                                                const nextMethod = options.methods.find((m) => String(m.id) === e.target.value);
+                                                const nextIsSme = isSmeMethodOption(nextMethod);
                                                 updateLine(lineIndex, (prev) => ({
                                                     ...prev,
                                                     method_id: e.target.value,
-                                                }))
-                                            }
+                                                    ...(nextIsSme
+                                                        ? {
+                                                              total_ok: '0',
+                                                              total_ng: '0',
+                                                              total_instant_repair: '0',
+                                                              defects: [],
+                                                          }
+                                                        : {}),
+                                                }));
+                                            }}
                                             className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
                                                 getLineError(lineIndex, 'method_id')
                                                     ? 'border-rose-500'
@@ -1348,7 +2046,15 @@ export const InspectionForm: React.FC = () => {
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                                {isSme ? (
+                                    <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                                        <Camera className="w-4 h-4 shrink-0" />
+                                        <span>
+                                            <strong>Mode SME Check:</strong> Tidak perlu mengisi Qty OK/NG. Cukup unggah <strong>1 hingga 3 foto</strong> hasil pemeriksaan (maks. 1 MB per foto).
+                                        </span>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                                     <div className="space-y-1.5">
                                         <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                             Total OK <span className="text-rose-500">*</span>
@@ -1451,9 +2157,80 @@ export const InspectionForm: React.FC = () => {
                                         />
                                     </div>
                                 </div>
+                                )}
+
+                                {/* Upload Foto (maks 3 foto, maks 1 MB/foto) */}
+                                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                                                <Camera className="w-4 h-4 text-teal-500" />
+                                                Foto Pemeriksaan ({line.photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE}){isSme ? ' *Wajib' : ' (Opsional)'}
+                                            </p>
+                                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                Maksimal 3 foto, 1 MB per foto (otomatis dikompres dari kamera Android/EDA52).
+                                            </p>
+                                        </div>
+                                        {line.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
+                                            <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 px-3 py-1.5 text-xs font-semibold text-white transition">
+                                                <ImagePlus className="w-3.5 h-3.5" />
+                                                <span>Tambah / Ambil Foto</span>
+                                                <input
+                                                    type="file"
+                                                    accept="image/*"
+                                                    capture="environment"
+                                                    multiple
+                                                    className="sr-only"
+                                                    onChange={(e) => {
+                                                        void handleLinePhotosSelected(lineIndex, e.target.files);
+                                                        e.target.value = '';
+                                                    }}
+                                                />
+                                            </label>
+                                        )}
+                                    </div>
+                                    {photoError && (
+                                        <p className="text-xs text-rose-500 flex items-center gap-1">
+                                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                            <span>{photoError}</span>
+                                        </p>
+                                    )}
+                                    {line.photos.length > 0 && (
+                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                            {line.photos.map((photo) => (
+                                                <div
+                                                    key={photo.localKey}
+                                                    className="relative rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
+                                                >
+                                                    <img
+                                                        src={photo.previewUrl}
+                                                        alt={photo.file.name}
+                                                        className="w-full h-24 object-cover"
+                                                    />
+                                                    <div className="px-2 py-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                                                        <span className="truncate font-mono">{formatPhotoSizeKb(photo.sizeBytes)}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                URL.revokeObjectURL(photo.previewUrl);
+                                                                updateLine(lineIndex, (prev) => ({
+                                                                    ...prev,
+                                                                    photos: prev.photos.filter((p) => p.localKey !== photo.localKey),
+                                                                }));
+                                                            }}
+                                                            className="text-rose-500 hover:text-rose-400 font-semibold"
+                                                        >
+                                                            Hapus
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
 
                                 {/* Detail NG Block */}
-                                {(ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0)) && (
+                                {!isSme && (ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0)) && (
                                     <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-900/50 p-4 space-y-3">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="flex flex-wrap items-center gap-2">
@@ -1532,7 +2309,7 @@ export const InspectionForm: React.FC = () => {
                                                             }`}
                                                         >
                                                             <option value="">-- Pilih Jenis NG --</option>
-                                                            {groupedNgTypes.map(([group, ngList]) => (
+                                                            {groupedNgForPart.map(([group, ngList]) => (
                                                                 <optgroup key={group} label={group}>
                                                                     {ngList.map((ng) => (
                                                                         <option
@@ -1683,10 +2460,10 @@ export const InspectionForm: React.FC = () => {
                     })}
                 </section>
 
-                {/* Sticky Action Bar */}
-                <div className="fixed bottom-0 left-0 right-0 z-20 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0b1120]/95 backdrop-blur px-4 sm:px-6 py-3">
-                    <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+                {/* Sticky Action Bar (floats cleanly above MobileBottomNav on phones & aligns beside Sidebar on desktop) */}
+                <div className="fixed bottom-16 md:bottom-0 left-0 md:left-60 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0d1321]/95 backdrop-blur px-3.5 sm:px-6 py-2.5 md:py-3">
+                    <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                             <span>
                                 Part: <strong className="text-slate-900 dark:text-white">{totalsSummary.partCount}</strong>
                             </span>
@@ -1700,22 +2477,22 @@ export const InspectionForm: React.FC = () => {
                                 NG: <strong className="text-rose-600 dark:text-rose-400">{totalsSummary.totalNg}</strong>
                             </span>
                             <span>
-                                Repair OK: <strong className="text-teal-600 dark:text-teal-400">{totalsSummary.totalRepair}</strong>
+                                Repair: <strong className="text-teal-600 dark:text-teal-400">{totalsSummary.totalRepair}</strong>
                             </span>
                         </div>
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2">
                             <button
                                 type="button"
                                 onClick={saveDraftExplicitly}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                             >
-                                <Save className="w-4 h-4" />
-                                Simpan Draft
+                                <Save className="w-3.5 h-3.5" />
+                                Draft
                             </button>
                             <button
                                 type="submit"
                                 disabled={submitting || options.working_areas.length === 0}
-                                className="inline-flex items-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 px-5 py-2 text-sm font-semibold text-white shadow-sm transition-colors"
+                                className="flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-60 px-5 py-2.5 sm:py-2 text-xs sm:text-sm font-semibold text-white transition-colors"
                             >
                                 {submitting ? (
                                     <>
@@ -1767,7 +2544,7 @@ export const InspectionForm: React.FC = () => {
 
                         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 grid grid-cols-2 gap-3 text-xs">
                             <div>
-                                <span className="text-slate-500 dark:text-slate-400">Tanggal & Shift</span>
+                                <span className="text-slate-500 dark:text-slate-400">Tanggal &amp; Shift</span>
                                 <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
                                     {receipt.working_date} · {receipt.shift_name}
                                 </p>
@@ -1775,13 +2552,13 @@ export const InspectionForm: React.FC = () => {
                             <div>
                                 <span className="text-slate-500 dark:text-slate-400">Area Kerja</span>
                                 <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                                    {receipt.working_area_name}
+                                    {receipt.working_area_name} {receipt.plant ? `(${receipt.plant})` : ''}
                                 </p>
                             </div>
                             <div>
-                                <span className="text-slate-500 dark:text-slate-400">Jenis Inspeksi</span>
+                                <span className="text-slate-500 dark:text-slate-400">QGate</span>
                                 <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                                    {receipt.inspection_type_name}
+                                    {receipt.qgate_name || receipt.inspection_type_name || '—'}
                                 </p>
                             </div>
                             <div>

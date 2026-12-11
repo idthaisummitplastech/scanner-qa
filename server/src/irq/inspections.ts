@@ -1,7 +1,14 @@
 import type { Pool, PoolClient } from 'pg';
-import { pool as defaultPool } from '../db';
+import ExcelJS from 'exceljs';
+import { randomUUID } from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import FileType from 'file-type';
+import { pool as defaultPool, UPLOAD_DIR } from '../db';
 import type { AccessUser } from '../access/repository';
 import { audit, fail as adminFail } from '../access/administration';
+import { generateSignedPhotoUrl, verifyInspectionPhotoToken } from '../utils/signedUrl';
+import { hasSimplificationSchema, normalizePlacementPlantFilter, PlacementPlant } from './masters';
 
 function fail(status: number, message: string): never {
     adminFail(status, message);
@@ -9,12 +16,17 @@ function fail(status: number, message: string): never {
 }
 import { hasPermission } from '../access/catalog';
 import {
+    InspectionFieldError,
     InspectionValidationError,
+    MAX_INSPECTION_PHOTOS_PER_LINE,
+    MAX_INSPECTION_PHOTO_BYTES,
+    StagedPhotoMeta,
     ValidatedInspectionPayload,
     actorCanAccessAreaId,
     canonicalInspectionHash,
     cleanText,
     getActorScopeConstraint,
+    isSmeCheckMethod,
     isSystemSuperAdmin,
     parseStrictPositiveInt,
     validateAndResolveInspectionPayload,
@@ -24,6 +36,128 @@ import {
 } from './validation';
 
 const OPERATOR_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const PHOTO_MIME_TO_EXT: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+};
+
+export interface UploadedPhotoInput {
+    buffer: Buffer;
+    originalname: string;
+    mimetype?: string;
+    size?: number;
+}
+
+interface ValidatedPhotoInput {
+    buffer: Buffer;
+    original_name: string;
+    mime_type: string;
+    ext: string;
+    file_size: number;
+}
+
+async function prepareValidatedPhotos(
+    rawMap?: Map<number, UploadedPhotoInput[]>
+): Promise<Map<number, ValidatedPhotoInput[]>> {
+    const out = new Map<number, ValidatedPhotoInput[]>();
+    if (!rawMap || rawMap.size === 0) return out;
+    const errors: InspectionFieldError[] = [];
+
+    for (const [lineIndex, files] of rawMap.entries()) {
+        if (files.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
+            errors.push({
+                field: 'photos',
+                lineIndex,
+                message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`,
+            });
+            continue;
+        }
+        const validatedList: ValidatedPhotoInput[] = [];
+        for (const file of files) {
+            if (!file.buffer || file.buffer.length === 0) {
+                errors.push({ field: 'photos', lineIndex, message: 'File foto kosong tidak valid.' });
+                continue;
+            }
+            if (file.buffer.length > MAX_INSPECTION_PHOTO_BYTES) {
+                errors.push({
+                    field: 'photos',
+                    lineIndex,
+                    message: `Ukuran foto "${file.originalname || 'lampiran'}" melebihi batas 1 MB.`,
+                });
+                continue;
+            }
+            const detected = await FileType.fromBuffer(file.buffer);
+            const ext = detected ? PHOTO_MIME_TO_EXT[detected.mime] : undefined;
+            if (!detected || !ext) {
+                errors.push({
+                    field: 'photos',
+                    lineIndex,
+                    message: `File "${file.originalname || 'lampiran'}" bukan gambar JPG, PNG, atau WebP yang valid.`,
+                });
+                continue;
+            }
+            validatedList.push({
+                buffer: file.buffer,
+                original_name: cleanText(file.originalname || `photo.${ext}`, 255) || `photo.${ext}`,
+                mime_type: detected.mime,
+                ext,
+                file_size: file.buffer.length,
+            });
+        }
+        if (validatedList.length) out.set(lineIndex, validatedList);
+    }
+
+    if (errors.length) {
+        throw new InspectionValidationError(errors[0].message, errors);
+    }
+    return out;
+}
+
+function resolveUploadSubpath(relOrAbsPath: string): string | null {
+    if (!relOrAbsPath) return null;
+    const root = path.resolve(UPLOAD_DIR);
+    const resolved = path.isAbsolute(relOrAbsPath)
+        ? path.resolve(relOrAbsPath)
+        : path.resolve(root, relOrAbsPath);
+    if (resolved !== root && !resolved.startsWith(root + path.sep)) return null;
+    return resolved;
+}
+
+async function unlinkFilesQuietly(paths: string[]) {
+    await Promise.all(
+        paths.map((p) => {
+            const safe = resolveUploadSubpath(p);
+            if (!safe) return Promise.resolve();
+            return fs.promises.unlink(safe).catch(() => undefined);
+        })
+    );
+}
+
+function collectStagedPhotoPaths(proposedPayload: unknown): string[] {
+    if (!proposedPayload || typeof proposedPayload !== 'object') return [];
+    const lines = (proposedPayload as { lines?: unknown }).lines;
+    if (!Array.isArray(lines)) return [];
+    const paths: string[] = [];
+    for (const line of lines) {
+        if (!line || typeof line !== 'object') continue;
+        const staged = (line as { staged_photos?: unknown }).staged_photos;
+        if (!Array.isArray(staged)) continue;
+        for (const item of staged) {
+            if (item && typeof item === 'object' && typeof (item as StagedPhotoMeta).staged_rel_path === 'string') {
+                paths.push((item as StagedPhotoMeta).staged_rel_path);
+            }
+        }
+    }
+    return paths;
+}
+
+function countMapFromValidatedPhotos(map: Map<number, ValidatedPhotoInput[]>): Map<number, number> {
+    const counts = new Map<number, number>();
+    for (const [idx, list] of map.entries()) counts.set(idx, list.length);
+    return counts;
+}
 
 export interface InspectionDefectRecord {
     id: number;
@@ -34,11 +168,23 @@ export interface InspectionDefectRecord {
     specified_ng_part: string;
 }
 
+export interface InspectionPhotoRecord {
+    id: number;
+    photo_order: number;
+    filename: string;
+    original_name: string;
+    file_size: number;
+    mime_type: string;
+    view_url: string;
+    created_at: string;
+}
+
 export interface InspectionLineRecord {
     id: number;
     line_order: number;
     method_id: number;
     method_name: string;
+    is_sme_check: boolean;
     part_variant_id: number;
     part_number: string;
     part_name: string;
@@ -46,11 +192,14 @@ export interface InspectionLineRecord {
     product_type: string;
     manufactured_by: string;
     customer: string;
+    subpart_id: number | null;
+    subpart_name: string;
     total_ok: number;
     total_ng: number;
     total_instant_repair: number;
     remarks: string;
     defects: InspectionDefectRecord[];
+    photos: InspectionPhotoRecord[];
 }
 
 export interface InspectionEditRequestSummary {
@@ -75,16 +224,19 @@ export interface InspectionBatchDetail {
     id: number;
     receipt_code: string;
     operation_id: string;
+    plant: PlacementPlant;
     working_date: string;
     shift_id: number;
     shift_name: string;
     inspector_user_id: number | null;
     inspector_name: string;
     inspector_username: string | null;
-    inspection_type_id: number;
+    inspection_type_id: number | null;
     inspection_type_name: string;
     working_area_id: number;
     working_area_name: string;
+    qgate_id: number | null;
+    qgate_name: string;
     source_type: string;
     notes: string;
     status: 'active' | 'deleted';
@@ -116,18 +268,23 @@ export interface InspectionBatchDetail {
 
 function toNormalizedInputPayload(validated: ValidatedInspectionPayload) {
     return {
+        plant: validated.plant,
         working_date: validated.working_date,
         shift_id: validated.shift_id,
         inspection_type_id: validated.inspection_type_id,
         working_area_id: validated.working_area_id,
+        qgate_id: validated.qgate_id,
         notes: validated.notes,
         lines: validated.lines.map((line) => ({
             method_id: line.method_id,
             part_variant_id: line.part_variant_id,
+            subpart_id: line.subpart_id,
             total_ok: line.total_ok,
             total_ng: line.total_ng,
             total_instant_repair: line.total_instant_repair,
             remarks: line.remarks,
+            keep_photo_ids: line.keep_photo_ids,
+            staged_photos: line.staged_photos,
             defects: line.defects.map((d) => ({
                 ng_type_id: d.ng_type_id,
                 ng_qty: d.ng_qty,
@@ -163,8 +320,10 @@ function summarizeLines(
 }
 
 async function fetchBatchSnapshotForAudit(batchId: number, db: Pick<PoolClient, 'query'>) {
+    const hasExt = await hasSimplificationSchema(db);
     const batchRes = await db.query(
-        `SELECT b.id, b.receipt_code, to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+        `SELECT b.id, b.receipt_code, ${hasExt ? 'b.plant, b.qgate_id, b.qgate_name_snapshot,' : ''}
+                to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
                 b.shift_id, b.shift_name_snapshot, b.inspector_user_id, b.inspector_name_snapshot,
                 b.inspection_type_id, b.inspection_type_name_snapshot,
                 b.working_area_id, b.working_area_name_snapshot, b.notes, b.status,
@@ -178,6 +337,7 @@ async function fetchBatchSnapshotForAudit(batchId: number, db: Pick<PoolClient, 
         `SELECT l.id, l.line_order, l.method_id, l.method_name_snapshot,
                 l.part_variant_id, l.part_number, l.part_name, l.model,
                 l.product_type, l.manufactured_by, l.customer,
+                ${hasExt ? 'l.subpart_id, l.subpart_name_snapshot,' : ''}
                 l.total_ok, l.total_ng, l.total_instant_repair, l.remarks
          FROM inspection_lines l
          WHERE l.batch_id = $1
@@ -218,6 +378,12 @@ async function fetchBatchSnapshotForAudit(batchId: number, db: Pick<PoolClient, 
         product_type: l.product_type,
         manufactured_by: l.manufactured_by,
         customer: l.customer,
+        ...(hasExt
+            ? {
+                  subpart_id: l.subpart_id ?? null,
+                  subpart_name_snapshot: l.subpart_name_snapshot || '',
+              }
+            : {}),
         total_ok: l.total_ok,
         total_ng: l.total_ng,
         total_instant_repair: l.total_instant_repair,
@@ -232,38 +398,166 @@ async function fetchBatchSnapshotForAudit(batchId: number, db: Pick<PoolClient, 
     };
 }
 
+interface ExistingPhotoRow {
+    id: number;
+    line_id: number;
+    filename: string;
+    original_name: string;
+    file_size: number;
+    mime_type: string;
+    storage_path: string;
+    uploaded_by: number | null;
+}
+
+async function persistLinePhotos(
+    db: Pick<PoolClient, 'query'>,
+    opts: {
+        batchId: number;
+        lineId: number;
+        lineIndex: number;
+        plant: PlacementPlant;
+        actorId: number;
+        keepPhotoIds: number[];
+        keepPhotoMap: Map<number, ExistingPhotoRow>;
+        stagedPhotos: StagedPhotoMeta[];
+        newFiles: ValidatedPhotoInput[];
+        writtenPaths: string[];
+        filesToDeleteAfterCommit: string[];
+    }
+) {
+    const destDir = path.join(UPLOAD_DIR, 'inspection-photos', opts.plant, String(opts.batchId), String(opts.lineId));
+    let photoOrder = 0;
+
+    const addRow = async (
+        filename: string,
+        originalName: string,
+        fileSize: number,
+        mimeType: string,
+        storagePath: string,
+        uploadedBy: number | null
+    ) => {
+        photoOrder += 1;
+        if (photoOrder > MAX_INSPECTION_PHOTOS_PER_LINE) {
+            throw new InspectionValidationError(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`);
+        }
+        await db.query(
+            `INSERT INTO inspection_line_photos (
+                batch_id, line_id, photo_order, filename, original_name,
+                file_size, mime_type, storage_path, uploaded_by
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+            [opts.batchId, opts.lineId, photoOrder, filename, originalName, fileSize, mimeType, storagePath, uploadedBy]
+        );
+    };
+
+    for (const keepId of opts.keepPhotoIds) {
+        const existing = opts.keepPhotoMap.get(keepId);
+        if (!existing) continue;
+        await addRow(
+            existing.filename,
+            existing.original_name,
+            existing.file_size,
+            existing.mime_type,
+            existing.storage_path,
+            existing.uploaded_by
+        );
+    }
+
+    for (const staged of opts.stagedPhotos) {
+        const srcAbs = resolveUploadSubpath(staged.staged_rel_path);
+        if (!srcAbs || !fs.existsSync(srcAbs)) continue;
+        await fs.promises.mkdir(destDir, { recursive: true });
+        const ext = PHOTO_MIME_TO_EXT[staged.mime_type] || 'jpg';
+        const filename = `${randomUUID()}.${ext}`;
+        const destAbs = path.join(destDir, filename);
+        opts.writtenPaths.push(destAbs);
+        await fs.promises.copyFile(srcAbs, destAbs);
+        opts.filesToDeleteAfterCommit.push(srcAbs);
+        const relPath = path.relative(UPLOAD_DIR, destAbs);
+        await addRow(filename, staged.original_name, staged.file_size, staged.mime_type, relPath, opts.actorId);
+    }
+
+    for (const newFile of opts.newFiles) {
+        await fs.promises.mkdir(destDir, { recursive: true });
+        const filename = `${randomUUID()}.${newFile.ext}`;
+        const destAbs = path.join(destDir, filename);
+        opts.writtenPaths.push(destAbs);
+        await fs.promises.writeFile(destAbs, newFile.buffer);
+        const relPath = path.relative(UPLOAD_DIR, destAbs);
+        await addRow(filename, newFile.original_name, newFile.file_size, newFile.mime_type, relPath, opts.actorId);
+    }
+}
+
 async function insertValidatedLines(
     batchId: number,
-    lines: ValidatedInspectionPayload['lines'],
-    db: Pick<PoolClient, 'query'>
+    validated: ValidatedInspectionPayload,
+    db: Pick<PoolClient, 'query'>,
+    options: {
+        hasExt: boolean;
+        actorId: number;
+        newPhotosByLine?: Map<number, ValidatedPhotoInput[]>;
+        keepPhotoMap?: Map<number, ExistingPhotoRow>;
+        writtenPaths: string[];
+        filesToDeleteAfterCommit: string[];
+    }
 ) {
-    for (const line of lines) {
-        const lineRes = await db.query(
-            `INSERT INTO inspection_lines (
-                batch_id, line_order, method_id, method_name_snapshot,
-                part_variant_id, part_number, part_name, model,
-                product_type, manufactured_by, customer,
-                total_ok, total_ng, total_instant_repair, remarks
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-             RETURNING id`,
-            [
-                batchId,
-                line.line_order,
-                line.method_id,
-                line.method_name_snapshot,
-                line.part_variant_id,
-                line.part_number,
-                line.part_name,
-                line.model,
-                line.product_type,
-                line.manufactured_by,
-                line.customer,
-                line.total_ok,
-                line.total_ng,
-                line.total_instant_repair,
-                line.remarks,
-            ]
-        );
+    for (let idx = 0; idx < validated.lines.length; idx++) {
+        const line = validated.lines[idx];
+        const lineRes = options.hasExt
+            ? await db.query(
+                  `INSERT INTO inspection_lines (
+                      batch_id, line_order, method_id, method_name_snapshot,
+                      part_variant_id, part_number, part_name, model,
+                      product_type, manufactured_by, customer,
+                      subpart_id, subpart_name_snapshot,
+                      total_ok, total_ng, total_instant_repair, remarks
+                   ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                   RETURNING id`,
+                  [
+                      batchId,
+                      line.line_order,
+                      line.method_id,
+                      line.method_name_snapshot,
+                      line.part_variant_id,
+                      line.part_number,
+                      line.part_name,
+                      line.model,
+                      line.product_type,
+                      line.manufactured_by,
+                      line.customer,
+                      line.subpart_id,
+                      line.subpart_name_snapshot,
+                      line.total_ok,
+                      line.total_ng,
+                      line.total_instant_repair,
+                      line.remarks,
+                  ]
+              )
+            : await db.query(
+                  `INSERT INTO inspection_lines (
+                      batch_id, line_order, method_id, method_name_snapshot,
+                      part_variant_id, part_number, part_name, model,
+                      product_type, manufactured_by, customer,
+                      total_ok, total_ng, total_instant_repair, remarks
+                   ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+                   RETURNING id`,
+                  [
+                      batchId,
+                      line.line_order,
+                      line.method_id,
+                      line.method_name_snapshot,
+                      line.part_variant_id,
+                      line.part_number,
+                      line.part_name,
+                      line.model,
+                      line.product_type,
+                      line.manufactured_by,
+                      line.customer,
+                      line.total_ok,
+                      line.total_ng,
+                      line.total_instant_repair,
+                      line.remarks,
+                  ]
+              );
         const lineId = lineRes.rows[0].id as number;
         for (const defect of line.defects) {
             await db.query(
@@ -281,40 +575,120 @@ async function insertValidatedLines(
                 ]
             );
         }
+        if (options.hasExt) {
+            await persistLinePhotos(db, {
+                batchId,
+                lineId,
+                lineIndex: idx,
+                plant: validated.plant,
+                actorId: options.actorId,
+                keepPhotoIds: line.keep_photo_ids,
+                keepPhotoMap: options.keepPhotoMap || new Map(),
+                stagedPhotos: line.staged_photos,
+                newFiles: options.newPhotosByLine?.get(idx) || [],
+                writtenPaths: options.writtenPaths,
+                filesToDeleteAfterCommit: options.filesToDeleteAfterCommit,
+            });
+        }
     }
 }
 
 async function applyValidatedPayloadToBatch(
     batchId: number,
     validated: ValidatedInspectionPayload,
-    db: Pick<PoolClient, 'query'>
+    db: Pick<PoolClient, 'query'>,
+    options: {
+        actorId: number;
+        newPhotosByLine?: Map<number, ValidatedPhotoInput[]>;
+        writtenPaths: string[];
+        filesToDeleteAfterCommit: string[];
+    }
 ) {
-    await db.query(
-        `UPDATE inspection_batches
-         SET working_date = $1,
-             shift_id = $2,
-             shift_name_snapshot = $3,
-             inspection_type_id = $4,
-             inspection_type_name_snapshot = $5,
-             working_area_id = $6,
-             working_area_name_snapshot = $7,
-             notes = $8,
-             updated_at = now()
-         WHERE id = $9`,
-        [
-            validated.working_date,
-            validated.shift_id,
-            validated.shift_name_snapshot,
-            validated.inspection_type_id,
-            validated.inspection_type_name_snapshot,
-            validated.working_area_id,
-            validated.working_area_name_snapshot,
-            validated.notes,
-            batchId,
-        ]
-    );
+    const hasExt = await hasSimplificationSchema(db);
+    const keepPhotoMap = new Map<number, ExistingPhotoRow>();
+    const keptIdsAll = new Set<number>(validated.lines.flatMap((l) => l.keep_photo_ids));
+
+    if (hasExt) {
+        const oldPhotosRes = await db.query(
+            `SELECT id, line_id, filename, original_name, file_size, mime_type, storage_path, uploaded_by
+             FROM inspection_line_photos WHERE batch_id = $1`,
+            [batchId]
+        );
+        for (const row of oldPhotosRes.rows as ExistingPhotoRow[]) {
+            if (keptIdsAll.has(row.id)) {
+                keepPhotoMap.set(row.id, row);
+            } else if (row.storage_path) {
+                options.filesToDeleteAfterCommit.push(row.storage_path);
+            }
+        }
+    }
+
+    if (hasExt) {
+        await db.query(
+            `UPDATE inspection_batches
+             SET plant = $1,
+                 working_date = $2,
+                 shift_id = $3,
+                 shift_name_snapshot = $4,
+                 inspection_type_id = $5,
+                 inspection_type_name_snapshot = $6,
+                 working_area_id = $7,
+                 working_area_name_snapshot = $8,
+                 qgate_id = $9,
+                 qgate_name_snapshot = $10,
+                 notes = $11,
+                 updated_at = now()
+             WHERE id = $12`,
+            [
+                validated.plant,
+                validated.working_date,
+                validated.shift_id,
+                validated.shift_name_snapshot,
+                validated.inspection_type_id,
+                validated.inspection_type_name_snapshot,
+                validated.working_area_id,
+                validated.working_area_name_snapshot,
+                validated.qgate_id,
+                validated.qgate_name_snapshot,
+                validated.notes,
+                batchId,
+            ]
+        );
+    } else {
+        await db.query(
+            `UPDATE inspection_batches
+             SET working_date = $1,
+                 shift_id = $2,
+                 shift_name_snapshot = $3,
+                 inspection_type_id = $4,
+                 inspection_type_name_snapshot = $5,
+                 working_area_id = $6,
+                 working_area_name_snapshot = $7,
+                 notes = $8,
+                 updated_at = now()
+             WHERE id = $9`,
+            [
+                validated.working_date,
+                validated.shift_id,
+                validated.shift_name_snapshot,
+                validated.inspection_type_id,
+                validated.inspection_type_name_snapshot,
+                validated.working_area_id,
+                validated.working_area_name_snapshot,
+                validated.notes,
+                batchId,
+            ]
+        );
+    }
     await db.query('DELETE FROM inspection_lines WHERE batch_id = $1', [batchId]);
-    await insertValidatedLines(batchId, validated.lines, db);
+    await insertValidatedLines(batchId, validated, db, {
+        hasExt,
+        actorId: options.actorId,
+        newPhotosByLine: options.newPhotosByLine,
+        keepPhotoMap,
+        writtenPaths: options.writtenPaths,
+        filesToDeleteAfterCommit: options.filesToDeleteAfterCommit,
+    });
 }
 
 async function loadBatchDetailInternal(
@@ -323,8 +697,10 @@ async function loadBatchDetailInternal(
     db: Pick<PoolClient, 'query'>,
     isSuper: boolean
 ): Promise<InspectionBatchDetail | null> {
+    const hasExt = await hasSimplificationSchema(db);
     const batchRes = await db.query(
         `SELECT b.id, b.receipt_code, b.operation_id::text AS operation_id,
+                ${hasExt ? 'b.plant, b.qgate_id, b.qgate_name_snapshot AS qgate_name,' : ''}
                 to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
                 b.shift_id, b.shift_name_snapshot AS shift_name,
                 b.inspector_user_id, b.inspector_name_snapshot AS inspector_name,
@@ -349,16 +725,20 @@ async function loadBatchDetailInternal(
 
     const linesRes = await db.query(
         `SELECT l.id, l.line_order, l.method_id, l.method_name_snapshot AS method_name,
+                m.code AS method_code,
                 l.part_variant_id, l.part_number, l.part_name, l.model,
                 l.product_type, l.manufactured_by, l.customer,
+                ${hasExt ? 'l.subpart_id, l.subpart_name_snapshot AS subpart_name,' : ''}
                 l.total_ok, l.total_ng, l.total_instant_repair, l.remarks
          FROM inspection_lines l
+         LEFT JOIN inspection_methods m ON m.id = l.method_id
          WHERE l.batch_id = $1
          ORDER BY l.line_order ASC, l.id ASC`,
         [batchId]
     );
     const lineIds = linesRes.rows.map((l: { id: number }) => l.id);
     const defectsByLine = new Map<number, InspectionDefectRecord[]>();
+    const photosByLine = new Map<number, InspectionPhotoRecord[]>();
     if (lineIds.length) {
         const defRes = await db.query(
             `SELECT d.id, d.line_id, d.ng_type_id, d.ng_type_name_snapshot AS ng_type_name,
@@ -380,6 +760,29 @@ async function loadBatchDetailInternal(
             });
             defectsByLine.set(d.line_id, arr);
         }
+        if (hasExt) {
+            const photoRes = await db.query(
+                `SELECT id, line_id, photo_order, filename, original_name, file_size, mime_type, created_at
+                 FROM inspection_line_photos
+                 WHERE line_id = ANY($1::int[])
+                 ORDER BY photo_order ASC, id ASC`,
+                [lineIds]
+            );
+            for (const p of photoRes.rows) {
+                const arr = photosByLine.get(p.line_id) || [];
+                arr.push({
+                    id: p.id,
+                    photo_order: p.photo_order,
+                    filename: p.filename,
+                    original_name: p.original_name,
+                    file_size: p.file_size,
+                    mime_type: p.mime_type,
+                    view_url: generateSignedPhotoUrl(p.id),
+                    created_at: p.created_at,
+                });
+                photosByLine.set(p.line_id, arr);
+            }
+        }
     }
 
     const lines: InspectionLineRecord[] = linesRes.rows.map((l: Record<string, unknown>) => ({
@@ -387,6 +790,10 @@ async function loadBatchDetailInternal(
         line_order: l.line_order as number,
         method_id: l.method_id as number,
         method_name: l.method_name as string,
+        is_sme_check: isSmeCheckMethod({
+            code: (l.method_code as string) || '',
+            name: (l.method_name as string) || '',
+        }),
         part_variant_id: l.part_variant_id as number,
         part_number: l.part_number as string,
         part_name: l.part_name as string,
@@ -394,11 +801,14 @@ async function loadBatchDetailInternal(
         product_type: l.product_type as string,
         manufactured_by: l.manufactured_by as string,
         customer: l.customer as string,
+        subpart_id: (l.subpart_id as number | null | undefined) ?? null,
+        subpart_name: (l.subpart_name as string | undefined) || '',
         total_ok: l.total_ok as number,
         total_ng: l.total_ng as number,
         total_instant_repair: l.total_instant_repair as number,
         remarks: l.remarks as string,
         defects: defectsByLine.get(l.id as number) || [],
+        photos: photosByLine.get(l.id as number) || [],
     }));
 
     const reqRes = await db.query(
@@ -444,16 +854,19 @@ async function loadBatchDetailInternal(
         id: b.id,
         receipt_code: b.receipt_code,
         operation_id: b.operation_id,
+        plant: (b.plant === 'GIIC' || b.plant === 'CUSTOMER' ? b.plant : 'KIIC') as PlacementPlant,
         working_date: b.working_date,
         shift_id: b.shift_id,
         shift_name: b.shift_name,
         inspector_user_id: b.inspector_user_id,
         inspector_name: b.inspector_name,
         inspector_username: b.inspector_username,
-        inspection_type_id: b.inspection_type_id,
-        inspection_type_name: b.inspection_type_name,
+        inspection_type_id: b.inspection_type_id ?? null,
+        inspection_type_name: b.inspection_type_name || '',
         working_area_id: b.working_area_id,
         working_area_name: b.working_area_name,
+        qgate_id: b.qgate_id ?? null,
+        qgate_name: b.qgate_name || '',
         source_type: b.source_type,
         notes: b.notes,
         status: b.status,
@@ -481,19 +894,25 @@ async function loadBatchDetailInternal(
 export async function createInspectionBatch(
     actor: AccessUser,
     rawBody: unknown,
-    pool: Pool = defaultPool
+    pool: Pool = defaultPool,
+    photosByLine?: Map<number, UploadedPhotoInput[]>
 ) {
     if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
         throw new InspectionValidationError('Payload inspeksi harus berupa objek JSON.');
     }
     const body = rawBody as Record<string, unknown>;
     const operationId = validateUuid(body.operation_id, 'operation_id');
+    const validatedPhotos = await prepareValidatedPhotos(photosByLine);
+    const writtenPaths: string[] = [];
+    const filesToDeleteAfterCommit: string[] = [];
 
     const db = await pool.connect();
     try {
         await db.query('BEGIN');
+        const hasExt = await hasSimplificationSchema(db);
         const validated = await validateAndResolveInspectionPayload(actor, body, db, {
             enforceAreaScope: true,
+            uploadedPhotoCountsByLine: countMapFromValidatedPhotos(validatedPhotos),
         });
         const requestHash = canonicalInspectionHash(validated);
         const isSuper = await isSystemSuperAdmin(actor.role_id, db);
@@ -501,42 +920,84 @@ export async function createInspectionBatch(
         const datePrefix = validated.working_date.replace(/-/g, '');
         const inspectorName = cleanText(actor.name || actor.username, 150) || actor.username;
 
-        const insertRes = await db.query(
-            `INSERT INTO inspection_batches (
-                receipt_code, operation_id, request_hash, actor_user_id,
-                working_date, shift_id, shift_name_snapshot,
-                inspector_user_id, inspector_name_snapshot,
-                inspection_type_id, inspection_type_name_snapshot,
-                working_area_id, working_area_name_snapshot,
-                source_type, notes, status
-             ) VALUES (
-                'INSP-' || $1 || '-' || lpad(nextval('inspection_receipt_seq')::text, 4, '0'),
-                $2::uuid, $3, $4,
-                $5::date, $6, $7,
-                $8, $9,
-                $10, $11,
-                $12, $13,
-                'form', $14, 'active'
-             )
-             ON CONFLICT (actor_user_id, operation_id) DO NOTHING
-             RETURNING id`,
-            [
-                datePrefix,
-                operationId,
-                requestHash,
-                actor.id,
-                validated.working_date,
-                validated.shift_id,
-                validated.shift_name_snapshot,
-                actor.id,
-                inspectorName,
-                validated.inspection_type_id,
-                validated.inspection_type_name_snapshot,
-                validated.working_area_id,
-                validated.working_area_name_snapshot,
-                validated.notes,
-            ]
-        );
+        const insertRes = hasExt
+            ? await db.query(
+                  `INSERT INTO inspection_batches (
+                      receipt_code, operation_id, request_hash, actor_user_id,
+                      plant, working_date, shift_id, shift_name_snapshot,
+                      inspector_user_id, inspector_name_snapshot,
+                      inspection_type_id, inspection_type_name_snapshot,
+                      working_area_id, working_area_name_snapshot,
+                      qgate_id, qgate_name_snapshot,
+                      source_type, notes, status
+                   ) VALUES (
+                      'INSP-' || $1 || '-' || lpad(nextval('inspection_receipt_seq')::text, 4, '0'),
+                      $2::uuid, $3, $4,
+                      $5, $6::date, $7, $8,
+                      $9, $10,
+                      $11, $12,
+                      $13, $14,
+                      $15, $16,
+                      'form', $17, 'active'
+                   )
+                   ON CONFLICT (actor_user_id, operation_id) DO NOTHING
+                   RETURNING id`,
+                  [
+                      datePrefix,
+                      operationId,
+                      requestHash,
+                      actor.id,
+                      validated.plant,
+                      validated.working_date,
+                      validated.shift_id,
+                      validated.shift_name_snapshot,
+                      actor.id,
+                      inspectorName,
+                      validated.inspection_type_id,
+                      validated.inspection_type_name_snapshot,
+                      validated.working_area_id,
+                      validated.working_area_name_snapshot,
+                      validated.qgate_id,
+                      validated.qgate_name_snapshot,
+                      validated.notes,
+                  ]
+              )
+            : await db.query(
+                  `INSERT INTO inspection_batches (
+                      receipt_code, operation_id, request_hash, actor_user_id,
+                      working_date, shift_id, shift_name_snapshot,
+                      inspector_user_id, inspector_name_snapshot,
+                      inspection_type_id, inspection_type_name_snapshot,
+                      working_area_id, working_area_name_snapshot,
+                      source_type, notes, status
+                   ) VALUES (
+                      'INSP-' || $1 || '-' || lpad(nextval('inspection_receipt_seq')::text, 4, '0'),
+                      $2::uuid, $3, $4,
+                      $5::date, $6, $7,
+                      $8, $9,
+                      $10, $11,
+                      $12, $13,
+                      'form', $14, 'active'
+                   )
+                   ON CONFLICT (actor_user_id, operation_id) DO NOTHING
+                   RETURNING id`,
+                  [
+                      datePrefix,
+                      operationId,
+                      requestHash,
+                      actor.id,
+                      validated.working_date,
+                      validated.shift_id,
+                      validated.shift_name_snapshot,
+                      actor.id,
+                      inspectorName,
+                      validated.inspection_type_id,
+                      validated.inspection_type_name_snapshot,
+                      validated.working_area_id,
+                      validated.working_area_name_snapshot,
+                      validated.notes,
+                  ]
+              );
 
         if (!insertRes.rowCount) {
             const existingRes = await db.query(
@@ -557,12 +1018,19 @@ export async function createInspectionBatch(
         }
 
         const batchId = insertRes.rows[0].id as number;
-        await insertValidatedLines(batchId, validated.lines, db);
+        await insertValidatedLines(batchId, validated, db, {
+            hasExt,
+            actorId: actor.id,
+            newPhotosByLine: validatedPhotos,
+            writtenPaths,
+            filesToDeleteAfterCommit,
+        });
         const afterSnap = await fetchBatchSnapshotForAudit(batchId, db);
-        await audit(db, actor.id, 'inspection.create', 'inspection_batch', batchId, null, afterSnap);
+        await audit(db, actor.id, 'inspection.create', 'inspection_batch', batchId, null, afterSnap, validated.plant);
 
         const detail = await loadBatchDetailInternal(batchId, actor, db, isSuper);
         await db.query('COMMIT');
+        await unlinkFilesQuietly(filesToDeleteAfterCommit);
         return { idempotent_replay: false, batch: detail };
     } catch (error) {
         try {
@@ -570,6 +1038,7 @@ export async function createInspectionBatch(
         } catch {
             // ignore rollback error after closed tx
         }
+        await unlinkFilesQuietly(writtenPaths);
         throw error;
     } finally {
         db.release();
@@ -610,9 +1079,20 @@ export async function listInspections(
     const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
     const canViewAll = isSuper || hasPermission(actor.permissions, 'inspection.view_all');
     const scope = await getActorScopeConstraint(actor, pool);
+    const hasExt = await hasSimplificationSchema(pool);
 
     const conditions: string[] = [];
     const params: unknown[] = [];
+
+    const plantFilter = normalizePlacementPlantFilter(query.plant);
+    if (plantFilter) {
+        params.push(plantFilter);
+        if (hasExt) {
+            conditions.push(`b.plant = $${params.length}`);
+        } else {
+            conditions.push(`EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${params.length})`);
+        }
+    }
 
     if (isSuper) {
         const requestedStatus = typeof query.status === 'string' ? query.status.trim() : '';
@@ -721,7 +1201,8 @@ export async function listInspections(
 
     const listParams = [...params, limit, offset];
     const rowsRes = await pool.query(
-        `SELECT b.id, b.receipt_code, to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+        `SELECT b.id, b.receipt_code, ${hasExt ? "b.plant, b.qgate_name_snapshot AS qgate_name," : "'KIIC'::text AS plant, ''::text AS qgate_name,"}
+                to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
                 b.shift_id, b.shift_name_snapshot AS shift_name,
                 b.inspector_user_id, b.inspector_name_snapshot AS inspector_name,
                 u.username AS inspector_username,
@@ -733,6 +1214,7 @@ export async function listInspections(
                 COALESCE(agg.total_ng, 0)::int AS total_ng,
                 COALESCE(agg.total_instant_repair, 0)::int AS total_instant_repair,
                 COALESCE(agg.part_summary, '') AS part_summary,
+                ${hasExt ? '(SELECT COUNT(*)::int FROM inspection_line_photos p WHERE p.batch_id = b.id)' : '0'} AS photo_count,
                 req.id AS pending_edit_request_id,
                 req.created_at AS pending_edit_requested_at
          FROM inspection_batches b
@@ -833,7 +1315,8 @@ export async function createEditRequest(
     actor: AccessUser,
     rawBatchId: unknown,
     rawBody: unknown,
-    pool: Pool = defaultPool
+    pool: Pool = defaultPool,
+    photosByLine?: Map<number, UploadedPhotoInput[]>
 ) {
     const batchId = parseStrictPositiveInt(rawBatchId);
     if (!batchId) fail(400, 'ID batch inspeksi tidak valid.');
@@ -847,6 +1330,8 @@ export async function createEditRequest(
         body.proposed_payload && typeof body.proposed_payload === 'object'
             ? body.proposed_payload
             : body;
+    const validatedPhotos = await prepareValidatedPhotos(photosByLine);
+    const stagedWrittenPaths: string[] = [];
 
     const db = await pool.connect();
     try {
@@ -912,7 +1397,27 @@ export async function createEditRequest(
 
         const validated = await validateAndResolveInspectionPayload(actor, rawProposed, db, {
             enforceAreaScope: true,
+            uploadedPhotoCountsByLine: countMapFromValidatedPhotos(validatedPhotos),
         });
+        const pendingDir = path.join(UPLOAD_DIR, 'inspection-photos', 'pending', String(batchId));
+        for (let idx = 0; idx < validated.lines.length; idx++) {
+            const files = validatedPhotos.get(idx) || [];
+            if (!files.length) continue;
+            await fs.promises.mkdir(pendingDir, { recursive: true });
+            for (const file of files) {
+                const filename = `${randomUUID()}.${file.ext}`;
+                const destAbs = path.join(pendingDir, filename);
+                stagedWrittenPaths.push(destAbs);
+                await fs.promises.writeFile(destAbs, file.buffer);
+                validated.lines[idx].staged_photos.push({
+                    staged_rel_path: path.relative(UPLOAD_DIR, destAbs),
+                    original_name: file.original_name,
+                    mime_type: file.mime_type,
+                    file_size: file.file_size,
+                });
+            }
+        }
+
         const beforeSnap = await fetchBatchSnapshotForAudit(batchId, db);
         const storedProposed = toNormalizedInputPayload(validated);
 
@@ -939,7 +1444,8 @@ export async function createEditRequest(
             'inspection_edit_request',
             reqRow.id,
             null,
-            { batch_id: batchId, receipt_code: batch.receipt_code, reason }
+            { batch_id: batchId, receipt_code: batch.receipt_code, reason },
+            validated.plant
         );
         await db.query('COMMIT');
         return { idempotent_replay: false, edit_request: reqRow };
@@ -949,6 +1455,7 @@ export async function createEditRequest(
         } catch {
             // ignore rollback error
         }
+        await unlinkFilesQuietly(stagedWrittenPaths);
         throw error;
     } finally {
         db.release();
@@ -969,12 +1476,23 @@ export async function listEditRequests(
     const canApprove = isSuper || hasPermission(actor.permissions, 'inspection.approve');
     const canViewAll = isSuper || canApprove || hasPermission(actor.permissions, 'inspection.view_all');
     const scope = await getActorScopeConstraint(actor, pool);
+    const hasExt = await hasSimplificationSchema(pool);
 
     const conditions: string[] = [];
     const params: unknown[] = [];
 
     if (!isSuper) {
         conditions.push("b.status = 'active'");
+    }
+
+    const plantFilter = normalizePlacementPlantFilter(query.plant);
+    if (plantFilter) {
+        params.push(plantFilter);
+        if (hasExt) {
+            conditions.push(`b.plant = $${params.length}`);
+        } else {
+            conditions.push(`EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${params.length})`);
+        }
     }
 
     if (!canViewAll) {
@@ -1012,6 +1530,7 @@ export async function listEditRequests(
     const listParams = [...params, limit, offset];
     const rowsRes = await pool.query(
         `SELECT r.id, r.batch_id, b.receipt_code,
+                ${hasExt ? 'b.plant AS batch_plant,' : "'KIIC'::text AS batch_plant,"}
                 to_char(b.working_date, 'YYYY-MM-DD') AS batch_working_date,
                 b.working_area_name_snapshot AS batch_working_area_name,
                 b.inspector_name_snapshot AS batch_inspector_name,
@@ -1060,6 +1579,8 @@ export async function approveEditRequest(
     if (!reqId) fail(400, 'ID pengajuan perubahan tidak valid.');
     const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
     const reviewNote = cleanText(body.review_note, 500);
+    const writtenPaths: string[] = [];
+    const filesToDeleteAfterCommit: string[] = [];
 
     const db = await pool.connect();
     try {
@@ -1105,7 +1626,11 @@ export async function approveEditRequest(
         });
 
         const beforeBatch = await fetchBatchSnapshotForAudit(batch.id, db);
-        await applyValidatedPayloadToBatch(batch.id, validated, db);
+        await applyValidatedPayloadToBatch(batch.id, validated, db, {
+            actorId: reqRow.requested_by || actor.id,
+            writtenPaths,
+            filesToDeleteAfterCommit,
+        });
         const afterBatch = await fetchBatchSnapshotForAudit(batch.id, db);
 
         await db.query(
@@ -1136,11 +1661,13 @@ export async function approveEditRequest(
                 reviewed_by: actor.id,
                 review_note: reviewNote || null,
                 batch: afterBatch,
-            }
+            },
+            validated.plant
         );
 
         const updatedDetail = await loadBatchDetailInternal(batch.id, actor, db, isSuper);
         await db.query('COMMIT');
+        await unlinkFilesQuietly(filesToDeleteAfterCommit);
         return { approved: true, request_id: reqId, batch: updatedDetail };
     } catch (error) {
         try {
@@ -1148,6 +1675,7 @@ export async function approveEditRequest(
         } catch {
             // ignore rollback error
         }
+        await unlinkFilesQuietly(writtenPaths);
         throw error;
     } finally {
         db.release();
@@ -1164,6 +1692,7 @@ export async function rejectEditRequest(
     if (!reqId) fail(400, 'ID pengajuan perubahan tidak valid.');
     const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
     const reviewNote = validateReason(body.review_note, 'review_note', 'Catatan penolakan', 5);
+    let stagedToClean: string[];
 
     const db = await pool.connect();
     try {
@@ -1199,6 +1728,8 @@ export async function rejectEditRequest(
             }
         }
 
+        stagedToClean = collectStagedPhotoPaths(reqRow.proposed_payload);
+
         await db.query(
             `UPDATE inspection_edit_requests
              SET status = 'rejected',
@@ -1217,9 +1748,11 @@ export async function rejectEditRequest(
             'inspection_edit_request',
             reqId,
             { batch_id: batch.id, status: 'pending', reason: reqRow.reason },
-            { batch_id: batch.id, status: 'rejected', review_note: reviewNote }
+            { batch_id: batch.id, status: 'rejected', review_note: reviewNote },
+            normalizePlacementPlantFilter(batch.plant) || null
         );
         await db.query('COMMIT');
+        await unlinkFilesQuietly(stagedToClean);
         return { rejected: true, request_id: reqId, batch_id: batch.id, review_note: reviewNote };
     } catch (error) {
         try {
@@ -1237,7 +1770,8 @@ export async function updateInspectionDirect(
     actor: AccessUser,
     rawBatchId: unknown,
     rawBody: unknown,
-    pool: Pool = defaultPool
+    pool: Pool = defaultPool,
+    photosByLine?: Map<number, UploadedPhotoInput[]>
 ) {
     const batchId = parseStrictPositiveInt(rawBatchId);
     if (!batchId) fail(400, 'ID batch inspeksi tidak valid.');
@@ -1246,6 +1780,9 @@ export async function updateInspectionDirect(
     }
     const body = rawBody as Record<string, unknown>;
     const editNote = cleanText(body.reason || body.notes, 500);
+    const validatedPhotos = await prepareValidatedPhotos(photosByLine);
+    const writtenPaths: string[] = [];
+    const filesToDeleteAfterCommit: string[] = [];
 
     const db = await pool.connect();
     try {
@@ -1272,20 +1809,30 @@ export async function updateInspectionDirect(
 
         const validated = await validateAndResolveInspectionPayload(actor, body, db, {
             enforceAreaScope: !isSuper,
+            uploadedPhotoCountsByLine: countMapFromValidatedPhotos(validatedPhotos),
         });
         const beforeBatch = await fetchBatchSnapshotForAudit(batchId, db);
-        await applyValidatedPayloadToBatch(batchId, validated, db);
+        await applyValidatedPayloadToBatch(batchId, validated, db, {
+            actorId: actor.id,
+            newPhotosByLine: validatedPhotos,
+            writtenPaths,
+            filesToDeleteAfterCommit,
+        });
 
-        await db.query(
+        const cancelledRes = await db.query(
             `UPDATE inspection_edit_requests
              SET status = 'cancelled',
                  reviewed_by = $1,
                  review_note = 'Dibatalkan otomatis karena data diubah langsung oleh Supervisor/Admin.',
                  reviewed_at = now(),
                  updated_at = now()
-             WHERE batch_id = $2 AND status = 'pending'`,
+             WHERE batch_id = $2 AND status = 'pending'
+             RETURNING proposed_payload`,
             [actor.id, batchId]
         );
+        for (const r of cancelledRes.rows) {
+            filesToDeleteAfterCommit.push(...collectStagedPhotoPaths(r.proposed_payload));
+        }
 
         const afterBatch = await fetchBatchSnapshotForAudit(batchId, db);
         await audit(
@@ -1295,11 +1842,13 @@ export async function updateInspectionDirect(
             'inspection_batch',
             batchId,
             beforeBatch,
-            { edit_note: editNote || null, batch: afterBatch }
+            { edit_note: editNote || null, batch: afterBatch },
+            validated.plant
         );
 
         const updatedDetail = await loadBatchDetailInternal(batchId, actor, db, isSuper);
         await db.query('COMMIT');
+        await unlinkFilesQuietly(filesToDeleteAfterCommit);
         return { updated: true, batch: updatedDetail };
     } catch (error) {
         try {
@@ -1307,6 +1856,7 @@ export async function updateInspectionDirect(
         } catch {
             // ignore rollback error
         }
+        await unlinkFilesQuietly(writtenPaths);
         throw error;
     } finally {
         db.release();
@@ -1323,6 +1873,7 @@ export async function softDeleteInspection(
     if (!batchId) fail(400, 'ID batch inspeksi tidak valid.');
     const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
     const reason = validateReason(body.reason, 'reason', 'Alasan penghapusan', 5);
+    const stagedToClean: string[] = [];
 
     const db = await pool.connect();
     try {
@@ -1359,16 +1910,20 @@ export async function softDeleteInspection(
             [reason, actor.id, batchId]
         );
 
-        await db.query(
+        const cancelledRes = await db.query(
             `UPDATE inspection_edit_requests
              SET status = 'cancelled',
                  reviewed_by = $1,
                  review_note = 'Dibatalkan otomatis karena batch inspeksi dihapus.',
                  reviewed_at = now(),
                  updated_at = now()
-             WHERE batch_id = $2 AND status = 'pending'`,
+             WHERE batch_id = $2 AND status = 'pending'
+             RETURNING proposed_payload`,
             [actor.id, batchId]
         );
+        for (const r of cancelledRes.rows) {
+            stagedToClean.push(...collectStagedPhotoPaths(r.proposed_payload));
+        }
 
         await audit(
             db,
@@ -1377,9 +1932,11 @@ export async function softDeleteInspection(
             'inspection_batch',
             batchId,
             beforeSnap,
-            { status: 'deleted', deleted_by: actor.id, delete_reason: reason }
+            { status: 'deleted', deleted_by: actor.id, delete_reason: reason },
+            normalizePlacementPlantFilter(batch.plant) || null
         );
         await db.query('COMMIT');
+        await unlinkFilesQuietly(stagedToClean);
         return { deleted: true, batch_id: batchId, delete_reason: reason };
     } catch (error) {
         try {
@@ -1443,7 +2000,8 @@ export async function restoreInspection(
             'inspection_batch',
             batchId,
             beforeSnap,
-            { restore_note: restoreNote || null, batch: afterSnap }
+            { restore_note: restoreNote || null, batch: afterSnap },
+            normalizePlacementPlantFilter(batch.plant) || null
         );
 
         const detail = await loadBatchDetailInternal(batchId, actor, db, isSuper);
@@ -1459,4 +2017,594 @@ export async function restoreInspection(
     } finally {
         db.release();
     }
+}
+
+export async function getSupervisorNotifications(
+    actor: AccessUser,
+    query: Record<string, unknown> = {},
+    pool: Pool = defaultPool
+) {
+    const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
+    const canApprove =
+        isSuper ||
+        hasPermission(actor.permissions, 'inspection.approve') ||
+        hasPermission(actor.permissions, 'inspection.edit_all');
+    if (!canApprove) {
+        return { enabled: false, pending_count: 0, items: [] };
+    }
+
+    const scope = await getActorScopeConstraint(actor, pool);
+    if (!scope.unrestricted && !scope.allowedAreaIds.length) {
+        return { enabled: true, pending_count: 0, items: [] };
+    }
+
+    const hasExt = await hasSimplificationSchema(pool);
+    const conditions: string[] = ["r.status = 'pending'", "b.status = 'active'"];
+    const params: unknown[] = [];
+
+    if (!scope.unrestricted) {
+        params.push(scope.allowedAreaIds);
+        conditions.push(`b.working_area_id = ANY($${params.length}::int[])`);
+    }
+    const plantFilter = normalizePlacementPlantFilter(query.plant);
+    if (plantFilter) {
+        params.push(plantFilter);
+        if (hasExt) {
+            conditions.push(`b.plant = $${params.length}`);
+        } else {
+            conditions.push(`EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${params.length})`);
+        }
+    }
+
+    const whereSql = `WHERE ${conditions.join(' AND ')}`;
+    const [countRes, itemsRes] = await Promise.all([
+        pool.query(
+            `SELECT COUNT(*)::int AS total
+             FROM inspection_edit_requests r
+             JOIN inspection_batches b ON b.id = r.batch_id
+             ${whereSql}`,
+            params
+        ),
+        pool.query(
+            `SELECT r.id, r.batch_id, b.receipt_code,
+                    ${hasExt ? 'b.plant,' : "'KIIC'::text AS plant,"}
+                    to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                    b.working_area_name_snapshot AS working_area_name,
+                    ru.name AS requester_name,
+                    r.reason,
+                    r.created_at
+             FROM inspection_edit_requests r
+             JOIN inspection_batches b ON b.id = r.batch_id
+             JOIN users ru ON ru.id = r.requested_by
+             ${whereSql}
+             ORDER BY r.created_at DESC, r.id DESC
+             LIMIT 10`,
+            params
+        ),
+    ]);
+
+    return {
+        enabled: true,
+        pending_count: countRes.rows[0]?.total || 0,
+        items: itemsRes.rows,
+    };
+}
+
+export async function getInspectionPhotoAccess(
+    rawPhotoId: unknown,
+    auth: { token?: string; expires?: string; actor?: AccessUser },
+    pool: Pool = defaultPool
+) {
+    const photoId = parseStrictPositiveInt(rawPhotoId);
+    if (!photoId) fail(400, 'ID foto tidak valid.');
+
+    const res = await pool.query(
+        `SELECT p.id, p.original_name, p.mime_type, p.storage_path,
+                b.inspector_user_id, b.working_area_id, b.status
+         FROM inspection_line_photos p
+         JOIN inspection_batches b ON b.id = p.batch_id
+         WHERE p.id = $1`,
+        [photoId]
+    );
+    if (!res.rowCount) fail(404, 'Foto inspeksi tidak ditemukan.');
+    const row = res.rows[0];
+
+    const tokenValid = verifyInspectionPhotoToken(photoId, auth.token, auth.expires);
+    if (!tokenValid) {
+        if (!auth.actor) fail(401, 'Otorisasi foto tidak valid atau kedaluwarsa.');
+        const isSuper = await isSystemSuperAdmin(auth.actor.role_id, pool);
+        if (row.status === 'deleted' && !isSuper) fail(404, 'Foto inspeksi tidak ditemukan.');
+        const canViewAll = isSuper || hasPermission(auth.actor.permissions, 'inspection.view_all');
+        const canViewOwn = canViewAll || hasPermission(auth.actor.permissions, 'inspection.view_own');
+        if (!canViewOwn) fail(403, 'Anda tidak memiliki izin melihat foto inspeksi.');
+        if (!canViewAll && row.inspector_user_id !== auth.actor.id) {
+            fail(403, 'Anda hanya dapat melihat foto milik Anda sendiri.');
+        }
+        if (!isSuper) {
+            const okArea = await actorCanAccessAreaId(auth.actor, row.working_area_id, pool);
+            if (!okArea) fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada foto ini.');
+        }
+    }
+
+    const filePath = resolveUploadSubpath(row.storage_path);
+    if (!filePath || !fs.existsSync(filePath)) {
+        fail(404, 'Berkas foto tidak ditemukan di penyimpanan server.');
+    }
+
+    return {
+        filePath,
+        mimeType: row.mime_type as string,
+        originalName: row.original_name as string,
+    };
+}
+
+function safeSpreadsheetText(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    const str = String(value);
+    if (/^[\t\r ]*[=+\-@]/.test(str)) return `'${str}`;
+    return str;
+}
+
+function escapeCsvCell(value: unknown): string {
+    const str = safeSpreadsheetText(value);
+    if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+}
+
+export interface InspectionExportBatchRow {
+    id: number;
+    receipt_code: string;
+    plant: string;
+    working_date: string;
+    shift_name: string;
+    working_area_name: string;
+    qgate_name: string;
+    inspector_name: string;
+    inspector_username: string | null;
+    status: string;
+    created_at: string;
+    line_count: number;
+    total_ok: number;
+    total_ng: number;
+    total_instant_repair: number;
+    total_checked: number;
+    part_summary: string;
+    photo_count: number;
+}
+
+export interface InspectionExportLineRow {
+    receipt_code: string;
+    plant: string;
+    working_date: string;
+    shift_name: string;
+    working_area_name: string;
+    qgate_name: string;
+    inspector_name: string;
+    status: string;
+    part_number: string;
+    part_name: string;
+    subpart_name: string;
+    method_name: string;
+    total_ok: number;
+    total_ng: number;
+    total_instant_repair: number;
+    defects_summary: string;
+    remarks: string;
+    created_at: string;
+}
+
+async function fetchInspectionExportRows(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    pool: Pool = defaultPool
+): Promise<{ batches: InspectionExportBatchRow[]; lines: InspectionExportLineRow[]; plantLabel: string }> {
+    const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
+    const canViewAll = isSuper || hasPermission(actor.permissions, 'inspection.view_all');
+    const scope = await getActorScopeConstraint(actor, pool);
+    const hasExt = await hasSimplificationSchema(pool);
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    const plantFilter = normalizePlacementPlantFilter(query.plant);
+    if (plantFilter) {
+        params.push(plantFilter);
+        if (hasExt) {
+            conditions.push(`b.plant = $${params.length}`);
+        } else {
+            conditions.push(
+                `EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${params.length})`
+            );
+        }
+    }
+
+    if (isSuper) {
+        const requestedStatus = typeof query.status === 'string' ? query.status.trim() : '';
+        if (requestedStatus === 'deleted') {
+            conditions.push("b.status = 'deleted'");
+        } else if (requestedStatus === 'all' || query.include_deleted === 'true') {
+            conditions.push("b.status IN ('active', 'deleted')");
+        } else {
+            conditions.push("b.status = 'active'");
+        }
+    } else {
+        conditions.push("b.status = 'active'");
+    }
+
+    if (!canViewAll) {
+        params.push(actor.id);
+        conditions.push(`b.inspector_user_id = $${params.length}`);
+    }
+
+    if (!scope.unrestricted) {
+        if (!scope.allowedAreaIds.length) {
+            conditions.push('1 = 0');
+        } else {
+            params.push(scope.allowedAreaIds);
+            conditions.push(`b.working_area_id = ANY($${params.length}::int[])`);
+        }
+    }
+
+    if (query.working_area_id) {
+        const areaId = parseStrictPositiveInt(query.working_area_id);
+        if (!areaId) fail(400, 'working_area_id tidak valid.');
+        if (!scope.unrestricted && !scope.allowedAreaIds.includes(areaId)) {
+            fail(403, 'Anda tidak memiliki izin akses untuk area kerja tersebut.');
+        }
+        params.push(areaId);
+        conditions.push(`b.working_area_id = $${params.length}`);
+    }
+
+    if (query.shift_id) {
+        const shiftId = parseStrictPositiveInt(query.shift_id);
+        if (!shiftId) fail(400, 'shift_id tidak valid.');
+        params.push(shiftId);
+        conditions.push(`b.shift_id = $${params.length}`);
+    }
+
+    if (query.from_date) {
+        const d = validateIsoDateString(query.from_date);
+        if (!d) fail(400, 'from_date harus berformat YYYY-MM-DD.');
+        params.push(d);
+        conditions.push(`b.working_date >= $${params.length}::date`);
+    }
+
+    if (query.to_date) {
+        const d = validateIsoDateString(query.to_date);
+        if (!d) fail(400, 'to_date harus berformat YYYY-MM-DD.');
+        params.push(d);
+        conditions.push(`b.working_date <= $${params.length}::date`);
+    }
+
+    const inspectorQ = cleanText(query.inspector_q, 100);
+    if (inspectorQ) {
+        params.push(`%${inspectorQ}%`);
+        conditions.push(
+            `(b.inspector_name_snapshot ILIKE $${params.length} OR COALESCE(u.username, '') ILIKE $${params.length})`
+        );
+    }
+
+    const partQ = cleanText(query.part_q, 120);
+    if (partQ) {
+        params.push(`%${partQ}%`);
+        conditions.push(
+            `(b.receipt_code ILIKE $${params.length} OR EXISTS (SELECT 1 FROM inspection_lines l WHERE l.batch_id = b.id AND (l.part_number ILIKE $${params.length} OR l.part_name ILIKE $${params.length} OR l.model ILIKE $${params.length})))`
+        );
+    }
+
+    if (query.has_ng === 'true') {
+        conditions.push('EXISTS (SELECT 1 FROM inspection_lines l WHERE l.batch_id = b.id AND l.total_ng > 0)');
+    } else if (query.has_ng === 'false') {
+        conditions.push('NOT EXISTS (SELECT 1 FROM inspection_lines l WHERE l.batch_id = b.id AND l.total_ng > 0)');
+    }
+
+    if (query.pending_approval === 'true') {
+        conditions.push(
+            "EXISTS (SELECT 1 FROM inspection_edit_requests r WHERE r.batch_id = b.id AND r.status = 'pending')"
+        );
+    }
+
+    const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const batchesRes = await pool.query(
+        `SELECT b.id, b.receipt_code,
+                ${hasExt ? "b.plant, b.qgate_name_snapshot AS qgate_name," : "'KIIC'::text AS plant, ''::text AS qgate_name,"}
+                to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                b.shift_name_snapshot AS shift_name,
+                b.working_area_name_snapshot AS working_area_name,
+                b.inspector_name_snapshot AS inspector_name,
+                u.username AS inspector_username,
+                b.status,
+                b.created_at,
+                COALESCE(agg.line_count, 0)::int AS line_count,
+                COALESCE(agg.total_ok, 0)::int AS total_ok,
+                COALESCE(agg.total_ng, 0)::int AS total_ng,
+                COALESCE(agg.total_instant_repair, 0)::int AS total_instant_repair,
+                COALESCE(agg.part_summary, '') AS part_summary,
+                ${hasExt ? '(SELECT COUNT(*)::int FROM inspection_line_photos p WHERE p.batch_id = b.id)' : '0'} AS photo_count
+         FROM inspection_batches b
+         LEFT JOIN users u ON u.id = b.inspector_user_id
+         LEFT JOIN LATERAL (
+            SELECT COUNT(*)::int AS line_count,
+                   COALESCE(SUM(l.total_ok), 0)::int AS total_ok,
+                   COALESCE(SUM(l.total_ng), 0)::int AS total_ng,
+                   COALESCE(SUM(l.total_instant_repair), 0)::int AS total_instant_repair,
+                   string_agg(l.part_number, ', ' ORDER BY l.line_order ASC) AS part_summary
+            FROM inspection_lines l
+            WHERE l.batch_id = b.id
+         ) agg ON true
+         ${whereSql}
+         ORDER BY b.working_date DESC, b.created_at DESC, b.id DESC
+         LIMIT 5000`,
+        params
+    );
+
+    const batches: InspectionExportBatchRow[] = batchesRes.rows.map((r) => ({
+        id: r.id,
+        receipt_code: r.receipt_code,
+        plant: r.plant || 'KIIC',
+        working_date: r.working_date,
+        shift_name: r.shift_name,
+        working_area_name: r.working_area_name,
+        qgate_name: r.qgate_name || '-',
+        inspector_name: r.inspector_name,
+        inspector_username: r.inspector_username || null,
+        status: r.status,
+        created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        line_count: Number(r.line_count || 0),
+        total_ok: Number(r.total_ok || 0),
+        total_ng: Number(r.total_ng || 0),
+        total_instant_repair: Number(r.total_instant_repair || 0),
+        total_checked: Number(r.total_ok || 0) + Number(r.total_ng || 0),
+        part_summary: r.part_summary || '',
+        photo_count: Number(r.photo_count || 0),
+    }));
+
+    const batchIds = batches.map((b) => b.id);
+    let lines: InspectionExportLineRow[] = [];
+    if (batchIds.length > 0) {
+        const linesRes = await pool.query(
+            `SELECT b.receipt_code,
+                    ${hasExt ? "b.plant, b.qgate_name_snapshot AS qgate_name," : "'KIIC'::text AS plant, ''::text AS qgate_name,"}
+                    to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                    b.shift_name_snapshot AS shift_name,
+                    b.working_area_name_snapshot AS working_area_name,
+                    b.inspector_name_snapshot AS inspector_name,
+                    b.status,
+                    b.created_at,
+                    l.part_number,
+                    l.part_name,
+                    ${hasExt ? "COALESCE(l.subpart_name_snapshot, '') AS subpart_name," : "''::text AS subpart_name,"}
+                    l.method_name_snapshot AS method_name,
+                    l.total_ok,
+                    l.total_ng,
+                    l.total_instant_repair,
+                    l.remarks,
+                    COALESCE(def.defects_summary, '') AS defects_summary
+             FROM inspection_lines l
+             JOIN inspection_batches b ON b.id = l.batch_id
+             LEFT JOIN LATERAL (
+                SELECT string_agg(
+                    d.ng_type_name_snapshot || ' (' || d.ng_qty ||
+                    CASE WHEN d.repair_ok_qty > 0 THEN ', Repair ' || d.repair_ok_qty ELSE '' END || ')',
+                    '; ' ORDER BY d.id ASC
+                ) AS defects_summary
+                FROM inspection_line_defects d
+                WHERE d.line_id = l.id
+             ) def ON true
+             WHERE l.batch_id = ANY($1::int[])
+             ORDER BY b.working_date DESC, b.created_at DESC, b.id DESC, l.line_order ASC, l.id ASC
+             LIMIT 10000`,
+            [batchIds]
+        );
+        lines = linesRes.rows.map((r) => ({
+            receipt_code: r.receipt_code,
+            plant: r.plant || 'KIIC',
+            working_date: r.working_date,
+            shift_name: r.shift_name,
+            working_area_name: r.working_area_name,
+            qgate_name: r.qgate_name || '-',
+            inspector_name: r.inspector_name,
+            status: r.status,
+            part_number: r.part_number,
+            part_name: r.part_name,
+            subpart_name: r.subpart_name || '-',
+            method_name: r.method_name,
+            total_ok: Number(r.total_ok || 0),
+            total_ng: Number(r.total_ng || 0),
+            total_instant_repair: Number(r.total_instant_repair || 0),
+            defects_summary: r.defects_summary || '-',
+            remarks: r.remarks || '',
+            created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        }));
+    }
+
+    return { batches, lines, plantLabel: plantFilter || 'ALL' };
+}
+
+export async function exportInspectionsJson(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    pool: Pool = defaultPool
+) {
+    return fetchInspectionExportRows(actor, query, pool);
+}
+
+export async function exportInspectionsCsv(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    pool: Pool = defaultPool
+): Promise<{ csv: string; plantLabel: string }> {
+    const { lines, plantLabel } = await fetchInspectionExportRows(actor, query, pool);
+    const headers = [
+        'No',
+        'Kode Struk',
+        'Tanggal Kerja',
+        'Plant',
+        'Shift',
+        'Area Kerja',
+        'QGate',
+        'Inspector',
+        'Part Number',
+        'Nama Part',
+        'Subpart',
+        'Cara Cek',
+        'Total OK',
+        'Total NG',
+        'Instant Repair',
+        'Rincian NG',
+        'Keterangan',
+        'Status',
+        'Waktu Input',
+    ];
+    const rows = [headers.map(escapeCsvCell).join(',')];
+    lines.forEach((l, idx) => {
+        rows.push(
+            [
+                idx + 1,
+                l.receipt_code,
+                l.working_date,
+                l.plant,
+                l.shift_name,
+                l.working_area_name,
+                l.qgate_name,
+                l.inspector_name,
+                l.part_number,
+                l.part_name,
+                l.subpart_name,
+                l.method_name,
+                l.total_ok,
+                l.total_ng,
+                l.total_instant_repair,
+                l.defects_summary,
+                l.remarks,
+                l.status,
+                l.created_at,
+            ]
+                .map(escapeCsvCell)
+                .join(',')
+        );
+    });
+    return { csv: '\uFEFF' + rows.join('\r\n'), plantLabel };
+}
+
+export async function exportInspectionsExcel(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    pool: Pool = defaultPool
+): Promise<{ workbook: ExcelJS.Workbook; plantLabel: string }> {
+    const { batches, lines, plantLabel } = await fetchInspectionExportRows(actor, query, pool);
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'System-QGate';
+    workbook.created = new Date();
+
+    const styleHeader = (sheet: ExcelJS.Worksheet, headers: string[], widths: number[]) => {
+        const row = sheet.addRow(headers);
+        row.height = 24;
+        row.eachCell((cell) => {
+            cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        });
+        sheet.columns = widths.map((width) => ({ width }));
+        sheet.views = [{ state: 'frozen', ySplit: 1 }];
+    };
+
+    const wsBatch = workbook.addWorksheet('Riwayat Batch');
+    styleHeader(
+        wsBatch,
+        [
+            'No',
+            'Kode Struk',
+            'Tanggal Kerja',
+            'Plant',
+            'Shift',
+            'Area Kerja',
+            'QGate',
+            'Inspector',
+            'Jml Part',
+            'Total OK',
+            'Total NG',
+            'Instant Repair',
+            'Total Cek',
+            'Ringkasan Part',
+            'Foto',
+            'Status',
+            'Waktu Input',
+        ],
+        [6, 20, 14, 12, 16, 26, 14, 22, 10, 11, 11, 14, 11, 34, 8, 10, 22]
+    );
+    batches.forEach((b, idx) => {
+        wsBatch.addRow([
+            idx + 1,
+            safeSpreadsheetText(b.receipt_code),
+            safeSpreadsheetText(b.working_date),
+            safeSpreadsheetText(b.plant),
+            safeSpreadsheetText(b.shift_name),
+            safeSpreadsheetText(b.working_area_name),
+            safeSpreadsheetText(b.qgate_name),
+            safeSpreadsheetText(b.inspector_name),
+            b.line_count,
+            b.total_ok,
+            b.total_ng,
+            b.total_instant_repair,
+            b.total_checked,
+            safeSpreadsheetText(b.part_summary),
+            b.photo_count,
+            safeSpreadsheetText(b.status),
+            safeSpreadsheetText(b.created_at),
+        ]);
+    });
+
+    const wsLines = workbook.addWorksheet('Detail Part & NG');
+    styleHeader(
+        wsLines,
+        [
+            'No',
+            'Kode Struk',
+            'Tanggal Kerja',
+            'Plant',
+            'Shift',
+            'Area Kerja',
+            'QGate',
+            'Inspector',
+            'Part Number',
+            'Nama Part',
+            'Subpart',
+            'Cara Cek',
+            'Total OK',
+            'Total NG',
+            'Instant Repair',
+            'Rincian NG',
+            'Keterangan',
+            'Status',
+        ],
+        [6, 20, 14, 12, 16, 24, 14, 22, 20, 28, 18, 16, 11, 11, 14, 34, 24, 10]
+    );
+    lines.forEach((l, idx) => {
+        wsLines.addRow([
+            idx + 1,
+            safeSpreadsheetText(l.receipt_code),
+            safeSpreadsheetText(l.working_date),
+            safeSpreadsheetText(l.plant),
+            safeSpreadsheetText(l.shift_name),
+            safeSpreadsheetText(l.working_area_name),
+            safeSpreadsheetText(l.qgate_name),
+            safeSpreadsheetText(l.inspector_name),
+            safeSpreadsheetText(l.part_number),
+            safeSpreadsheetText(l.part_name),
+            safeSpreadsheetText(l.subpart_name),
+            safeSpreadsheetText(l.method_name),
+            l.total_ok,
+            l.total_ng,
+            l.total_instant_repair,
+            safeSpreadsheetText(l.defects_summary),
+            safeSpreadsheetText(l.remarks),
+            safeSpreadsheetText(l.status),
+        ]);
+    });
+
+    return { workbook, plantLabel };
 }

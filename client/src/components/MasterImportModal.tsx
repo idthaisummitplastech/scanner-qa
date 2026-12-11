@@ -54,11 +54,13 @@ const buttonClass =
 
 export const MasterImportModal: React.FC<{
     defaultTarget?: MasterTarget;
+    plant?: 'KIIC' | 'GIIC';
     onClose: () => void;
     onImported: (target: MasterTarget) => void;
-}> = ({ defaultTarget = 'parts', onClose, onImported }) => {
+}> = ({ defaultTarget = 'parts', plant: forcedPlant, onClose, onImported }) => {
     const { user } = useAuth();
-    const storageKey = `qgate_master_import_op:${user?.id || 0}`;
+    const [plant, setPlant] = useState<'KIIC' | 'GIIC'>(forcedPlant || (user?.plant === 'GIIC' ? 'GIIC' : 'KIIC'));
+    const storageKey = `qgate_master_import_op:${user?.id || 0}:${plant}`;
     const [target, setTarget] = useState<MasterTarget>(defaultTarget);
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<PreviewResponse | null>(null);
@@ -164,7 +166,7 @@ export const MasterImportModal: React.FC<{
         try {
             const formData = new FormData();
             formData.append('file', file);
-            const data = await apiRequest<PreviewResponse>(`/master/import/preview?target=${target}`, {
+            const data = await apiRequest<PreviewResponse>(`/master/import/preview?target=${target}&plant=${plant}`, {
                 method: 'POST',
                 body: formData,
             });
@@ -195,6 +197,7 @@ export const MasterImportModal: React.FC<{
                     selected_rows: selected,
                     operation_id: id,
                     filename: file?.name,
+                    plant,
                 });
             }
             setOperation(id);
@@ -245,10 +248,10 @@ export const MasterImportModal: React.FC<{
                         <FileSpreadsheet className="text-teal-400" />
                         <div>
                             <h2 id="master-import-title" className="font-bold text-white text-lg">
-                                Impor Data Master dari Excel
+                                Impor Data Master {plant} dari Excel
                             </h2>
                             <p className="text-xs text-slate-400 mt-1">
-                                Unduh template atau unggah sheet DATABASE &rarr; Pratinjau &rarr; Impor aman
+                                Plant aktif: <strong className="text-teal-300">{plant}</strong> &middot; Part yang diimpor otomatis menyiapkan folder video di <span className="font-mono">/videos</span>
                             </p>
                         </div>
                     </div>
@@ -282,29 +285,48 @@ export const MasterImportModal: React.FC<{
 
                     {!result && (
                         <>
-                            <div className="flex flex-wrap gap-2">
-                                {([
-                                    ['parts', 'Master Part (DATABASE)'],
-                                    ['ng_types', 'Master Jenis NG'],
-                                ] as const).map(([key, label]) => (
-                                    <button
-                                        key={key}
-                                        type="button"
-                                        disabled={busy || Boolean(preview)}
-                                        onClick={() => {
-                                            setTarget(key);
-                                            setFile(null);
-                                            setError('');
-                                        }}
-                                        className={`px-4 py-2 rounded-xl text-sm font-semibold border transition ${
-                                            target === key
-                                                ? 'bg-teal-600 text-white border-teal-500'
-                                                : 'border-slate-700 text-slate-300 hover:border-teal-500'
-                                        }`}
-                                    >
-                                        {label}
-                                    </button>
-                                ))}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap gap-2">
+                                    {([
+                                        ['parts', 'Master Part (DATABASE)'],
+                                        ['ng_types', 'Master Jenis NG'],
+                                    ] as const).map(([key, label]) => (
+                                        <button
+                                            key={key}
+                                            type="button"
+                                            disabled={busy || Boolean(preview)}
+                                            onClick={() => {
+                                                setTarget(key);
+                                                setFile(null);
+                                                setError('');
+                                            }}
+                                            className={`px-4 py-2 rounded-xl text-sm font-semibold border transition ${
+                                                target === key
+                                                    ? 'bg-teal-600 text-white border-teal-500'
+                                                    : 'border-slate-700 text-slate-300 hover:border-teal-500'
+                                            }`}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                                {!forcedPlant && (
+                                    <div className="inline-flex rounded-xl border border-slate-700 overflow-hidden text-xs font-semibold">
+                                        {(['KIIC', 'GIIC'] as const).map((p) => (
+                                            <button
+                                                key={p}
+                                                type="button"
+                                                disabled={busy || Boolean(preview)}
+                                                onClick={() => setPlant(p)}
+                                                className={`px-3 py-1.5 transition ${
+                                                    plant === p ? 'bg-teal-600 text-white' : 'bg-slate-900 text-slate-300 hover:text-white'
+                                                }`}
+                                            >
+                                                {p}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
 
                             <div className="rounded-xl bg-slate-900 border border-slate-800 p-4 flex flex-wrap gap-4 justify-between items-center">

@@ -63,6 +63,7 @@ interface PreviewSample {
 
 interface ImportJob {
     id: number;
+    plant?: 'KIIC' | 'GIIC';
     operation_id?: string;
     status: 'preview' | 'committed' | 'discarded';
     file_name: string;
@@ -113,9 +114,18 @@ const ANOMALY_LABELS: Record<string, string> = {
     UNKNOWN_NG_TYPE: 'Jenis NG belum ada di Master',
 };
 
-export const ExcelImportPage: React.FC = () => {
+export const ExcelImportPage: React.FC<{ forcedPlant?: 'KIIC' | 'GIIC' }> = ({ forcedPlant }) => {
+    const [plant, setPlant] = useState<'KIIC' | 'GIIC'>(forcedPlant || 'KIIC');
     const [tab, setTab] = useState<'import' | 'jobs' | 'inspectors'>('import');
     const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+    useEffect(() => {
+        if (forcedPlant) {
+            setPlant(forcedPlant);
+            setPreviewJob(null);
+            setCommittedJob(null);
+        }
+    }, [forcedPlant]);
 
     // Import tab state
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -150,7 +160,7 @@ export const ExcelImportPage: React.FC = () => {
     const fetchJobs = useCallback(async () => {
         setLoadingJobs(true);
         try {
-            const res = await apiRequest<{ items: ImportJob[] }>('/imports/jobs?limit=25');
+            const res = await apiRequest<{ items: ImportJob[] }>(`/imports/jobs?limit=25&plant=${plant}`);
             setJobs(res.items || []);
         } catch (err) {
             setBanner({
@@ -160,7 +170,7 @@ export const ExcelImportPage: React.FC = () => {
         } finally {
             setLoadingJobs(false);
         }
-    }, []);
+    }, [plant]);
 
     const fetchAliases = useCallback(async () => {
         setLoadingAliases(true);
@@ -214,6 +224,7 @@ export const ExcelImportPage: React.FC = () => {
         try {
             const fd = new FormData();
             fd.append('file', selectedFile);
+            fd.append('plant', plant);
             if (sourceFormat) fd.append('source_format', sourceFormat);
             if (sheetName.trim()) fd.append('sheet_name', sheetName.trim());
             fd.append('operation_id', generateUuid());
@@ -302,17 +313,40 @@ export const ExcelImportPage: React.FC = () => {
 
     return (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-            <div>
-                <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
-                    <FileSpreadsheet className="w-4 h-4" />
-                    Migrasi & Rekonsiliasi Data Lama
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                    <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+                        <FileSpreadsheet className="w-4 h-4" />
+                        Migrasi & Rekonsiliasi Data Lama &middot; Plant {plant}
+                    </div>
+                    <h1 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
+                        Import Excel {forcedPlant ? forcedPlant : `(${plant})`} & Pemetaan Inspector
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                        Impor data historis Record IRQ (01. Internal and Supplier) maupun Form Responses (Form Responses 1..4) untuk Plant {plant} dengan laporan rekonsiliasi angka sumber vs sistem.
+                    </p>
                 </div>
-                <h1 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
-                    Import Riwayat Excel & Pemetaan Inspector
-                </h1>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                    Impor data historis Record IRQ (`01. Internal and Supplier`) maupun Form Responses (`Form Responses 1..4`) secara terkendali dengan laporan rekonsiliasi angka sumber vs sistem.
-                </p>
+                {!forcedPlant && (
+                    <div className="inline-flex rounded-xl border border-slate-300 dark:border-slate-700 overflow-hidden text-xs font-semibold shrink-0">
+                        {(['KIIC', 'GIIC'] as const).map((p) => (
+                            <button
+                                key={p}
+                                type="button"
+                                onClick={() => {
+                                    setPlant(p);
+                                    setPreviewJob(null);
+                                }}
+                                className={`px-4 py-2 transition ${
+                                    plant === p
+                                        ? 'bg-teal-600 text-white'
+                                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                            >
+                                Plant {p}
+                            </button>
+                        ))}
+                    </div>
+                )}
             </div>
 
             {banner && (

@@ -8,11 +8,11 @@ import { pool, UPLOAD_DIR } from '../db';
 import { requireAdmin } from '../middleware/auth';
 import { generateSignedStreamUrl, verifyStreamToken } from '../utils/signedUrl';
 import { JWT_SECRET } from '../config';
+import { sanitizeFolderName, WINDOWS_RESERVED_NAMES } from '../utils/barcodeFolder';
+
+export { sanitizeFolderName };
 
 const router = Router();
-
-// Windows reserved device names blacklist (case-insensitive)
-const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
 
 const ALLOWED_VIDEO_MIMES = [
   'video/mp4',
@@ -32,15 +32,6 @@ const ALLOWED_IMAGE_MIMES = [
 ];
 const ALLOWED_VIDEO_EXTS = ['.mp4', '.webm', '.ogg', '.mov', '.mkv', '.avi'];
 const ALLOWED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
-
-// Sanitizer for barcode string to ensure safe directory name (prevent path traversal)
-export function sanitizeFolderName(barcode: string): string {
-  return barcode
-    .replace(/\.\.+/g, '_')
-    .replace(/^\.+|\.+$/g, '')
-    .replace(/[^a-zA-Z0-9_.-]/g, '_')
-    .trim();
-}
 
 // Multer storage engine configured dynamically per barcode folder
 const storage = multer.diskStorage({

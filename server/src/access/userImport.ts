@@ -6,6 +6,7 @@ import type { PoolClient } from 'pg';
 import { pool } from '../db';
 import { JWT_SECRET } from '../config';
 import type { AccessUser } from './repository';
+import { hasPermission } from './catalog';
 import { AccessError, audit, fail, mutation } from './administration';
 import { insertUser, normalizeUser, UserInput, validateUser } from './userPolicy';
 import { validateXlsxArchive } from './xlsxArchive';
@@ -13,6 +14,43 @@ export const templateVersion = 'qgate-users-v3';
 export const importHeaders = ['Username', 'Email', 'Name', 'Role', 'Employee ID', 'Assigned PC Line', 'Plant'];
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export async function activeRoles(db: Pick<PoolClient, 'query'> = pool) { return (await db.query('SELECT id,name,workstation_bound,requires_employee_id FROM roles WHERE is_active ORDER BY lower(name),id')).rows; }
+export async function activeRolesForActor(actor: AccessUser, db: Pick<PoolClient, 'query'> = pool) {
+    const [rolesRes, actorScopesRes] = await Promise.all([
+        db.query(
+            `SELECT r.id, r.name, r.workstation_bound, r.requires_employee_id,
+                    ARRAY(SELECT p.key FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = r.id) AS permissions,
+                    ARRAY(SELECT ras.area_reference FROM role_area_scopes ras WHERE ras.role_id = r.id) AS area_scopes
+             FROM roles r
+             WHERE r.is_active
+             ORDER BY lower(r.name), r.id`
+        ),
+        db.query('SELECT area_reference FROM role_area_scopes WHERE role_id = $1', [actor.role_id]),
+    ]);
+    const ownScopes: string[] = actorScopesRes.rows.map((r: { area_reference: string }) => r.area_reference);
+    return (
+        rolesRes.rows as Array<{
+            id: number;
+            name: string;
+            workstation_bound: boolean;
+            requires_employee_id: boolean;
+            permissions: string[];
+            area_scopes: string[];
+        }>
+    ).map((role) => {
+        const permOk = !(role.permissions || []).some((p) => !hasPermission(actor.permissions, p));
+        const scopeOk =
+            !ownScopes.length ||
+            (Boolean(role.area_scopes?.length) &&
+                role.area_scopes.every((a) => ownScopes.includes(a)));
+        return {
+            id: role.id,
+            name: role.name,
+            workstation_bound: role.workstation_bound,
+            requires_employee_id: role.requires_employee_id,
+            assignable: permOk && scopeOk,
+        };
+    });
+}
 export async function userTemplate() {
     const roles = await activeRoles();
     if(!roles.length)
@@ -33,7 +71,7 @@ export async function userTemplate() {
     }
     const instructions = workbook.addWorksheet('Petunjuk');
     instructions.getColumn(1).width = 110;
-    for(const line of ['Isi sheet Users, mulai baris 2. Maksimal 2.000 user; hanya .xlsx maksimal 5 MB.', 'Username dan Name wajib. Role wajib dipilih dari dropdown aktif. Plant: KIIC atau GIIC (default KIIC).', 'Employee ID dan workstation aktif wajib hanya jika kebijakan role mensyaratkan. Email opsional, harus valid dan unik.', 'Jangan menulis password atau formula. Password sementara acak tampil sekali setelah impor dan wajib diganti saat login pertama.', 'Unggah untuk pratinjau tanpa menyimpan, pilih baris siap, lalu impor. Unduh ulang template jika role berubah.'])
+    for(const line of ['Isi sheet Users, mulai baris 2. Maksimal 2.000 user; hanya .xlsx maksimal 5 MB.', 'Username dan Name wajib. Role wajib dipilih dari dropdown aktif. Plant: KIIC, GIIC, atau CUSTOMER (default KIIC).', 'Employee ID dan workstation aktif wajib hanya jika kebijakan role mensyaratkan. Email opsional, harus valid dan unik.', 'Jangan menulis password atau formula. Password sementara acak tampil sekali setelah impor dan wajib diganti saat login pertama.', 'Unggah untuk pratinjau tanpa menyimpan, pilih baris siap, lalu impor. Unduh ulang template jika role berubah.'])
         instructions.addRow([line]);
     const meta = workbook.addWorksheet('_Metadata', { state: 'veryHidden' });
     meta.addRow(['version', templateVersion]);

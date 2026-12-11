@@ -4,6 +4,7 @@ import { errorResponse } from '../access/administration';
 import {
     getIrqOptionsForActor,
     resolveBarcodeForActor,
+    resolveWorkingAreaBarcodeForActor,
     searchPartsForActor,
 } from '../irq/masters';
 
@@ -26,7 +27,16 @@ const respondError = (res: Response, e: unknown) => {
 
 router.get('/options', async (req, res) => {
     try {
-        res.json({ success: true, ...(await getIrqOptionsForActor(req.user!)) });
+        res.json({ success: true, ...(await getIrqOptionsForActor(req.user!, req.query)) });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.get('/areas/resolve-barcode', async (req, res) => {
+    try {
+        const result = await resolveWorkingAreaBarcodeForActor(req.user!, req.query);
+        res.json({ success: true, ...result });
     } catch (e) {
         respondError(res, e);
     }

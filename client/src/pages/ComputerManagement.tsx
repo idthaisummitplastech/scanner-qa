@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { apiRequest } from '../utils/api';
 import { Computer } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { detectAutoPlantFromGps, PlantCode } from '../utils/plantLocation';
 import { 
   Monitor, 
   Plus, 
@@ -19,11 +21,19 @@ import {
   Wifi
 } from 'lucide-react';
 
-export const ComputerManagement: React.FC = () => {
+interface ComputerManagementProps {
+  forcedPlant?: PlantCode;
+}
+
+export const ComputerManagement: React.FC<ComputerManagementProps> = ({ forcedPlant }) => {
+  const { user } = useAuth();
   const { computerCode: activeStationCode, setStation, detectStationByIp } = useStation();
   const [computers, setComputers] = useState<Computer[]>([]);
   const [currentClientIp, setCurrentClientIp] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
+  const [plantFilter, setPlantFilter] = useState<'ALL' | PlantCode>(forcedPlant || 'ALL');
+  const [gpsPlant, setGpsPlant] = useState<PlantCode>(forcedPlant || 'KIIC');
+  const [gpsNote, setGpsNote] = useState<string>('');
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -47,10 +57,12 @@ export const ComputerManagement: React.FC = () => {
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
+  const [plant, setPlant] = useState<PlantCode>(forcedPlant || 'KIIC');
   const [ipAddress, setIpAddress] = useState('');
 
   const [editName, setEditName] = useState('');
   const [editLocation, setEditLocation] = useState('');
+  const [editPlant, setEditPlant] = useState<PlantCode>('KIIC');
   const [editIpAddress, setEditIpAddress] = useState('');
   const [editActive, setEditActive] = useState(true);
 
@@ -58,14 +70,36 @@ export const ComputerManagement: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  useEffect(() => {
+    if (forcedPlant) {
+      setPlantFilter(forcedPlant);
+      setGpsPlant(forcedPlant);
+      setPlant(forcedPlant);
+      setGpsNote(`Plant ${forcedPlant} (${forcedPlant === 'KIIC' ? 'Karawang' : 'Cikarang'})`);
+      return;
+    }
+    let alive = true;
+    void detectAutoPlantFromGps(user?.plant).then((res) => {
+      if (!alive) return;
+      setGpsPlant(res.plant);
+      setPlant(res.plant);
+      setPlantFilter(res.plant);
+      setGpsNote(res.message);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [forcedPlant, user?.plant]);
+
   const fetchComputers = async () => {
     setIsLoading(true);
     try {
+      const qs = plantFilter !== 'ALL' ? `?plant=${plantFilter}` : '';
       const res = await apiRequest<{ 
         success: boolean; 
         current_client_ip?: string;
         computers: Computer[] 
-      }>('/computers');
+      }>(`/computers${qs}`);
       if (res.success) {
         setComputers(res.computers);
         if (res.current_client_ip) {
@@ -81,7 +115,7 @@ export const ComputerManagement: React.FC = () => {
 
   useEffect(() => {
     fetchComputers();
-  }, []);
+  }, [plantFilter]);
 
   const handleAddComputer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,6 +129,7 @@ export const ComputerManagement: React.FC = () => {
           computer_code: code.trim().toUpperCase(),
           name: name.trim(),
           location: location.trim(),
+          plant: forcedPlant || plant,
           ip_address: ipAddress.trim() || null,
         }),
       });
@@ -105,6 +140,7 @@ export const ComputerManagement: React.FC = () => {
         setCode('');
         setName('');
         setLocation('');
+        setPlant(forcedPlant || gpsPlant);
         setIpAddress('');
         await fetchComputers();
         await detectStationByIp();
@@ -126,6 +162,7 @@ export const ComputerManagement: React.FC = () => {
           body: JSON.stringify({
             name: editName.trim(),
             location: editLocation.trim(),
+            plant: editPlant,
             ip_address: editIpAddress.trim() || null,
             is_active: editActive,
           }),
@@ -174,15 +211,15 @@ export const ComputerManagement: React.FC = () => {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="px-3.5 sm:px-6 py-4 sm:py-6 space-y-5 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-black text-white tracking-tight">
-            Workstation Management & IP Locking
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Manajemen Workstation{forcedPlant ? ` · ${forcedPlant}` : ''}
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Primary Key identifier and automatic IP address binding. When a client IP is registered, the workstation automatically locks so operators on the line cannot change it.
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Kelola workstation line, pemisahan area ({gpsNote || 'KIIC/GIIC'}), dan penguncian alamat IP otomatis.
           </p>
         </div>
 
@@ -190,12 +227,13 @@ export const ComputerManagement: React.FC = () => {
           onClick={() => {
             setErrorMsg('');
             setSuccessMsg('');
+            setPlant(forcedPlant || gpsPlant);
             setIsAddModalOpen(true);
           }}
-          className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-teal-900/40"
+          className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 shrink-0"
         >
           <Plus className="w-4 h-4" />
-          <span>Add Workstation</span>
+          <span>Tambah Workstation</span>
         </button>
       </div>
 
@@ -238,7 +276,7 @@ export const ComputerManagement: React.FC = () => {
 
       {/* Computers Table */}
       <div className="p-5 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-4 shadow-xl">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Monitor className="w-4 h-4 text-teal-400" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
@@ -246,12 +284,34 @@ export const ComputerManagement: React.FC = () => {
             </h2>
           </div>
 
-          <button
-            onClick={fetchComputers}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-2">
+            {!forcedPlant && (
+              <div className="inline-flex rounded-xl border border-slate-700 overflow-hidden text-xs font-bold">
+                {(['ALL', 'KIIC', 'GIIC'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPlantFilter(p)}
+                    className={`px-3 py-1 transition ${
+                      plantFilter === p
+                        ? p === 'GIIC'
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-teal-600 text-white'
+                        : 'bg-slate-900 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {p === 'ALL' ? 'Semua' : p}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={fetchComputers}
+              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -259,6 +319,7 @@ export const ComputerManagement: React.FC = () => {
             <thead>
               <tr className="border-b border-slate-800 text-slate-400 uppercase font-semibold">
                 <th className="pb-3 pl-2">Station Code (PK)</th>
+                <th className="pb-3">Plant</th>
                 <th className="pb-3">Station Name</th>
                 <th className="pb-3">Bound IP Address (Auto-Lock)</th>
                 <th className="pb-3">Location / Line</th>
@@ -285,6 +346,17 @@ export const ComputerManagement: React.FC = () => {
                           </span>
                         )}
                       </div>
+                    </td>
+                    <td className="py-3.5">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          (c.plant || 'KIIC') === 'GIIC'
+                            ? 'bg-purple-950/70 text-purple-300 border-purple-700'
+                            : 'bg-teal-950/70 text-teal-300 border-teal-700'
+                        }`}
+                      >
+                        {c.plant || 'KIIC'}
+                      </span>
                     </td>
                     <td className="py-3.5 text-white font-bold">
                       {c.name}
@@ -352,6 +424,7 @@ export const ComputerManagement: React.FC = () => {
                             setSelectedComp(c);
                             setEditName(c.name);
                             setEditLocation(c.location || '');
+                            setEditPlant(c.plant === 'GIIC' ? 'GIIC' : 'KIIC');
                             setEditIpAddress(c.ip_address || '');
                             setEditActive(c.is_active);
                             setIsEditModalOpen(true);
@@ -456,6 +529,21 @@ export const ComputerManagement: React.FC = () => {
                 <span className="text-[11px] text-slate-500 mt-1 block">
                   If specified, any browser connecting from this IP will automatically lock to this workstation and cannot be reassigned by operators.
                 </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Plant (Otomatis GPS: {gpsPlant})
+                </label>
+                <select
+                  value={forcedPlant || plant}
+                  disabled={Boolean(forcedPlant)}
+                  onChange={(e) => setPlant(e.target.value === 'GIIC' ? 'GIIC' : 'KIIC')}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500 disabled:opacity-70"
+                >
+                  <option value="KIIC">KIIC (Karawang)</option>
+                  <option value="GIIC">GIIC (Cikarang)</option>
+                </select>
               </div>
 
               <div>
@@ -566,6 +654,20 @@ export const ComputerManagement: React.FC = () => {
                 <span className="text-[11px] text-slate-500 mt-1 block">
                   Leave this field empty to unlock the workstation (floating across any IP).
                 </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Plant
+                </label>
+                <select
+                  value={editPlant}
+                  onChange={(e) => setEditPlant(e.target.value === 'GIIC' ? 'GIIC' : 'KIIC')}
+                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-teal-500"
+                >
+                  <option value="KIIC">KIIC (Karawang)</option>
+                  <option value="GIIC">GIIC (Cikarang)</option>
+                </select>
               </div>
 
               <div>

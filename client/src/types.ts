@@ -14,8 +14,11 @@ export interface User {
   workstation_bound: boolean;
   requires_employee_id: boolean;
   employee_id?: string;
-  plant?: 'KIIC' | 'GIIC' | string;
+  plant?: 'KIIC' | 'GIIC' | 'CUSTOMER' | string;
+  customer_working_area_id?: number | null;
+  customer_working_area_name?: string | null;
   assigned_computer_code?: string;
+  manageable?: boolean;
   mfa_enabled: boolean;
   must_change_password?: boolean;
   created_at: string;
@@ -25,6 +28,7 @@ export interface Computer {
   computer_code: string;
   name: string;
   location?: string;
+  plant?: 'KIIC' | 'GIIC' | string;
   ip_address?: string;
   is_active: boolean;
   last_seen_at?: string;
@@ -65,6 +69,7 @@ export interface ScanLog {
   id: number;
   computer_code: string;
   computer_name: string;
+  plant?: 'KIIC' | 'GIIC' | string;
   barcode: string;
   status: 'MATCH' | 'NOT_FOUND';
   videos_count: number;
@@ -74,7 +79,18 @@ export interface ScanLog {
   folder_id?: number;
 }
 
+export interface PlantDashboardSummary {
+  total_scans: number;
+  today_scans: number;
+  match_scans: number;
+  total_folders: number;
+  total_videos: number;
+  total_computers: number;
+  active_computers: number;
+}
+
 export interface DashboardStats {
+  plant?: 'ALL' | 'KIIC' | 'GIIC';
   scans: {
     total_scans: number;
     today_scans: number;
@@ -95,9 +111,11 @@ export interface DashboardStats {
   computer_breakdown: Array<{
     computer_name: string;
     computer_code: string;
+    plant?: 'KIIC' | 'GIIC' | string;
     scan_count: number;
     match_count: number;
     today_count: number;
   }>;
   recent_scans: ScanLog[];
+  plant_summary?: Record<'KIIC' | 'GIIC', PlantDashboardSummary>;
 }

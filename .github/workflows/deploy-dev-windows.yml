@@ -279,12 +279,12 @@ jobs:
             Write-Host "Semua server dependencies terverifikasi OK."
           }
 
-          # --- INIT DB + MIGRASI BERURUTAN 003-009 ---
+          # --- INIT DB + MIGRASI BERURUTAN 003-013 ---
           Write-Host "--- INIT DB DASAR (initDb) ---"
           node -e "const { initDb, pool } = require('./dist/db'); initDb().then(() => pool.end()).catch(e => { console.error('[initDb FATAL]', (e && e.code) || '', (e && e.message) || e); process.exit(1); });"
           if ($LASTEXITCODE -ne 0) { throw "initDb dev gagal" }
 
-          Write-Host "--- MIGRASI DATABASE DEV (003-009) ---"
+          Write-Host "--- MIGRASI DATABASE DEV (003-013) ---"
           $env:MIGRATION_DATABASE_URL = $dbUrlRaw
           try {
             $tsxBin = ".\node_modules\.bin\tsx.cmd"
@@ -295,7 +295,11 @@ jobs:
               "scripts/migrations/run-inspections.ts",
               "scripts/migrations/run-imports.ts",
               "scripts/migrations/run-dashboard.ts",
-              "scripts/migrations/run-audit.ts"
+              "scripts/migrations/run-audit.ts",
+              "scripts/migrations/run-operator-simplification.ts",
+              "scripts/migrations/run-plant-placement.ts",
+              "scripts/migrations/run-barcode-menu.ts",
+              "scripts/migrations/run-admin-qc-user-manage.ts"
             )
             foreach ($mig in $migrations) {
               Write-Host "Applying $mig ..."

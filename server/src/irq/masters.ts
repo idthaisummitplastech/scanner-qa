@@ -2,12 +2,18 @@ import type { PoolClient } from 'pg';
 import { pool } from '../db';
 import { AccessUser } from '../access/repository';
 import { audit, fail, pageParams, positiveId } from '../access/administration';
+import { ensureBarcodeFolderForPart } from '../utils/barcodeFolder';
+import { computeJakartaShiftAndWorkingDate } from './shiftSchedule';
+
+export type PlantCode = 'KIIC' | 'GIIC';
+export type PlacementPlant = 'KIIC' | 'GIIC' | 'CUSTOMER';
 
 export interface WorkingAreaInput {
     code: string;
     name: string;
     area_type?: 'internal' | 'external';
     plant?: string;
+    site_plant?: PlacementPlant;
     source_check_areas?: string[];
     part_scope_mode?: 'mapped' | 'all_active';
     is_active?: boolean;
@@ -42,6 +48,26 @@ export interface NgTypeInput {
     code: string;
     name: string;
     ng_group?: string;
+    plant?: 'ALL' | PlantCode;
+    part_variant_ids?: number[];
+    is_active?: boolean;
+    sort_order?: number;
+}
+
+export interface QGateInput {
+    code: string;
+    name: string;
+    plant?: PlantCode;
+    working_area_id?: number | null;
+    is_active?: boolean;
+    sort_order?: number;
+}
+
+export interface SubpartInput {
+    code: string;
+    name: string;
+    plant?: PlantCode;
+    part_variant_ids?: number[];
     is_active?: boolean;
     sort_order?: number;
 }
@@ -49,6 +75,7 @@ export interface NgTypeInput {
 export interface PartVariantInput {
     part_number: string;
     check_area_code: string;
+    plant?: PlantCode;
     material_description?: string;
     model?: string;
     product_type?: string;
@@ -62,6 +89,8 @@ export interface PartVariantInput {
     sort_order?: number;
     working_area_ids?: number[];
     barcode_aliases?: string[];
+    subpart_ids?: number[];
+    ng_type_ids?: number[];
 }
 
 function cleanStr(value: unknown, maxLen: number): string {
@@ -95,14 +124,94 @@ function cleanStringArray(value: unknown, upper = false): string[] {
     return [...new Set(items)];
 }
 
+export function normalizePlantFilter(value: unknown): PlantCode | null {
+    if (typeof value !== 'string') return null;
+    const upper = value.trim().toUpperCase();
+    if (upper === 'KIIC' || upper === 'GIIC') return upper;
+    return null;
+}
+
+export function normalizePlacementPlantFilter(value: unknown): PlacementPlant | null {
+    if (typeof value !== 'string') return null;
+    const upper = value.trim().toUpperCase();
+    if (upper === 'KIIC' || upper === 'GIIC' || upper === 'CUSTOMER') return upper;
+    return null;
+}
+
+function normalizeRequiredPlant(value: unknown, fallback: PlantCode = 'KIIC'): PlantCode {
+    return normalizePlantFilter(value) || fallback;
+}
+
+function normalizeRequiredPlacementPlant(
+    value: unknown,
+    fallback: PlacementPlant = 'KIIC'
+): PlacementPlant {
+    return normalizePlacementPlantFilter(value) || fallback;
+}
+
+function normalizeNgPlant(value: unknown, fallback: 'ALL' | PlantCode = 'ALL'): 'ALL' | PlantCode {
+    if (typeof value !== 'string') return fallback;
+    const upper = value.trim().toUpperCase();
+    if (upper === 'KIIC' || upper === 'GIIC' || upper === 'ALL') return upper;
+    return fallback;
+}
+
+export async function hasSimplificationSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const res = await db.query(
+        `SELECT to_regclass(current_schema() || '.inspection_qgates') AS qg,
+                to_regclass(current_schema() || '.subparts') AS sp,
+                to_regclass(current_schema() || '.part_ng_types') AS pnt`
+    );
+    return Boolean(res.rows[0]?.qg && res.rows[0]?.sp && res.rows[0]?.pnt);
+}
+
+export async function hasPlacementSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const res = await db.query(
+        `SELECT COUNT(*)::int AS cnt
+         FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = current_schema()
+           AND NOT a.attisdropped
+           AND (
+             (c.relname = 'users' AND a.attname = 'customer_working_area_id')
+             OR (c.relname = 'computers' AND a.attname = 'plant')
+             OR (c.relname = 'scan_logs' AND a.attname = 'plant')
+           )`
+    );
+    return Number(res.rows[0]?.cnt || 0) === 3;
+}
+
 /* ─── Working Areas ─── */
 
-export async function listWorkingAreas(db: Pick<PoolClient, 'query'> = pool) {
+export async function listWorkingAreas(
+    queryOrDb: Record<string, unknown> | Pick<PoolClient, 'query'> = pool,
+    maybeDb?: Pick<PoolClient, 'query'>
+) {
+    const isDb = typeof (queryOrDb as Pick<PoolClient, 'query'>)?.query === 'function';
+    const db = isDb ? (queryOrDb as Pick<PoolClient, 'query'>) : maybeDb || pool;
+    const query = isDb ? {} : (queryOrDb as Record<string, unknown>);
+    const plant = normalizePlacementPlantFilter(query.plant);
+    const hasExt = await hasSimplificationSchema(db);
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (plant) {
+        params.push(plant);
+        if (hasExt) {
+            conditions.push(`a.site_plant = $${params.length}`);
+        } else {
+            conditions.push(`upper(a.plant) = $${params.length}`);
+        }
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const res = await db.query(
         `SELECT a.*,
                 (SELECT count(*)::int FROM part_variant_areas pva WHERE pva.working_area_id = a.id) AS linked_parts_count
          FROM inspection_working_areas a
-         ORDER BY a.sort_order ASC, lower(a.name) ASC, a.id ASC`
+         ${where}
+         ORDER BY a.sort_order ASC, lower(a.name) ASC, a.id ASC`,
+        params
     );
     return res.rows;
 }
@@ -112,21 +221,36 @@ export async function createWorkingArea(db: PoolClient, actorId: number, raw: Re
     const name = cleanStr(raw.name, 150);
     if (!code || !name) fail(400, 'Kode dan nama area kerja wajib diisi.');
     const areaType = raw.area_type === 'external' ? 'external' : 'internal';
-    const plant = cleanCode(raw.plant || 'KIIC', 30) || 'KIIC';
+    const plant = cleanCode(raw.plant || (areaType === 'external' ? 'CUSTOMER' : 'KIIC'), 30) || 'KIIC';
+    const hasPlace = await hasPlacementSchema(db);
+    const sitePlant = hasPlace
+        ? normalizeRequiredPlacementPlant(
+              raw.site_plant,
+              areaType === 'external' ? 'CUSTOMER' : plant === 'GIIC' ? 'GIIC' : 'KIIC'
+          )
+        : normalizeRequiredPlant(raw.site_plant, plant === 'GIIC' ? 'GIIC' : 'KIIC');
     const checkAreas = cleanStringArray(raw.source_check_areas, true);
     const partScopeMode = raw.part_scope_mode === 'all_active' ? 'all_active' : 'mapped';
     const isActive = cleanBool(raw.is_active, true);
     const sortOrder = cleanInt(raw.sort_order, 0);
+    const hasExt = await hasSimplificationSchema(db);
 
-    const inserted = await db.query(
-        `INSERT INTO inspection_working_areas(code, name, area_type, plant, source_check_areas, part_scope_mode, is_active, sort_order)
-         VALUES($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING *`,
-        [code, name, areaType, plant, checkAreas, partScopeMode, isActive, sortOrder]
-    );
+    const inserted = hasExt
+        ? await db.query(
+              `INSERT INTO inspection_working_areas(code, name, area_type, plant, site_plant, source_check_areas, part_scope_mode, is_active, sort_order)
+               VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9)
+               RETURNING *`,
+              [code, name, areaType, plant, sitePlant, checkAreas, partScopeMode, isActive, sortOrder]
+          )
+        : await db.query(
+              `INSERT INTO inspection_working_areas(code, name, area_type, plant, source_check_areas, part_scope_mode, is_active, sort_order)
+               VALUES($1, $2, $3, $4, $5, $6, $7, $8)
+               RETURNING *`,
+              [code, name, areaType, plant, checkAreas, partScopeMode, isActive, sortOrder]
+          );
     const area = inserted.rows[0];
     await syncWorkingAreaPartLinks(db, actorId, area.id, 'check_area', '');
-    await audit(db, actorId, 'master.area.create', 'inspection_working_area', area.id, null, area);
+    await audit(db, actorId, 'master.area.create', 'inspection_working_area', area.id, null, area, sitePlant);
     return area;
 }
 
@@ -141,18 +265,40 @@ export async function updateWorkingArea(db: PoolClient, actorId: number, idValue
     if (!code || !name) fail(400, 'Kode dan nama area kerja wajib diisi.');
     const areaType = raw.area_type !== undefined ? (raw.area_type === 'external' ? 'external' : 'internal') : before.area_type;
     const plant = raw.plant !== undefined ? cleanCode(raw.plant, 30) || before.plant : before.plant;
+    const hasExt = await hasSimplificationSchema(db);
+    const hasPlace = await hasPlacementSchema(db);
+    const sitePlant =
+        raw.site_plant !== undefined
+            ? hasPlace
+                ? normalizeRequiredPlacementPlant(raw.site_plant, (before.site_plant as PlacementPlant) || 'KIIC')
+                : normalizeRequiredPlant(raw.site_plant, before.site_plant === 'GIIC' ? 'GIIC' : 'KIIC')
+            : areaType === 'external' && hasPlace
+              ? 'CUSTOMER'
+              : plant === 'GIIC'
+                ? 'GIIC'
+                : plant === 'KIIC'
+                  ? 'KIIC'
+                  : before.site_plant || 'KIIC';
     const checkAreas = raw.source_check_areas !== undefined ? cleanStringArray(raw.source_check_areas, true) : before.source_check_areas;
     const partScopeMode = raw.part_scope_mode !== undefined ? (raw.part_scope_mode === 'all_active' ? 'all_active' : 'mapped') : before.part_scope_mode;
     const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
     const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
 
-    const updated = await db.query(
-        `UPDATE inspection_working_areas
-         SET code=$1, name=$2, area_type=$3, plant=$4, source_check_areas=$5, part_scope_mode=$6, is_active=$7, sort_order=$8, updated_at=now()
-         WHERE id=$9
-         RETURNING *`,
-        [code, name, areaType, plant, checkAreas, partScopeMode, isActive, sortOrder, id]
-    );
+    const updated = hasExt
+        ? await db.query(
+              `UPDATE inspection_working_areas
+               SET code=$1, name=$2, area_type=$3, plant=$4, site_plant=$5, source_check_areas=$6, part_scope_mode=$7, is_active=$8, sort_order=$9, updated_at=now()
+               WHERE id=$10
+               RETURNING *`,
+              [code, name, areaType, plant, sitePlant, checkAreas, partScopeMode, isActive, sortOrder, id]
+          )
+        : await db.query(
+              `UPDATE inspection_working_areas
+               SET code=$1, name=$2, area_type=$3, plant=$4, source_check_areas=$5, part_scope_mode=$6, is_active=$7, sort_order=$8, updated_at=now()
+               WHERE id=$9
+               RETURNING *`,
+              [code, name, areaType, plant, checkAreas, partScopeMode, isActive, sortOrder, id]
+          );
     const after = updated.rows[0];
 
     if (before.name !== after.name) {
@@ -162,7 +308,7 @@ export async function updateWorkingArea(db: PoolClient, actorId: number, idValue
         );
     }
 
-    await audit(db, actorId, 'master.area.update', 'inspection_working_area', id, before, after);
+    await audit(db, actorId, 'master.area.update', 'inspection_working_area', id, before, after, sitePlant);
     return after;
 }
 
@@ -203,12 +349,254 @@ export async function syncWorkingAreaPartLinks(
         linkedCount = res.rowCount || 0;
     }
 
-    await audit(db, actorId, 'master.area.sync_parts', 'inspection_working_area', areaId, null, {
-        mode,
-        keyword,
-        linked_count: linkedCount,
-    });
+    const areaSitePlant = area.site_plant || (area.plant === 'GIIC' ? 'GIIC' : 'KIIC');
+    await audit(
+        db,
+        actorId,
+        'master.area.sync_parts',
+        'inspection_working_area',
+        areaId,
+        null,
+        {
+            mode,
+            keyword,
+            linked_count: linkedCount,
+            plant: areaSitePlant,
+        },
+        areaSitePlant
+    );
     return { area_id: areaId, linked_count: linkedCount };
+}
+
+export async function listWorkingAreaParts(
+    areaIdValue: unknown,
+    query: Record<string, unknown>,
+    db: Pick<PoolClient, 'query'> = pool
+) {
+    const areaId = positiveId(areaIdValue);
+    const areaRes = await db.query('SELECT * FROM inspection_working_areas WHERE id = $1', [areaId]);
+    if (!areaRes.rowCount) fail(404, 'Area kerja tidak ditemukan.');
+
+    const { page, limit, offset } = pageParams(query);
+    const search = cleanStr(query.search, 120);
+    const conditions: string[] = ['pva.working_area_id = $1'];
+    const params: unknown[] = [areaId];
+    if (search) {
+        params.push(`%${search}%`);
+        conditions.push(
+            `(p.part_number ILIKE $${params.length} OR p.material_description ILIKE $${params.length} OR p.model ILIKE $${params.length} OR p.customer ILIKE $${params.length})`
+        );
+    }
+    const where = `WHERE ${conditions.join(' AND ')}`;
+    const countRes = await db.query(
+        `SELECT count(*)::int AS total
+         FROM part_variant_areas pva
+         JOIN part_variants p ON p.id = pva.part_variant_id
+         ${where}`,
+        params
+    );
+    const listRes = await db.query(
+        `SELECT p.id, p.part_number, p.check_area_code, p.material_description, p.model, p.customer, p.plant, p.is_active
+         FROM part_variant_areas pva
+         JOIN part_variants p ON p.id = pva.part_variant_id
+         ${where}
+         ORDER BY lower(p.part_number) ASC, p.id ASC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+    );
+    return {
+        area: areaRes.rows[0],
+        items: listRes.rows,
+        page,
+        limit,
+        total: countRes.rows[0].total,
+    };
+}
+
+export async function mutateWorkingAreaPartLinks(
+    db: PoolClient,
+    actorId: number,
+    areaIdValue: unknown,
+    raw: Record<string, unknown>
+) {
+    const areaId = positiveId(areaIdValue);
+    const areaRes = await db.query('SELECT * FROM inspection_working_areas WHERE id = $1', [areaId]);
+    if (!areaRes.rowCount) fail(404, 'Area kerja tidak ditemukan.');
+    const area = areaRes.rows[0];
+
+    const addIds = Array.isArray(raw.add_part_ids)
+        ? [...new Set(raw.add_part_ids.map((v) => positiveId(v)))]
+        : [];
+    const removeIds = Array.isArray(raw.remove_part_ids)
+        ? [...new Set(raw.remove_part_ids.map((v) => positiveId(v)))]
+        : [];
+
+    if (!addIds.length && !removeIds.length) {
+        fail(400, 'Pilih minimal 1 part untuk ditautkan atau dilepas.');
+    }
+
+    if (addIds.length) {
+        const valid = await db.query('SELECT id FROM part_variants WHERE id = ANY($1::int[])', [addIds]);
+        if (valid.rowCount !== addIds.length) fail(400, 'Salah satu Part tidak ditemukan.');
+    }
+
+    let addedCount = 0;
+    for (const partId of addIds) {
+        const ins = await db.query(
+            'INSERT INTO part_variant_areas(part_variant_id, working_area_id) VALUES($1, $2) ON CONFLICT DO NOTHING',
+            [partId, areaId]
+        );
+        addedCount += ins.rowCount || 0;
+    }
+
+    let removedCount = 0;
+    if (removeIds.length) {
+        const del = await db.query(
+            'DELETE FROM part_variant_areas WHERE working_area_id = $1 AND part_variant_id = ANY($2::int[])',
+            [areaId, removeIds]
+        );
+        removedCount = del.rowCount || 0;
+    }
+
+    const totalRes = await db.query(
+        'SELECT count(*)::int AS cnt FROM part_variant_areas WHERE working_area_id = $1',
+        [areaId]
+    );
+    const linkedPartsCount = Number(totalRes.rows[0]?.cnt || 0);
+    const areaSitePlant = area.site_plant || (area.plant === 'GIIC' ? 'GIIC' : 'KIIC');
+    await audit(
+        db,
+        actorId,
+        'master.area.parts_update',
+        'inspection_working_area',
+        areaId,
+        null,
+        {
+            add_part_ids: addIds,
+            remove_part_ids: removeIds,
+            added_count: addedCount,
+            removed_count: removedCount,
+            linked_parts_count: linkedPartsCount,
+        },
+        areaSitePlant
+    );
+
+    return {
+        area_id: areaId,
+        added_count: addedCount,
+        removed_count: removedCount,
+        linked_parts_count: linkedPartsCount,
+    };
+}
+
+export async function lookupMasterByCode(
+    query: Record<string, unknown>,
+    db: Pick<PoolClient, 'query'> = pool
+) {
+    const code = cleanStr(query.code, 200);
+    if (!code) fail(400, 'Kode barcode atau QR wajib diisi.');
+    const kind = cleanStr(query.kind, 30).toLowerCase() || 'part';
+    const plant = normalizePlantFilter(query.plant);
+    const hasExt = await hasSimplificationSchema(db);
+
+    if (kind === 'part') {
+        const params: unknown[] = [code];
+        const plantFilter = plant && hasExt ? (params.push(plant), ` AND p.plant = $${params.length}`) : '';
+        const exactRes = await db.query(
+            `SELECT p.id, p.part_number, p.check_area_code, p.material_description, p.model, p.customer,
+                    ${hasExt ? 'p.plant,' : "'KIIC'::text AS plant,"} p.is_active
+             FROM part_variants p
+             WHERE (
+                lower(p.part_number) = lower($1)
+                OR lower(p.unique_code) = lower($1)
+                OR EXISTS (
+                    SELECT 1 FROM part_barcode_aliases ba
+                    WHERE ba.part_variant_id = p.id AND ba.is_active AND lower(ba.barcode_value) = lower($1)
+                )
+             )${plantFilter}
+             ORDER BY p.is_active DESC, lower(p.part_number) ASC, p.id ASC
+             LIMIT 20`,
+            params
+        );
+        if (exactRes.rowCount) {
+            return { kind, code, match_type: exactRes.rowCount === 1 ? 'exact' : 'multiple', items: exactRes.rows };
+        }
+        const likeParams: unknown[] = [`%${code}%`];
+        const likePlantFilter = plant && hasExt ? (likeParams.push(plant), ` AND p.plant = $${likeParams.length}`) : '';
+        const partialRes = await db.query(
+            `SELECT p.id, p.part_number, p.check_area_code, p.material_description, p.model, p.customer,
+                    ${hasExt ? 'p.plant,' : "'KIIC'::text AS plant,"} p.is_active
+             FROM part_variants p
+             WHERE (p.part_number ILIKE $1 OR p.material_description ILIKE $1 OR p.unique_code ILIKE $1)${likePlantFilter}
+             ORDER BY p.is_active DESC, lower(p.part_number) ASC, p.id ASC
+             LIMIT 20`,
+            likeParams
+        );
+        return {
+            kind,
+            code,
+            match_type: partialRes.rowCount === 0 ? 'none' : partialRes.rowCount === 1 ? 'exact' : 'multiple',
+            items: partialRes.rows,
+        };
+    }
+
+    if (kind === 'subpart') {
+        if (!hasExt) return { kind, code, match_type: 'none', items: [] };
+        const params: unknown[] = [code];
+        const plantFilter = plant ? (params.push(plant), ` AND s.plant = $${params.length}`) : '';
+        const res = await db.query(
+            `SELECT s.id, s.code, s.name, s.plant, s.is_active
+             FROM subparts s
+             WHERE (lower(s.code) = lower($1) OR lower(s.name) = lower($1))${plantFilter}
+             ORDER BY s.is_active DESC, s.id ASC
+             LIMIT 20`,
+            params
+        );
+        return {
+            kind,
+            code,
+            match_type: res.rowCount === 0 ? 'none' : res.rowCount === 1 ? 'exact' : 'multiple',
+            items: res.rows,
+        };
+    }
+
+    if (kind === 'ng_type') {
+        const params: unknown[] = [code];
+        const plantFilter = plant && hasExt ? (params.push(plant), ` AND (nt.plant = $${params.length} OR nt.plant = 'ALL')`) : '';
+        const res = await db.query(
+            `SELECT nt.id, nt.code, nt.name, nt.ng_group, ${hasExt ? 'nt.plant,' : "'ALL'::text AS plant,"} nt.is_active
+             FROM ng_types nt
+             WHERE (lower(nt.code) = lower($1) OR lower(nt.name) = lower($1))${plantFilter}
+             ORDER BY nt.is_active DESC, nt.id ASC
+             LIMIT 20`,
+            params
+        );
+        return {
+            kind,
+            code,
+            match_type: res.rowCount === 0 ? 'none' : res.rowCount === 1 ? 'exact' : 'multiple',
+            items: res.rows,
+        };
+    }
+
+    if (kind === 'area') {
+        const res = await db.query(
+            `SELECT a.id, a.code, a.name, a.area_type, a.plant, ${hasExt ? 'a.site_plant,' : 'a.plant AS site_plant,'} a.is_active
+             FROM inspection_working_areas a
+             WHERE lower(a.code) = lower($1) OR lower(a.name) = lower($1)
+             ORDER BY a.is_active DESC, a.id ASC
+             LIMIT 20`,
+            [code]
+        );
+        return {
+            kind,
+            code,
+            match_type: res.rowCount === 0 ? 'none' : res.rowCount === 1 ? 'exact' : 'multiple',
+            items: res.rows,
+        };
+    }
+
+    fail(400, 'Jenis lookup tidak dikenal.');
 }
 
 /* ─── Shifts ─── */
@@ -331,36 +719,257 @@ export async function updateMethod(db: PoolClient, actorId: number, idValue: unk
     return updated.rows[0];
 }
 
-/* ─── NG Types ─── */
+/* ─── QGate Master ─── */
 
-export async function listNgTypes(query: Record<string, unknown>, db: Pick<PoolClient, 'query'> = pool) {
+export async function listQGates(query: Record<string, unknown> = {}, db: Pick<PoolClient, 'query'> = pool) {
+    if (!(await hasSimplificationSchema(db))) return [];
+    const plant = normalizePlantFilter(query.plant);
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (plant) {
+        params.push(plant);
+        conditions.push(`q.plant = $${params.length}`);
+    }
+    if (query.active === 'true') conditions.push('q.is_active = true');
+    if (query.active === 'false') conditions.push('q.is_active = false');
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await db.query(
+        `SELECT q.*, wa.name AS working_area_name
+         FROM inspection_qgates q
+         LEFT JOIN inspection_working_areas wa ON wa.id = q.working_area_id
+         ${where}
+         ORDER BY q.plant ASC, q.sort_order ASC, lower(q.name) ASC, q.id ASC`,
+        params
+    );
+    return res.rows;
+}
+
+export async function createQGate(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    const name = cleanStr(raw.name, 100);
+    if (!name) fail(400, 'Nama QGate wajib diisi.');
+    const autoCode = name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50);
+    const code = cleanCode(raw.code, 50) || autoCode;
+    if (!code) fail(400, 'Kode QGate wajib diisi.');
+    const plant = normalizeRequiredPlant(raw.plant, 'KIIC');
+    const workingAreaId = raw.working_area_id ? positiveId(raw.working_area_id) : null;
+    if (workingAreaId) {
+        const waCheck = await db.query('SELECT id FROM inspection_working_areas WHERE id=$1', [workingAreaId]);
+        if (!waCheck.rowCount) fail(400, 'Area kerja untuk QGate tidak ditemukan.');
+    }
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+
+    const inserted = await db.query(
+        `INSERT INTO inspection_qgates(code, name, plant, working_area_id, is_active, sort_order)
+         VALUES($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [code, name, plant, workingAreaId, isActive, sortOrder]
+    );
+    await audit(db, actorId, 'master.qgate.create', 'inspection_qgate', inserted.rows[0].id, null, inserted.rows[0], plant);
+    return inserted.rows[0];
+}
+
+export async function updateQGate(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const id = positiveId(idValue);
+    const existing = await db.query('SELECT * FROM inspection_qgates WHERE id=$1', [id]);
+    if (!existing.rowCount) fail(404, 'QGate tidak ditemukan.');
+    const before = existing.rows[0];
+    const code = raw.code !== undefined ? cleanCode(raw.code, 50) : before.code;
+    const name = raw.name !== undefined ? cleanStr(raw.name, 100) : before.name;
+    if (!code || !name) fail(400, 'Kode dan nama QGate wajib diisi.');
+    const plant = raw.plant !== undefined ? normalizeRequiredPlant(raw.plant, before.plant) : before.plant;
+    const workingAreaId =
+        raw.working_area_id === null || raw.working_area_id === ''
+            ? null
+            : raw.working_area_id !== undefined
+              ? positiveId(raw.working_area_id)
+              : before.working_area_id;
+    if (workingAreaId) {
+        const waCheck = await db.query('SELECT id FROM inspection_working_areas WHERE id=$1', [workingAreaId]);
+        if (!waCheck.rowCount) fail(400, 'Area kerja untuk QGate tidak ditemukan.');
+    }
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+
+    const updated = await db.query(
+        `UPDATE inspection_qgates
+         SET code=$1, name=$2, plant=$3, working_area_id=$4, is_active=$5, sort_order=$6, updated_at=now()
+         WHERE id=$7 RETURNING *`,
+        [code, name, plant, workingAreaId, isActive, sortOrder, id]
+    );
+    await audit(db, actorId, 'master.qgate.update', 'inspection_qgate', id, before, updated.rows[0], plant);
+    return updated.rows[0];
+}
+
+/* ─── Subparts (Many-to-Many with Part Variants) ─── */
+
+export async function listSubparts(query: Record<string, unknown>, db: Pick<PoolClient, 'query'> = pool) {
+    if (!(await hasSimplificationSchema(db))) {
+        return { items: [], page: 1, limit: 20, total: 0 };
+    }
     const { page, limit, offset } = pageParams(query);
-    const search = cleanStr(query.search, 100);
-    const group = cleanStr(query.group, 100);
+    const search = cleanStr(query.search, 120);
+    const plant = normalizePlantFilter(query.plant);
+    const partVariantId = query.part_variant_id ? positiveId(query.part_variant_id) : null;
     const active = query.active === 'true' ? true : query.active === 'false' ? false : null;
 
     const conditions: string[] = [];
     const params: unknown[] = [];
     if (search) {
         params.push(`%${search}%`);
-        conditions.push(`(name ILIKE $${params.length} OR code ILIKE $${params.length} OR ng_group ILIKE $${params.length})`);
+        conditions.push(`(s.name ILIKE $${params.length} OR s.code ILIKE $${params.length})`);
     }
-    if (group) {
-        params.push(group);
-        conditions.push(`lower(ng_group) = lower($${params.length})`);
+    if (plant) {
+        params.push(plant);
+        conditions.push(`s.plant = $${params.length}`);
+    }
+    if (partVariantId !== null) {
+        params.push(partVariantId);
+        conditions.push(
+            `EXISTS (SELECT 1 FROM part_variant_subparts pvs WHERE pvs.subpart_id = s.id AND pvs.part_variant_id = $${params.length})`
+        );
     }
     if (active !== null) {
         params.push(active);
-        conditions.push(`is_active = $${params.length}`);
+        conditions.push(`s.is_active = $${params.length}`);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const countRes = await db.query(`SELECT count(*)::int AS total FROM subparts s ${where}`, params);
+    const listRes = await db.query(
+        `SELECT s.*,
+                COALESCE((SELECT json_agg(json_build_object('id', p.id, 'part_number', p.part_number, 'check_area_code', p.check_area_code, 'material_description', p.material_description, 'model', p.model, 'plant', p.plant) ORDER BY lower(p.part_number), p.id)
+                          FROM part_variant_subparts pvs JOIN part_variants p ON p.id = pvs.part_variant_id
+                          WHERE pvs.subpart_id = s.id), '[]') AS parts,
+                COALESCE((SELECT json_agg(pvs.part_variant_id ORDER BY pvs.part_variant_id)
+                          FROM part_variant_subparts pvs WHERE pvs.subpart_id = s.id), '[]') AS part_variant_ids
+         FROM subparts s
+         ${where}
+         ORDER BY s.sort_order ASC, lower(s.name) ASC, s.id ASC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+    );
+    return { items: listRes.rows, page, limit, total: countRes.rows[0].total };
+}
+
+async function syncSubpartPartLinks(db: PoolClient, subpartId: number, rawIds: unknown) {
+    if (!Array.isArray(rawIds)) return;
+    const ids = [...new Set(rawIds.map((v) => positiveId(v)))];
+    if (ids.length) {
+        const valid = await db.query('SELECT id FROM part_variants WHERE id = ANY($1::int[])', [ids]);
+        if (valid.rowCount !== ids.length) fail(400, 'Salah satu Part tidak ditemukan.');
+    }
+    await db.query('DELETE FROM part_variant_subparts WHERE subpart_id = $1', [subpartId]);
+    for (let i = 0; i < ids.length; i++) {
+        await db.query(
+            'INSERT INTO part_variant_subparts(part_variant_id, subpart_id, sort_order) VALUES($1, $2, $3) ON CONFLICT DO NOTHING',
+            [ids[i], subpartId, i]
+        );
+    }
+}
+
+export async function createSubpart(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
+    const name = cleanStr(raw.name, 150);
+    if (!name) fail(400, 'Nama subpart wajib diisi.');
+    const autoCode = name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+    const code = cleanCode(raw.code, 80) || autoCode;
+    if (!code) fail(400, 'Kode subpart wajib diisi.');
+    const plant = normalizeRequiredPlant(raw.plant, 'KIIC');
+    const isActive = cleanBool(raw.is_active, true);
+    const sortOrder = cleanInt(raw.sort_order, 0);
+
+    const inserted = await db.query(
+        'INSERT INTO subparts(code, name, plant, is_active, sort_order) VALUES($1,$2,$3,$4,$5) RETURNING id',
+        [code, name, plant, isActive, sortOrder]
+    );
+    const subpartId = inserted.rows[0].id as number;
+    await syncSubpartPartLinks(db, subpartId, raw.part_variant_ids);
+    const detail = (await listSubparts({ search: code, plant, limit: 100 }, db)).items.find((x: { id: number }) => x.id === subpartId)
+        || (await db.query('SELECT * FROM subparts WHERE id = $1', [subpartId])).rows[0];
+    await audit(db, actorId, 'master.subpart.create', 'subpart', subpartId, null, detail, plant);
+    return detail;
+}
+
+export async function updateSubpart(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
+    const id = positiveId(idValue);
+    const existing = await db.query('SELECT * FROM subparts WHERE id=$1', [id]);
+    if (!existing.rowCount) fail(404, 'Subpart tidak ditemukan.');
+    const before = existing.rows[0];
+
+    const code = raw.code !== undefined ? cleanCode(raw.code, 80) : before.code;
+    const name = raw.name !== undefined ? cleanStr(raw.name, 150) : before.name;
+    if (!code || !name) fail(400, 'Kode dan nama subpart wajib diisi.');
+    const plant = raw.plant !== undefined ? normalizeRequiredPlant(raw.plant, before.plant) : before.plant;
+    const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
+    const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
+
+    await db.query(
+        'UPDATE subparts SET code=$1, name=$2, plant=$3, is_active=$4, sort_order=$5, updated_at=now() WHERE id=$6',
+        [code, name, plant, isActive, sortOrder, id]
+    );
+    await syncSubpartPartLinks(db, id, raw.part_variant_ids);
+    const detail = (await listSubparts({ search: code, plant, limit: 100 }, db)).items.find((x: { id: number }) => x.id === id)
+        || (await db.query('SELECT * FROM subparts WHERE id = $1', [id])).rows[0];
+    await audit(db, actorId, 'master.subpart.update', 'subpart', id, before, detail, plant);
+    return detail;
+}
+
+/* ─── NG Types ─── */
+
+export async function listNgTypes(query: Record<string, unknown>, db: Pick<PoolClient, 'query'> = pool) {
+    const { page, limit, offset } = pageParams(query);
+    const search = cleanStr(query.search, 100);
+    const group = cleanStr(query.group, 100);
+    const plant = normalizePlantFilter(query.plant);
+    const partVariantId = query.part_variant_id ? positiveId(query.part_variant_id) : null;
+    const active = query.active === 'true' ? true : query.active === 'false' ? false : null;
+    const hasExt = await hasSimplificationSchema(db);
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (search) {
+        params.push(`%${search}%`);
+        conditions.push(`(nt.name ILIKE $${params.length} OR nt.code ILIKE $${params.length} OR nt.ng_group ILIKE $${params.length})`);
+    }
+    if (group) {
+        params.push(group);
+        conditions.push(`lower(nt.ng_group) = lower($${params.length})`);
+    }
+    if (plant && hasExt) {
+        params.push(plant);
+        conditions.push(`(nt.plant = $${params.length} OR nt.plant = 'ALL')`);
+    }
+    if (partVariantId !== null && hasExt) {
+        params.push(partVariantId);
+        conditions.push(
+            `EXISTS (SELECT 1 FROM part_ng_types pnt WHERE pnt.ng_type_id = nt.id AND pnt.part_variant_id = $${params.length})`
+        );
+    }
+    if (active !== null) {
+        params.push(active);
+        conditions.push(`nt.is_active = $${params.length}`);
     }
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
 
-    const countRes = await db.query(`SELECT count(*)::int AS total FROM ng_types ${where}`, params);
+    const countRes = await db.query(`SELECT count(*)::int AS total FROM ng_types nt ${where}`, params);
     const listParams = [...params, limit, offset];
-    const listRes = await db.query(
-        `SELECT * FROM ng_types ${where} ORDER BY sort_order ASC, lower(name) ASC, id ASC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-        listParams
-    );
+    const listRes = hasExt
+        ? await db.query(
+              `SELECT nt.*,
+                      COALESCE((SELECT json_agg(json_build_object('id', p.id, 'part_number', p.part_number, 'check_area_code', p.check_area_code, 'material_description', p.material_description, 'model', p.model, 'plant', p.plant) ORDER BY lower(p.part_number), p.id)
+                                FROM part_ng_types pnt JOIN part_variants p ON p.id = pnt.part_variant_id
+                                WHERE pnt.ng_type_id = nt.id), '[]') AS parts,
+                      COALESCE((SELECT json_agg(pnt.part_variant_id ORDER BY pnt.part_variant_id)
+                                FROM part_ng_types pnt WHERE pnt.ng_type_id = nt.id), '[]') AS part_variant_ids
+               FROM ng_types nt ${where}
+               ORDER BY nt.sort_order ASC, lower(nt.name) ASC, nt.id ASC
+               LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+              listParams
+          )
+        : await db.query(
+              `SELECT nt.* FROM ng_types nt ${where}
+               ORDER BY nt.sort_order ASC, lower(nt.name) ASC, nt.id ASC
+               LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+              listParams
+          );
     const groupsRes = await db.query('SELECT DISTINCT ng_group FROM ng_types ORDER BY ng_group ASC');
     return {
         items: listRes.rows,
@@ -371,6 +980,23 @@ export async function listNgTypes(query: Record<string, unknown>, db: Pick<PoolC
     };
 }
 
+async function syncNgTypePartLinks(db: PoolClient, ngTypeId: number, rawIds: unknown) {
+    if (!Array.isArray(rawIds)) return;
+    if (!(await hasSimplificationSchema(db))) return;
+    const ids = [...new Set(rawIds.map((v) => positiveId(v)))];
+    if (ids.length) {
+        const valid = await db.query('SELECT id FROM part_variants WHERE id = ANY($1::int[])', [ids]);
+        if (valid.rowCount !== ids.length) fail(400, 'Salah satu Part tidak ditemukan.');
+    }
+    await db.query('DELETE FROM part_ng_types WHERE ng_type_id = $1', [ngTypeId]);
+    for (let i = 0; i < ids.length; i++) {
+        await db.query(
+            'INSERT INTO part_ng_types(part_variant_id, ng_type_id, sort_order) VALUES($1, $2, $3) ON CONFLICT DO NOTHING',
+            [ids[i], ngTypeId, i]
+        );
+    }
+}
+
 export async function createNgType(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
     const name = cleanStr(raw.name, 150);
     if (!name) fail(400, 'Nama jenis NG wajib diisi.');
@@ -378,15 +1004,24 @@ export async function createNgType(db: PoolClient, actorId: number, raw: Record<
     const code = cleanCode(raw.code, 80) || autoCode;
     if (!code) fail(400, 'Kode jenis NG wajib diisi.');
     const ngGroup = cleanStr(raw.ng_group, 100) || 'Umum';
+    const plant = normalizeNgPlant(raw.plant, 'ALL');
     const isActive = cleanBool(raw.is_active, true);
     const sortOrder = cleanInt(raw.sort_order, 0);
+    const hasExt = await hasSimplificationSchema(db);
 
-    const inserted = await db.query(
-        'INSERT INTO ng_types(code, name, ng_group, is_active, sort_order) VALUES($1,$2,$3,$4,$5) RETURNING *',
-        [code, name, ngGroup, isActive, sortOrder]
-    );
-    await audit(db, actorId, 'master.ng_type.create', 'ng_type', inserted.rows[0].id, null, inserted.rows[0]);
-    return inserted.rows[0];
+    const inserted = hasExt
+        ? await db.query(
+              'INSERT INTO ng_types(code, name, ng_group, plant, is_active, sort_order) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
+              [code, name, ngGroup, plant, isActive, sortOrder]
+          )
+        : await db.query(
+              'INSERT INTO ng_types(code, name, ng_group, is_active, sort_order) VALUES($1,$2,$3,$4,$5) RETURNING *',
+              [code, name, ngGroup, isActive, sortOrder]
+          );
+    const row = inserted.rows[0];
+    await syncNgTypePartLinks(db, row.id, raw.part_variant_ids);
+    await audit(db, actorId, 'master.ng_type.create', 'ng_type', row.id, null, row, plant === 'ALL' ? null : plant);
+    return row;
 }
 
 export async function updateNgType(db: PoolClient, actorId: number, idValue: unknown, raw: Record<string, unknown>) {
@@ -398,13 +1033,21 @@ export async function updateNgType(db: PoolClient, actorId: number, idValue: unk
     const name = raw.name !== undefined ? cleanStr(raw.name, 150) : before.name;
     if (!code || !name) fail(400, 'Kode dan nama jenis NG wajib diisi.');
     const ngGroup = raw.ng_group !== undefined ? (cleanStr(raw.ng_group, 100) || 'Umum') : before.ng_group;
+    const hasExt = await hasSimplificationSchema(db);
+    const plant = raw.plant !== undefined ? normalizeNgPlant(raw.plant, before.plant || 'ALL') : (before.plant || 'ALL');
     const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
     const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
-    const updated = await db.query(
-        'UPDATE ng_types SET code=$1, name=$2, ng_group=$3, is_active=$4, sort_order=$5, updated_at=now() WHERE id=$6 RETURNING *',
-        [code, name, ngGroup, isActive, sortOrder, id]
-    );
-    await audit(db, actorId, 'master.ng_type.update', 'ng_type', id, before, updated.rows[0]);
+    const updated = hasExt
+        ? await db.query(
+              'UPDATE ng_types SET code=$1, name=$2, ng_group=$3, plant=$4, is_active=$5, sort_order=$6, updated_at=now() WHERE id=$7 RETURNING *',
+              [code, name, ngGroup, plant, isActive, sortOrder, id]
+          )
+        : await db.query(
+              'UPDATE ng_types SET code=$1, name=$2, ng_group=$3, is_active=$4, sort_order=$5, updated_at=now() WHERE id=$6 RETURNING *',
+              [code, name, ngGroup, isActive, sortOrder, id]
+          );
+    await syncNgTypePartLinks(db, id, raw.part_variant_ids);
+    await audit(db, actorId, 'master.ng_type.update', 'ng_type', id, before, updated.rows[0], plant === 'ALL' ? null : plant);
     return updated.rows[0];
 }
 
@@ -420,8 +1063,10 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
     const search = cleanStr(query.search, 120);
     const checkArea = cleanCode(query.check_area, 50);
     const customer = cleanStr(query.customer, 120);
+    const plant = normalizePlantFilter(query.plant);
     const active = query.active === 'true' ? true : query.active === 'false' ? false : null;
     const workingAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
+    const hasExt = await hasSimplificationSchema(db);
 
     const conditions: string[] = [];
     const params: unknown[] = [];
@@ -439,6 +1084,10 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
         params.push(customer);
         conditions.push(`lower(p.customer) = lower($${params.length})`);
     }
+    if (plant && hasExt) {
+        params.push(plant);
+        conditions.push(`p.plant = $${params.length}`);
+    }
     if (active !== null) {
         params.push(active);
         conditions.push(`p.is_active = $${params.length}`);
@@ -452,6 +1101,20 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
 
     const countRes = await db.query(`SELECT count(*)::int AS total FROM part_variants p ${where}`, params);
+    const extraCols = hasExt
+        ? `,
+                COALESCE((SELECT json_agg(json_build_object('id', s.id, 'code', s.code, 'name', s.name) ORDER BY pvs.sort_order, lower(s.name), s.id)
+                          FROM part_variant_subparts pvs JOIN subparts s ON s.id = pvs.subpart_id
+                          WHERE pvs.part_variant_id = p.id AND s.is_active), '[]') AS subparts,
+                COALESCE((SELECT json_agg(pvs.subpart_id ORDER BY pvs.sort_order, pvs.subpart_id)
+                          FROM part_variant_subparts pvs WHERE pvs.part_variant_id = p.id), '[]') AS subpart_ids,
+                COALESCE((SELECT json_agg(json_build_object('id', nt.id, 'name', nt.name, 'ng_group', nt.ng_group) ORDER BY pnt.sort_order, lower(nt.name), nt.id)
+                          FROM part_ng_types pnt JOIN ng_types nt ON nt.id = pnt.ng_type_id
+                          WHERE pnt.part_variant_id = p.id AND nt.is_active), '[]') AS ng_types,
+                COALESCE((SELECT json_agg(pnt.ng_type_id ORDER BY pnt.sort_order, pnt.ng_type_id)
+                          FROM part_ng_types pnt WHERE pnt.part_variant_id = p.id), '[]') AS ng_type_ids`
+        : '';
+
     const listRes = await db.query(
         `SELECT p.*,
                 COALESCE((SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'code', a.code) ORDER BY a.sort_order, a.id)
@@ -459,15 +1122,22 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
                           WHERE pva.part_variant_id = p.id), '[]') AS working_areas,
                 COALESCE((SELECT json_agg(ba.barcode_value ORDER BY ba.id)
                           FROM part_barcode_aliases ba WHERE ba.part_variant_id = p.id AND ba.is_active), '[]') AS barcode_aliases
+                ${extraCols}
          FROM part_variants p
          ${where}
          ORDER BY lower(p.part_number) ASC, p.sort_order ASC, p.id ASC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, limit, offset]
     );
-    const checkAreasRes = await db.query(
-        'SELECT DISTINCT check_area_code FROM part_variants ORDER BY check_area_code ASC'
-    );
+    const checkAreasRes =
+        plant && hasExt
+            ? await db.query(
+                  'SELECT DISTINCT check_area_code FROM part_variants WHERE plant = $1 ORDER BY check_area_code ASC',
+                  [plant]
+              )
+            : await db.query(
+                  'SELECT DISTINCT check_area_code FROM part_variants ORDER BY check_area_code ASC'
+              );
     return {
         items: listRes.rows,
         check_areas: checkAreasRes.rows.map((r) => r.check_area_code),
@@ -479,10 +1149,23 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
 
 export async function getPartDetail(db: Pick<PoolClient, 'query'>, idValue: unknown) {
     const id = positiveId(idValue);
+    const hasExt = await hasSimplificationSchema(db);
+    const extraCols = hasExt
+        ? `,
+                COALESCE((SELECT json_agg(pvs.subpart_id ORDER BY pvs.sort_order, pvs.subpart_id) FROM part_variant_subparts pvs WHERE pvs.part_variant_id = p.id), '[]') AS subpart_ids,
+                COALESCE((SELECT json_agg(json_build_object('id', s.id, 'code', s.code, 'name', s.name, 'plant', s.plant) ORDER BY pvs.sort_order, lower(s.name), s.id)
+                          FROM part_variant_subparts pvs JOIN subparts s ON s.id = pvs.subpart_id WHERE pvs.part_variant_id = p.id), '[]') AS subparts,
+                COALESCE((SELECT json_agg(pnt.ng_type_id ORDER BY pnt.sort_order, pnt.ng_type_id) FROM part_ng_types pnt WHERE pnt.part_variant_id = p.id), '[]') AS ng_type_ids,
+                COALESCE((SELECT json_agg(json_build_object('id', nt.id, 'code', nt.code, 'name', nt.name, 'ng_group', nt.ng_group, 'plant', nt.plant) ORDER BY pnt.sort_order, lower(nt.name), nt.id)
+                          FROM part_ng_types pnt JOIN ng_types nt ON nt.id = pnt.ng_type_id WHERE pnt.part_variant_id = p.id), '[]') AS ng_types`
+        : '';
     const res = await db.query(
         `SELECT p.*,
                 COALESCE((SELECT json_agg(pva.working_area_id ORDER BY pva.working_area_id) FROM part_variant_areas pva WHERE pva.part_variant_id = p.id), '[]') AS working_area_ids,
+                COALESCE((SELECT json_agg(json_build_object('id', a.id, 'code', a.code, 'name', a.name) ORDER BY a.sort_order, a.id)
+                          FROM part_variant_areas pva JOIN inspection_working_areas a ON a.id = pva.working_area_id WHERE pva.part_variant_id = p.id), '[]') AS working_areas,
                 COALESCE((SELECT json_agg(ba.barcode_value ORDER BY ba.id) FROM part_barcode_aliases ba WHERE ba.part_variant_id = p.id AND ba.is_active), '[]') AS barcode_aliases
+                ${extraCols}
          FROM part_variants p WHERE p.id = $1`,
         [id]
     );
@@ -490,7 +1173,12 @@ export async function getPartDetail(db: Pick<PoolClient, 'query'>, idValue: unkn
     return res.rows[0];
 }
 
-async function resolveWorkingAreaIdsForPart(db: PoolClient, checkAreaCode: string, explicitIds?: unknown): Promise<number[]> {
+async function resolveWorkingAreaIdsForPart(
+    db: PoolClient,
+    checkAreaCode: string,
+    plant: PlantCode,
+    explicitIds?: unknown
+): Promise<number[]> {
     if (Array.isArray(explicitIds)) {
         const ids = [...new Set(explicitIds.map((v) => positiveId(v)))];
         if (ids.length) {
@@ -499,11 +1187,53 @@ async function resolveWorkingAreaIdsForPart(db: PoolClient, checkAreaCode: strin
         }
         return ids;
     }
-    const matching = await db.query(
-        'SELECT id FROM inspection_working_areas WHERE $1 = ANY(source_check_areas) ORDER BY id ASC',
-        [checkAreaCode.toUpperCase()]
-    );
+    const hasExt = await hasSimplificationSchema(db);
+    const matching = hasExt
+        ? await db.query(
+              'SELECT id FROM inspection_working_areas WHERE $1 = ANY(source_check_areas) AND site_plant = $2 ORDER BY id ASC',
+              [checkAreaCode.toUpperCase(), plant]
+          )
+        : await db.query(
+              'SELECT id FROM inspection_working_areas WHERE $1 = ANY(source_check_areas) ORDER BY id ASC',
+              [checkAreaCode.toUpperCase()]
+          );
     return matching.rows.map((r: { id: number }) => r.id);
+}
+
+async function syncPartSubpartsAndNgTypes(
+    db: PoolClient,
+    partId: number,
+    raw: Record<string, unknown>
+) {
+    if (!(await hasSimplificationSchema(db))) return;
+    if (Array.isArray(raw.subpart_ids)) {
+        const subpartIds = [...new Set(raw.subpart_ids.map((v) => positiveId(v)))];
+        if (subpartIds.length) {
+            const valid = await db.query('SELECT id FROM subparts WHERE id = ANY($1::int[])', [subpartIds]);
+            if (valid.rowCount !== subpartIds.length) fail(400, 'Salah satu Subpart tidak ditemukan.');
+        }
+        await db.query('DELETE FROM part_variant_subparts WHERE part_variant_id = $1', [partId]);
+        for (let i = 0; i < subpartIds.length; i++) {
+            await db.query(
+                'INSERT INTO part_variant_subparts(part_variant_id, subpart_id, sort_order) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                [partId, subpartIds[i], i]
+            );
+        }
+    }
+    if (Array.isArray(raw.ng_type_ids)) {
+        const ngIds = [...new Set(raw.ng_type_ids.map((v) => positiveId(v)))];
+        if (ngIds.length) {
+            const valid = await db.query('SELECT id FROM ng_types WHERE id = ANY($1::int[])', [ngIds]);
+            if (valid.rowCount !== ngIds.length) fail(400, 'Salah satu Jenis NG tidak ditemukan.');
+        }
+        await db.query('DELETE FROM part_ng_types WHERE part_variant_id = $1', [partId]);
+        for (let i = 0; i < ngIds.length; i++) {
+            await db.query(
+                'INSERT INTO part_ng_types(part_variant_id, ng_type_id, sort_order) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                [partId, ngIds[i], i]
+            );
+        }
+    }
 }
 
 export async function createPart(db: PoolClient, actorId: number, raw: Record<string, unknown>) {
@@ -513,6 +1243,7 @@ export async function createPart(db: PoolClient, actorId: number, raw: Record<st
     if (!partNumber || !checkAreaCode) {
         fail(400, 'Part Number dan Check Area wajib diisi.');
     }
+    const plant = normalizeRequiredPlant(raw.plant, 'KIIC');
     const materialDescription = cleanStr(raw.material_description, 300);
     const model = cleanStr(raw.model, 200);
     const productType = cleanStr(raw.product_type, 100);
@@ -526,32 +1257,58 @@ export async function createPart(db: PoolClient, actorId: number, raw: Record<st
         buildDefaultUniqueCode(partNumber, checkAreaCode, materialDescription, model);
     const isActive = cleanBool(raw.is_active, true);
     const sortOrder = cleanInt(raw.sort_order, 0);
+    const hasExt = await hasSimplificationSchema(db);
 
-    const inserted = await db.query(
-        `INSERT INTO part_variants(
-           part_number, check_area_code, material_description, model, product_type,
-           manufactured_by, customer, delivery_by, supplier_name, supplier_nick_name,
-           unique_code, is_active, sort_order
-         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-         RETURNING id`,
-        [
-            partNumber,
-            checkAreaCode,
-            materialDescription,
-            model,
-            productType,
-            manufacturedBy,
-            customer,
-            deliveryBy,
-            supplierName,
-            supplierNickName,
-            uniqueCode,
-            isActive,
-            sortOrder,
-        ]
-    );
+    const inserted = hasExt
+        ? await db.query(
+              `INSERT INTO part_variants(
+                 part_number, check_area_code, plant, material_description, model, product_type,
+                 manufactured_by, customer, delivery_by, supplier_name, supplier_nick_name,
+                 unique_code, is_active, sort_order
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+               RETURNING id`,
+              [
+                  partNumber,
+                  checkAreaCode,
+                  plant,
+                  materialDescription,
+                  model,
+                  productType,
+                  manufacturedBy,
+                  customer,
+                  deliveryBy,
+                  supplierName,
+                  supplierNickName,
+                  uniqueCode,
+                  isActive,
+                  sortOrder,
+              ]
+          )
+        : await db.query(
+              `INSERT INTO part_variants(
+                 part_number, check_area_code, material_description, model, product_type,
+                 manufactured_by, customer, delivery_by, supplier_name, supplier_nick_name,
+                 unique_code, is_active, sort_order
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+               RETURNING id`,
+              [
+                  partNumber,
+                  checkAreaCode,
+                  materialDescription,
+                  model,
+                  productType,
+                  manufacturedBy,
+                  customer,
+                  deliveryBy,
+                  supplierName,
+                  supplierNickName,
+                  uniqueCode,
+                  isActive,
+                  sortOrder,
+              ]
+          );
     const partId = inserted.rows[0].id as number;
-    const areaIds = await resolveWorkingAreaIdsForPart(db, checkAreaCode, raw.working_area_ids);
+    const areaIds = await resolveWorkingAreaIdsForPart(db, checkAreaCode, plant, raw.working_area_ids);
     for (const areaId of areaIds) {
         await db.query('INSERT INTO part_variant_areas(part_variant_id, working_area_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [partId, areaId]);
     }
@@ -559,9 +1316,18 @@ export async function createPart(db: PoolClient, actorId: number, raw: Record<st
     for (const alias of aliases) {
         await db.query('INSERT INTO part_barcode_aliases(part_variant_id, barcode_value) VALUES($1,$2)', [partId, alias.slice(0, 200)]);
     }
+    await syncPartSubpartsAndNgTypes(db, partId, raw);
+
+    await ensureBarcodeFolderForPart(db, {
+        partNumber,
+        plant,
+        partName: materialDescription,
+        description: model ? `Model: ${model}` : undefined,
+        actorId,
+    });
 
     const detail = await getPartDetail(db, partId);
-    await audit(db, actorId, 'master.part.create', 'part_variant', partId, null, detail);
+    await audit(db, actorId, 'master.part.create', 'part_variant', partId, null, detail, plant);
     return detail;
 }
 
@@ -573,6 +1339,8 @@ export async function updatePart(db: PoolClient, actorId: number, idValue: unkno
     const checkAreaCode = raw.check_area_code !== undefined ? cleanCode(raw.check_area_code, 50) : before.check_area_code;
     if (!partNumber || !checkAreaCode) fail(400, 'Part Number dan Check Area wajib diisi.');
 
+    const hasExt = await hasSimplificationSchema(db);
+    const plant = raw.plant !== undefined ? normalizeRequiredPlant(raw.plant, before.plant || 'KIIC') : (before.plant || 'KIIC');
     const materialDescription = raw.material_description !== undefined ? cleanStr(raw.material_description, 300) : before.material_description;
     const model = raw.model !== undefined ? cleanStr(raw.model, 200) : before.model;
     const productType = raw.product_type !== undefined ? cleanStr(raw.product_type, 100) : before.product_type;
@@ -585,32 +1353,59 @@ export async function updatePart(db: PoolClient, actorId: number, idValue: unkno
     const isActive = raw.is_active !== undefined ? cleanBool(raw.is_active, before.is_active) : before.is_active;
     const sortOrder = raw.sort_order !== undefined ? cleanInt(raw.sort_order, before.sort_order) : before.sort_order;
 
-    await db.query(
-        `UPDATE part_variants
-         SET part_number=$1, check_area_code=$2, material_description=$3, model=$4, product_type=$5,
-             manufactured_by=$6, customer=$7, delivery_by=$8, supplier_name=$9, supplier_nick_name=$10,
-             unique_code=$11, is_active=$12, sort_order=$13, updated_at=now()
-         WHERE id=$14`,
-        [
-            partNumber,
-            checkAreaCode,
-            materialDescription,
-            model,
-            productType,
-            manufacturedBy,
-            customer,
-            deliveryBy,
-            supplierName,
-            supplierNickName,
-            uniqueCode,
-            isActive,
-            sortOrder,
-            before.id,
-        ]
-    );
+    if (hasExt) {
+        await db.query(
+            `UPDATE part_variants
+             SET part_number=$1, check_area_code=$2, plant=$3, material_description=$4, model=$5, product_type=$6,
+                 manufactured_by=$7, customer=$8, delivery_by=$9, supplier_name=$10, supplier_nick_name=$11,
+                 unique_code=$12, is_active=$13, sort_order=$14, updated_at=now()
+             WHERE id=$15`,
+            [
+                partNumber,
+                checkAreaCode,
+                plant,
+                materialDescription,
+                model,
+                productType,
+                manufacturedBy,
+                customer,
+                deliveryBy,
+                supplierName,
+                supplierNickName,
+                uniqueCode,
+                isActive,
+                sortOrder,
+                before.id,
+            ]
+        );
+    } else {
+        await db.query(
+            `UPDATE part_variants
+             SET part_number=$1, check_area_code=$2, material_description=$3, model=$4, product_type=$5,
+                 manufactured_by=$6, customer=$7, delivery_by=$8, supplier_name=$9, supplier_nick_name=$10,
+                 unique_code=$11, is_active=$12, sort_order=$13, updated_at=now()
+             WHERE id=$14`,
+            [
+                partNumber,
+                checkAreaCode,
+                materialDescription,
+                model,
+                productType,
+                manufacturedBy,
+                customer,
+                deliveryBy,
+                supplierName,
+                supplierNickName,
+                uniqueCode,
+                isActive,
+                sortOrder,
+                before.id,
+            ]
+        );
+    }
 
     if (Array.isArray(raw.working_area_ids)) {
-        const areaIds = await resolveWorkingAreaIdsForPart(db, checkAreaCode, raw.working_area_ids);
+        const areaIds = await resolveWorkingAreaIdsForPart(db, checkAreaCode, plant, raw.working_area_ids);
         await db.query('DELETE FROM part_variant_areas WHERE part_variant_id=$1', [before.id]);
         for (const areaId of areaIds) {
             await db.query('INSERT INTO part_variant_areas(part_variant_id, working_area_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [before.id, areaId]);
@@ -625,47 +1420,138 @@ export async function updatePart(db: PoolClient, actorId: number, idValue: unkno
         }
     }
 
+    await syncPartSubpartsAndNgTypes(db, before.id, raw);
+
+    await ensureBarcodeFolderForPart(db, {
+        partNumber,
+        plant,
+        partName: materialDescription,
+        description: model ? `Model: ${model}` : undefined,
+        actorId,
+    });
+
     const after = await getPartDetail(db, before.id);
-    await audit(db, actorId, 'master.part.update', 'part_variant', before.id, before, after);
+    await audit(db, actorId, 'master.part.update', 'part_variant', before.id, before, after, plant);
     return after;
 }
 
 /* ─── Read-Only Scoped Lookup for Inspection Form (No scan_logs side effects) ─── */
 
-export async function getActorAllowedAreas(actor: AccessUser, db: Pick<PoolClient, 'query'> = pool) {
+export async function getActorAllowedAreas(
+    actor: AccessUser,
+    dbOrQuery: Pick<PoolClient, 'query'> | Record<string, unknown> = pool,
+    maybeDb?: Pick<PoolClient, 'query'>
+) {
+    const isDb = typeof (dbOrQuery as Pick<PoolClient, 'query'>)?.query === 'function';
+    const db = isDb ? (dbOrQuery as Pick<PoolClient, 'query'>) : maybeDb || pool;
+    const query = isDb ? {} : (dbOrQuery as Record<string, unknown>);
+    const plant = normalizePlacementPlantFilter(query.plant);
+    const hasExt = await hasSimplificationSchema(db);
+    const hasPlace = await hasPlacementSchema(db);
+
     const scopeRes = await db.query(
         'SELECT area_reference, working_area_id FROM role_area_scopes WHERE role_id=$1',
         [actor.role_id]
     );
     const scopes = scopeRes.rows as { area_reference: string; working_area_id: number | null }[];
+    const selectCols = hasExt
+        ? 'id, code, name, area_type, plant, site_plant, source_check_areas, part_scope_mode'
+        : 'id, code, name, area_type, plant, source_check_areas, part_scope_mode';
+    const plantClause = plant && hasExt ? ' AND site_plant = $1' : '';
+
+    // Check if actor has an admin-assigned customer working area (CUSTOMER placement)
+    let customerAreaId: number | null = null;
+    if (hasPlace && actor.plant === 'CUSTOMER') {
+        const uRes = await db.query('SELECT customer_working_area_id FROM users WHERE id = $1', [actor.id]);
+        customerAreaId = (uRes.rows[0]?.customer_working_area_id as number | null) ?? null;
+    }
+
     if (!scopes.length) {
         return (
             await db.query(
-                'SELECT id, code, name, area_type, plant, source_check_areas, part_scope_mode FROM inspection_working_areas WHERE is_active ORDER BY sort_order ASC, lower(name) ASC, id ASC'
+                `SELECT ${selectCols} FROM inspection_working_areas WHERE is_active${plantClause} ORDER BY sort_order ASC, lower(name) ASC, id ASC`,
+                plant && hasExt ? [plant] : []
             )
         ).rows;
     }
     const refNames = scopes.map((s) => s.area_reference.toLowerCase());
     const refIds = scopes.map((s) => s.working_area_id).filter((id): id is number => Boolean(id));
+    if (customerAreaId && !refIds.includes(customerAreaId)) {
+        refIds.push(customerAreaId);
+    }
+    const includeAllExternal = actor.plant === 'CUSTOMER' && !customerAreaId;
+    const params: unknown[] = [refIds, refNames];
+    const pFilter = plant && hasExt ? (params.push(plant), ` AND site_plant = $${params.length}`) : '';
+    const externalClause = includeAllExternal ? " OR area_type = 'external'" : '';
     return (
         await db.query(
-            `SELECT id, code, name, area_type, plant, source_check_areas, part_scope_mode
+            `SELECT ${selectCols}
              FROM inspection_working_areas
-             WHERE is_active AND (id = ANY($1::int[]) OR lower(name) = ANY($2::text[]))
+             WHERE is_active AND (id = ANY($1::int[]) OR lower(name) = ANY($2::text[])${externalClause})${pFilter}
              ORDER BY sort_order ASC, lower(name) ASC, id ASC`,
-            [refIds, refNames]
+            params
         )
     ).rows;
 }
 
-export async function getIrqOptionsForActor(actor: AccessUser, db: Pick<PoolClient, 'query'> = pool) {
-    const [workingAreas, shifts, inspectionTypes, methods, ngTypes] = await Promise.all([
-        getActorAllowedAreas(actor, db),
+export async function getIrqOptionsForActor(
+    actor: AccessUser,
+    dbOrQuery: Pick<PoolClient, 'query'> | Record<string, unknown> = pool,
+    maybeDb?: Pick<PoolClient, 'query'>
+) {
+    const isDb = typeof (dbOrQuery as Pick<PoolClient, 'query'>)?.query === 'function';
+    const db = isDb ? (dbOrQuery as Pick<PoolClient, 'query'>) : maybeDb || pool;
+    const query = isDb ? {} : (dbOrQuery as Record<string, unknown>);
+    const plant = normalizePlantFilter(query.plant);
+    const hasExt = await hasSimplificationSchema(db);
+
+    const [workingAreas, shifts, inspectionTypes, methods, ngTypes, qgates] = await Promise.all([
+        getActorAllowedAreas(actor, query, db),
         db.query('SELECT id, code, name, start_time, end_time FROM inspection_shifts WHERE is_active ORDER BY sort_order ASC, id ASC'),
         db.query('SELECT id, code, name, category FROM inspection_types WHERE is_active ORDER BY sort_order ASC, id ASC'),
         db.query('SELECT id, code, name FROM inspection_methods WHERE is_active ORDER BY sort_order ASC, id ASC'),
-        db.query('SELECT id, code, name, ng_group FROM ng_types WHERE is_active ORDER BY sort_order ASC, lower(name) ASC, id ASC'),
+        hasExt
+            ? db.query(
+                  `SELECT nt.id, nt.code, nt.name, nt.ng_group, nt.plant,
+                          COALESCE((SELECT json_agg(pnt.part_variant_id ORDER BY pnt.part_variant_id)
+                                    FROM part_ng_types pnt WHERE pnt.ng_type_id = nt.id), '[]') AS mapped_part_ids
+                   FROM ng_types nt
+                   WHERE nt.is_active ${plant ? "AND (nt.plant = $1 OR nt.plant = 'ALL')" : ''}
+                   ORDER BY nt.sort_order ASC, lower(nt.name) ASC, nt.id ASC`,
+                  plant ? [plant] : []
+              )
+            : db.query('SELECT id, code, name, ng_group FROM ng_types WHERE is_active ORDER BY sort_order ASC, lower(name) ASC, id ASC'),
+        hasExt
+            ? db.query(
+                  `SELECT id, code, name, plant, working_area_id
+                   FROM inspection_qgates
+                   WHERE is_active ${plant ? 'AND plant = $1' : ''}
+                   ORDER BY plant ASC, sort_order ASC, lower(name) ASC, id ASC`,
+                  plant ? [plant] : []
+              )
+            : Promise.resolve({ rows: [] }),
     ]);
+
+    const sched = computeJakartaShiftAndWorkingDate();
+    const matchedShift =
+        shifts.rows.find((s: { code: string }) => s.code.toUpperCase() === sched.shift_code) ||
+        shifts.rows[0] ||
+        null;
+
+    let customerWorkingAreaId: number | null = null;
+    let customerWorkingAreaName: string | null = null;
+    const hasPlace = await hasPlacementSchema(db);
+    if (hasPlace && actor.plant === 'CUSTOMER') {
+        const uRes = await db.query(
+            `SELECT u.customer_working_area_id, a.name AS area_name
+             FROM users u
+             LEFT JOIN inspection_working_areas a ON a.id = u.customer_working_area_id
+             WHERE u.id = $1`,
+            [actor.id]
+        );
+        customerWorkingAreaId = (uRes.rows[0]?.customer_working_area_id as number | null) ?? null;
+        customerWorkingAreaName = (uRes.rows[0]?.area_name as string | null) ?? null;
+    }
 
     return {
         working_areas: workingAreas,
@@ -673,7 +1559,51 @@ export async function getIrqOptionsForActor(actor: AccessUser, db: Pick<PoolClie
         inspection_types: inspectionTypes.rows,
         methods: methods.rows,
         ng_types: ngTypes.rows,
+        qgates: qgates.rows,
+        auto_context: {
+            working_date: sched.working_date,
+            shift_id: matchedShift ? matchedShift.id : null,
+            shift_code: matchedShift ? matchedShift.code : sched.shift_code,
+            shift_name: matchedShift ? matchedShift.name : sched.shift_code,
+            jakarta_date: sched.jakarta_date,
+            jakarta_time: sched.jakarta_time,
+            actor_plant: actor.plant || 'KIIC',
+            customer_working_area_id: customerWorkingAreaId,
+            customer_working_area_name: customerWorkingAreaName,
+        },
     };
+}
+
+export async function resolveWorkingAreaBarcodeForActor(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    db: Pick<PoolClient, 'query'> = pool
+) {
+    const rawBarcode = typeof query.barcode === 'string' ? query.barcode.trim().slice(0, 150) : '';
+    if (!rawBarcode) fail(400, 'Kode barcode area kerja wajib diisi.');
+    const plant = normalizePlacementPlantFilter(query.plant);
+    const hasExt = await hasSimplificationSchema(db);
+    const selectCols = hasExt
+        ? 'id, code, name, area_type, plant, site_plant, source_check_areas, part_scope_mode'
+        : 'id, code, name, area_type, plant, source_check_areas, part_scope_mode';
+
+    const foundRes = await db.query(
+        `SELECT ${selectCols}
+         FROM inspection_working_areas
+         WHERE is_active AND (lower(code) = lower($1) OR lower(name) = lower($1))
+         ORDER BY ${plant && hasExt ? '(site_plant = $2) DESC,' : ''} id ASC
+         LIMIT 1`,
+        plant && hasExt ? [rawBarcode, plant] : [rawBarcode]
+    );
+    if (!foundRes.rowCount) {
+        fail(404, `Barcode area kerja "${rawBarcode}" tidak ditemukan di Data Master aktif.`);
+    }
+    const area = foundRes.rows[0];
+    const allowedAreas = await getActorAllowedAreas(actor, {}, db);
+    if (!allowedAreas.some((a: { id: number }) => a.id === area.id)) {
+        fail(403, `Anda tidak memiliki izin akses untuk area kerja "${area.name}".`);
+    }
+    return { area };
 }
 
 function buildAreaFilterSql(
@@ -709,14 +1639,21 @@ export async function searchPartsForActor(
 ) {
     const q = cleanStr(query.q, 120);
     const requestedAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
+    const plant = normalizePlantFilter(query.plant);
     const limit = Math.min(50, Math.max(1, cleanInt(query.limit, 20)));
-    const allowedAreas = await getActorAllowedAreas(actor, db);
+    const allowedAreas = await getActorAllowedAreas(actor, {}, db);
+    const hasExt = await hasSimplificationSchema(db);
 
     const conditions: string[] = ['p.is_active = true'];
     const params: unknown[] = [];
 
     const areaPredicate = buildAreaFilterSql(allowedAreas, requestedAreaId, params);
     if (areaPredicate) conditions.push(areaPredicate);
+
+    if (plant && hasExt) {
+        params.push(plant);
+        conditions.push(`p.plant = $${params.length}`);
+    }
 
     if (q) {
         params.push(`%${q}%`);
@@ -725,13 +1662,44 @@ export async function searchPartsForActor(
         );
     }
 
+    const hasLinesTbl = Boolean(
+        (await db.query("SELECT to_regclass(current_schema() || '.inspection_lines') AS tbl")).rows[0]?.tbl
+    );
+    let usageExpr = '0::int';
+    if (hasLinesTbl) {
+        if (requestedAreaId !== null) {
+            params.push(requestedAreaId);
+            usageExpr = `(SELECT COUNT(*)::int
+                          FROM inspection_lines l
+                          JOIN inspection_batches b ON b.id = l.batch_id
+                          WHERE b.status = 'active' AND b.working_area_id = $${params.length} AND l.part_variant_id = p.id)`;
+        } else {
+            usageExpr = `(SELECT COUNT(*)::int
+                          FROM inspection_lines l
+                          JOIN inspection_batches b ON b.id = l.batch_id
+                          WHERE b.status = 'active' AND l.part_variant_id = p.id)`;
+        }
+    }
+
+    const extraCols = hasExt
+        ? `, p.plant,
+                COALESCE((SELECT json_agg(json_build_object('id', s.id, 'code', s.code, 'name', s.name) ORDER BY pvs.sort_order, lower(s.name), s.id)
+                          FROM part_variant_subparts pvs JOIN subparts s ON s.id = pvs.subpart_id
+                          WHERE pvs.part_variant_id = p.id AND s.is_active), '[]') AS subparts,
+                COALESCE((SELECT json_agg(pnt.ng_type_id ORDER BY pnt.sort_order, pnt.ng_type_id)
+                          FROM part_ng_types pnt JOIN ng_types nt ON nt.id = pnt.ng_type_id
+                          WHERE pnt.part_variant_id = p.id AND nt.is_active), '[]') AS ng_type_ids`
+        : '';
+
     params.push(limit);
     const res = await db.query(
         `SELECT p.id, p.part_number, p.check_area_code, p.material_description, p.model, p.product_type,
-                p.manufactured_by, p.customer, p.delivery_by, p.supplier_name, p.unique_code
+                p.manufactured_by, p.customer, p.delivery_by, p.supplier_name, p.unique_code,
+                ${usageExpr} AS usage_count
+                ${extraCols}
          FROM part_variants p
          WHERE ${conditions.join(' AND ')}
-         ORDER BY lower(p.part_number) ASC, p.sort_order ASC, p.id ASC
+         ORDER BY usage_count DESC, lower(p.part_number) ASC, p.sort_order ASC, p.id ASC
          LIMIT $${params.length}`,
         params
     );
@@ -747,12 +1715,19 @@ export async function resolveBarcodeForActor(
     const rawBarcode = typeof query.barcode === 'string' ? query.barcode.trim().slice(0, 300) : '';
     if (!rawBarcode) fail(400, 'Kode barcode wajib diisi.');
     const requestedAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
-    const allowedAreas = await getActorAllowedAreas(actor, db);
+    const plant = normalizePlantFilter(query.plant);
+    const allowedAreas = await getActorAllowedAreas(actor, {}, db);
+    const hasExt = await hasSimplificationSchema(db);
 
     const conditions: string[] = ['p.is_active = true'];
     const params: unknown[] = [];
     const areaPredicate = buildAreaFilterSql(allowedAreas, requestedAreaId, params);
     if (areaPredicate) conditions.push(areaPredicate);
+
+    if (plant && hasExt) {
+        params.push(plant);
+        conditions.push(`p.plant = $${params.length}`);
+    }
 
     params.push(rawBarcode);
     const bIdx = params.length;
@@ -760,9 +1735,20 @@ export async function resolveBarcodeForActor(
         `(lower(p.part_number) = lower($${bIdx}) OR lower(p.unique_code) = lower($${bIdx}) OR EXISTS (SELECT 1 FROM part_barcode_aliases ba WHERE ba.part_variant_id = p.id AND ba.is_active AND lower(ba.barcode_value) = lower($${bIdx})))`
     );
 
+    const extraCols = hasExt
+        ? `, p.plant,
+                COALESCE((SELECT json_agg(json_build_object('id', s.id, 'code', s.code, 'name', s.name) ORDER BY pvs.sort_order, lower(s.name), s.id)
+                          FROM part_variant_subparts pvs JOIN subparts s ON s.id = pvs.subpart_id
+                          WHERE pvs.part_variant_id = p.id AND s.is_active), '[]') AS subparts,
+                COALESCE((SELECT json_agg(pnt.ng_type_id ORDER BY pnt.sort_order, pnt.ng_type_id)
+                          FROM part_ng_types pnt JOIN ng_types nt ON nt.id = pnt.ng_type_id
+                          WHERE pnt.part_variant_id = p.id AND nt.is_active), '[]') AS ng_type_ids`
+        : '';
+
     const res = await db.query(
         `SELECT p.id, p.part_number, p.check_area_code, p.material_description, p.model,
                 p.product_type, p.manufactured_by, p.customer, p.delivery_by, p.supplier_name, p.unique_code
+                ${extraCols}
          FROM part_variants p
          WHERE ${conditions.join(' AND ')}
          ORDER BY lower(p.unique_code) ASC, p.id ASC

@@ -3,18 +3,22 @@
 Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari branch `development` ke branch `main` (production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`).
 
 > **PERINGATAN KRUSIAL:**  
-> Workflow produksi ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) hanya melakukan build, sync `node_modules`, dan restart PM2—**TIDAK menjalankan migrasi database `003`–`009` secara otomatis**.  
-> Aplikasi hasil merge `development` **wajib** memakai database yang sudah dimigrasi hingga `009_irq_audit_ui`. Jangan membiarkan build baru berjalan terhadap skema database produksi lama.
+> Workflow produksi ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) hanya melakukan build, sync `node_modules`, dan restart PM2—**TIDAK menjalankan migrasi database `003`–`013` secara otomatis**.  
+> Aplikasi hasil merge `development` **wajib** memakai database yang sudah dimigrasi hingga `013_admin_qc_user_manage`. Jangan membiarkan build baru berjalan terhadap skema database produksi lama.
 
 ---
 
 ## Fase 1 — Persiapan & Pengecekan Sebelum Merge (Di PC / Git)
 
 1. **Pastikan UAT di environment Dev (`:3011` / `D:\itsp-scanner-qa-dev`) sudah lulus semua alur:**
-   - Login, RBAC, Manajemen Role (`/roles`), User Management & Import (`/users`)
-   - Workstations (`/computers`), Folders & Videos (`/videos`), Scanner Mode (`/scan`, `/`)
-   - Data Master (`/master`), Input Inspeksi (`/inspections/new`), Riwayat & Approval Edit (`/inspections`)
-   - Import Excel Riwayat (`/imports`), Dashboard Inspeksi (`/inspection-dashboard`), Audit Log (`/audit`)
+   - Login (termasuk tombol login adaptif), RBAC, Manajemen Role (`/roles`), User Management & Penempatan KIIC/GIIC/Customer (`/users`) termasuk akses **Admin QC**
+   - Workspace Switcher **KIIC / GIIC** di Sidebar & Navbar (khusus Super Admin, Admin QC, Supervisor)
+   - Workstations (`/computers/kiic`, `/computers/giic`), Folders & Videos (`/videos/kiic`, `/videos/giic`), Export & Logs (`/logs/kiic`, `/logs/giic`), Scanner Mode (`/scan`, `/`)
+   - Data Master (`/master/kiic`, `/master/giic`) termasuk penautan Part ↔ Subpart ↔ Jenis NG ↔ Area Kerja lewat pencarian & scan QR/Barcode
+   - Cetak Barcode & QR Code A4 (`/barcodes/kiic`, `/barcodes/giic`) — cetak langsung & unduh PDF A4
+   - Input Inspeksi (`/inspections/new`): scan barcode Area Kerja hands-free, **QGate wajib dipilih**, Subpart per Part, upload foto (<=1 MB, maks. 3 foto), mode **SME Check**, auto-tanggal/shift WIB, dan mode Operator **Customer**
+   - Riwayat & Approval Edit (`/inspections`) + notifikasi Supervisor + export Excel/CSV/PDF
+   - Import Excel Riwayat (`/imports/kiic`, `/imports/giic`), Dashboard Inspeksi (`/inspection-dashboard`), Audit Log (`/audit`) dengan filter KIIC/GIIC/Customer
 2. **Audit diff & kebersihan branch `development`:**
    ```powershell
    git fetch origin
@@ -53,24 +57,34 @@ Lakukan langkah ini di **server Windows** sebelum push/merge ke `main`:
    npx pm2 stop system-qgate
    ```
 
-4. **Backup FULL database produksi `system_qgate` sebelum migrasi:**
+4. **Backup FULL database produksi `system_qgate` DAN folder video `uploads/` sebelum migrasi:**
    ```powershell
    $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
    & "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" `
      -h 127.0.0.1 -p 5432 -U <DB_OWNER_PROD> `
      -F c -f "D:\backup_prod_system_qgate_${stamp}.dump" `
      system_qgate
+
+   # Backup salinan folder video eksisting (opsional tapi sangat disarankan sebelum import Part Master pertama)
+   robocopy "D:\itsp-scanner-qa\server\uploads" "D:\backup_prod_uploads_${stamp}" /E /R:2 /W:1 /NP /NFL /NDL /MT:8
    ```
+
+> **Skenario Perlindungan Folder & Video Eksisting di Production (Anti-Tumpang Tindih / Anti-Hapus):**
+> - Di production sudah ada folder video per Part Number di `uploads/` dan tabel `barcode_folders`.
+> - Kode baru (`ensureBarcodeFolderForPart` di `server/src/utils/barcodeFolder.ts`) **selalu memeriksa tabel `barcode_folders` terlebih dahulu secara case-insensitive (`lower(barcode) = lower($partNumber)`)** sebelum membuat folder baru.
+> - **Jika folder/baris untuk Part Number tersebut sudah ada di production**: sistem **TIDAK menghapus, TIDAK menimpa, TIDAK memindahkan, dan TIDAK membuat baris/folder duplikat** — seluruh video SOP lama tetap terhubung utuh tanpa perlu upload ulang.
+> - **Jika Part Number benar-benar baru** (belum ada di `barcode_folders`): sistem otomatis membuat folder fisik baru di `uploads/<PLANT>/<part_number>` (`KIIC` atau `GIIC`) dan mendaftarkannya ke `barcode_folders`.
+> - **Saran urutan di Production**: setelah migrasi DB selesai, lakukan pengecekan cepat tabel `barcode_folders` (`SELECT count(*), plant FROM barcode_folders GROUP BY plant;`) untuk memastikan semua folder legacy sudah ber-`plant` benar (default `KIIC`; bila ada folder khusus GIIC bisa diperbarui kolom `plant = 'GIIC'` tanpa memindahkan file fisiknya).
 
 ---
 
-## Fase 3 — Migrasi Database Production (`003` s.d. `009`) Sebelum Start Build Baru
+## Fase 3 — Migrasi Database Production (`003` s.d. `013`) Sebelum Start Build Baru
 
 Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** saat `system-qgate` masih dalam kondisi `stop`.  
 *(Bisa dijalankan dari checkout source `development` yang sudah punya dependency `tsx`, misalnya `D:\itsp-scanner-qa-dev\server` atau checkout temp di server, dengan target `MIGRATION_DATABASE_URL` ke DB **produksi `system_qgate`**.)*
 
 > **Penting tentang user PostgreSQL:**  
-> Gunakan user PostgreSQL yang menjadi **owner tabel produksi** (misalnya owner tabel legacy, bukan user aplikasi berizin terbatas), karena migrasi `003` melakukan `ALTER TABLE users` dan membuat trigger `qgate_guard_last_access_admin`.
+> Gunakan user PostgreSQL yang menjadi **owner tabel produksi** (misalnya owner tabel legacy, bukan user aplikasi berizin terbatas), karena migrasi `003` melakukan `ALTER TABLE users` dan membuat trigger `qgate_guard_last_access_admin`, serta migrasi `010`–`013` menambah tabel `inspection_qgates`, `subparts`, `part_variant_subparts`, `part_ng_types`, `inspection_line_photos`, dan memperbarui menu/role.
 
 1. **Set target `MIGRATION_DATABASE_URL` di sesi PowerShell server (jangan ke DB dev/test!):**
    ```powershell
@@ -89,7 +103,7 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
    - Jika `003` menampilkan akun pada `"unknown"`, selesaikan dulu mapping `role` akun legacy tersebut sebelum `apply`.
    - Jika `004` melaporkan `"ready": false` beserta daftar `conflicts`, rapikan dulu duplikat kapitalisasi identifier di tabel `users` sebelum `apply`.
 
-3. **Apply seluruh migrasi `003`–`009` secara berurutan:**
+3. **Apply seluruh migrasi `003`–`013` secara berurutan:**
    ```powershell
    $migrations = @(
      "scripts/migrations/run.ts",
@@ -98,7 +112,11 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
      "scripts/migrations/run-inspections.ts",
      "scripts/migrations/run-imports.ts",
      "scripts/migrations/run-dashboard.ts",
-     "scripts/migrations/run-audit.ts"
+     "scripts/migrations/run-audit.ts",
+     "scripts/migrations/run-operator-simplification.ts",
+     "scripts/migrations/run-plant-placement.ts",
+     "scripts/migrations/run-barcode-menu.ts",
+     "scripts/migrations/run-admin-qc-user-manage.ts"
    )
 
    foreach ($mig in $migrations) {
@@ -125,15 +143,26 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
 5. **Verifikasi read-only hasil migrasi di `system_qgate`:**
    ```sql
    SELECT id, applied_at FROM qgate_schema_migrations ORDER BY id;
-   -- Harus berisi 7 baris: 003_access_foundation s.d. 009_irq_audit_ui
+   -- Harus berisi 11 baris: 003_access_foundation s.d. 013_admin_qc_user_manage
 
-   SELECT key, route, is_available FROM menu_registry ORDER BY sort_order, key;
-   -- Ke-13 menu harus memiliki is_available = true
+   SELECT key, parent_key, route, is_available FROM menu_registry ORDER BY sort_order, key;
+   -- Semua menu termasuk subnav KIIC/GIIC (videos, scan_logs, workstations, master, import.excel, barcodes) harus is_available = true
 
-   SELECT u.id, u.username, u.role, u.is_active, r.name AS role_name
+   SELECT r.name, array_agg(p.key ORDER BY p.key) AS perms
+   FROM roles r
+   JOIN role_permissions rp ON rp.role_id = r.id
+   JOIN permissions p ON p.id = rp.permission_id
+   WHERE lower(r.name) = 'admin qc'
+   GROUP BY r.name;
+   -- Pastikan Admin QC memiliki 'user.manage' dan 'user.import' (tetapi TIDAK memiliki 'role.manage')
+
+   SELECT plant, count(*) AS total_qgates FROM inspection_qgates WHERE is_active GROUP BY plant;
+   -- Pastikan KIIC dan GIIC masing-masing memiliki QGate aktif agar form Input Inspeksi siap dipakai
+
+   SELECT u.id, u.username, u.role, u.plant, u.is_active, r.name AS role_name
    FROM users u LEFT JOIN roles r ON r.id = u.role_id
    ORDER BY u.id;
-   -- Pastikan seluruh user aktif produksi memiliki role_name yang valid
+   -- Pastikan seluruh user aktif produksi memiliki role_name & plant (KIIC/GIIC/CUSTOMER) yang valid
    ```
 
 ---
@@ -168,10 +197,13 @@ git push origin main
 2. Smoke test dari browser PC LAN (`http://<IP-SERVER>:3010`):
    - `GET /api/health` mengembalikan HTTP `200` (`online`)
    - Login akun admin/operator lama berjalan dengan password & MFA eksisting
-   - Menu **Manajemen Role**, **Data Master**, **Input Inspeksi**, **Riwayat Input**, **Import Excel**, **Dashboard Inspeksi**, dan **Audit Log** tampil sesuai role
-   - Scan barcode di workstation tetap memutar video SOP `uploads/` tanpa error
+   - Menu **Manajemen Role**, **User Management** (termasuk untuk Admin QC), **Data Master KIIC/GIIC**, **Cetak Barcode KIIC/GIIC**, **Input Inspeksi**, **Riwayat Input**, **Import Excel**, **Dashboard Inspeksi**, dan **Audit Log** tampil sesuai role
+   - Scan barcode di workstation tetap memutar seluruh video SOP lama di `uploads/` tanpa error dan tanpa duplikasi folder
+   - Di **Input Inspeksi**: scan barcode Area Kerja mengisi otomatis, QGate wajib dipilih dahulu, upload foto (<=1 MB, maks. 3 foto) dan mode **SME Check** berjalan mulus
+   - Di **Data Master**: penautan Part ↔ Subpart ↔ Jenis NG ↔ Area Kerja via pencarian & scan QR/Barcode tersimpan akurat
    - Client IP pada log tetap terbaca IP PC operator (bukan `127.0.0.1` jika di belakang IIS + `TRUST_PROXY=1`)
-3. *(Opsional)* Setelah rilis stabil, bila ada data master produksi yang perlu ditambah atau alias inspektor riwayat Excel yang perlu dimapping, lengkapi lewat UI `/master` dan `/imports` di produksi.
+3. *(Opsional)* Setelah rilis stabil, lengkapi Master Part/Subpart/QGate/Area Customer dan penempatan operator (`KIIC`/`GIIC`/`CUSTOMER`) lewat UI `/master` dan `/users` di produksi.
+4. *(Jika perlu APK terbaru di HP/Honeywell EDA52)* Jalankan workflow **Build Android APK** atau compile Gradle `assembleDebug` dan perbarui file `.apk` + `release.json` di `server/apk-releases/`.
 
 ---
 

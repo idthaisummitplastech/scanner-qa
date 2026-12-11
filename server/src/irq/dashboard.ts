@@ -9,6 +9,7 @@ function fail(status: number, message: string): never {
     throw new Error(message);
 }
 import { cleanText, getActorScopeConstraint, parseStrictPositiveInt, validateIsoDateString } from './validation';
+import { hasSimplificationSchema, normalizePlacementPlantFilter } from './masters';
 
 function getJakartaTodayIso(): string {
     return new Intl.DateTimeFormat('en-CA', {
@@ -32,6 +33,7 @@ interface FilterBuildResult {
     lineWhereSql: string;
     lineParams: unknown[];
     defectWhereExtra: string;
+    hasExt: boolean;
     appliedFilters: {
         from: string | null;
         to: string | null;
@@ -39,6 +41,7 @@ interface FilterBuildResult {
         granularity: 'day' | 'week' | 'month';
         check_category: 'all' | 'initial' | 'recheck';
         source_type: 'all' | 'form' | 'excel_import';
+        plant: 'all' | 'KIIC' | 'GIIC' | 'CUSTOMER';
         working_area_id: number | null;
         shift_id: number | null;
         inspection_type_id: number | null;
@@ -59,6 +62,7 @@ async function buildDashboardFilters(
     pool: Pool
 ): Promise<FilterBuildResult> {
     const scope = await getActorScopeConstraint(actor, pool);
+    const hasExt = await hasSimplificationSchema(pool);
     const conditions: string[] = ["b.status = 'active'"];
     const params: unknown[] = [];
 
@@ -155,6 +159,18 @@ async function buildDashboardFilters(
         conditions.push(`b.source_type = $${params.length}`);
     }
 
+    const plantFilter = normalizePlacementPlantFilter(query.plant);
+    if (plantFilter) {
+        params.push(plantFilter);
+        if (hasExt) {
+            conditions.push(`b.plant = $${params.length}`);
+        } else {
+            conditions.push(
+                `EXISTS (SELECT 1 FROM inspection_working_areas a_p WHERE a_p.id = b.working_area_id AND upper(a_p.plant) = $${params.length})`
+            );
+        }
+    }
+
     const customer = cleanText(query.customer, 100);
     if (customer) {
         params.push(`%${customer}%`);
@@ -203,6 +219,7 @@ async function buildDashboardFilters(
         lineWhereSql: `WHERE ${conditions.join(' AND ')}`,
         lineParams: params,
         defectWhereExtra,
+        hasExt,
         appliedFilters: {
             from,
             to,
@@ -210,6 +227,7 @@ async function buildDashboardFilters(
             granularity,
             check_category: checkCategory,
             source_type: sourceType,
+            plant: plantFilter || 'all',
             working_area_id: workingAreaId,
             shift_id: shiftId,
             inspection_type_id: inspectionTypeId,
@@ -234,7 +252,7 @@ export async function getInspectionDashboardSummary(
     const baseJoin = `
       FROM inspection_batches b
       JOIN inspection_lines l ON l.batch_id = b.id
-      JOIN inspection_types it ON it.id = b.inspection_type_id
+      LEFT JOIN inspection_types it ON it.id = b.inspection_type_id
       ${BASE_INSPECTOR_JOIN}
       ${f.lineWhereSql}
     `;
@@ -317,7 +335,7 @@ export async function getInspectionDashboardSummary(
            COALESCE(SUM(d.repair_ok_qty), 0)::bigint AS repair_ok_qty
          FROM inspection_batches b
          JOIN inspection_lines l ON l.batch_id = b.id
-         JOIN inspection_types it ON it.id = b.inspection_type_id
+         LEFT JOIN inspection_types it ON it.id = b.inspection_type_id
          JOIN inspection_line_defects d ON d.line_id = l.id
          LEFT JOIN ng_types nt ON nt.id = d.ng_type_id
          ${BASE_INSPECTOR_JOIN}
@@ -357,7 +375,7 @@ export async function getInspectionDashboardSummary(
            COUNT(DISTINCT b.id)::int AS batch_count
          FROM inspection_batches b
          JOIN inspection_lines l ON l.batch_id = b.id
-         JOIN inspection_types it ON it.id = b.inspection_type_id
+         LEFT JOIN inspection_types it ON it.id = b.inspection_type_id
          LEFT JOIN inspection_working_areas wa ON wa.id = b.working_area_id
          ${BASE_INSPECTOR_JOIN}
          ${f.lineWhereSql}
@@ -584,7 +602,7 @@ export async function getInspectionDashboardRecords(
     const baseJoin = `
       FROM inspection_batches b
       JOIN inspection_lines l ON l.batch_id = b.id
-      JOIN inspection_types it ON it.id = b.inspection_type_id
+      LEFT JOIN inspection_types it ON it.id = b.inspection_type_id
       ${BASE_INSPECTOR_JOIN}
       ${f.lineWhereSql}
     `;
@@ -597,6 +615,7 @@ export async function getInspectionDashboardRecords(
         `SELECT
            b.id AS batch_id,
            b.receipt_code,
+           ${f.hasExt ? "b.plant, b.qgate_name_snapshot AS qgate_name," : "'KIIC'::text AS plant, ''::text AS qgate_name,"}
            to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
            b.shift_name_snapshot AS shift_name,
            b.working_area_name_snapshot AS working_area_name,
@@ -608,6 +627,7 @@ export async function getInspectionDashboardRecords(
            l.method_name_snapshot AS method_name,
            l.part_number,
            l.part_name,
+           ${f.hasExt ? "l.subpart_name_snapshot AS subpart_name," : "''::text AS subpart_name,"}
            l.model,
            l.customer,
            l.manufactured_by,
@@ -671,7 +691,7 @@ export async function exportInspectionDashboardWorkbook(
            l.remarks
          FROM inspection_batches b
          JOIN inspection_lines l ON l.batch_id = b.id
-         JOIN inspection_types it ON it.id = b.inspection_type_id
+         LEFT JOIN inspection_types it ON it.id = b.inspection_type_id
          ${BASE_INSPECTOR_JOIN}
          ${f.lineWhereSql}
          ORDER BY b.working_date DESC, b.id DESC, l.line_order ASC

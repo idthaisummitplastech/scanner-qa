@@ -15,7 +15,11 @@
     "irq:inspections:migrate": "tsx scripts/migrations/run-inspections.ts",
     "irq:imports:migrate": "tsx scripts/migrations/run-imports.ts",
     "irq:dashboard:migrate": "tsx scripts/migrations/run-dashboard.ts",
-    "irq:audit:migrate": "tsx scripts/migrations/run-audit.ts"
+    "irq:audit:migrate": "tsx scripts/migrations/run-audit.ts",
+    "irq:operator-simplification:migrate": "tsx scripts/migrations/run-operator-simplification.ts",
+    "irq:plant-placement:migrate": "tsx scripts/migrations/run-plant-placement.ts",
+    "irq:barcode-menu:migrate": "tsx scripts/migrations/run-barcode-menu.ts",
+    "irq:admin-qc-user-manage:migrate": "tsx scripts/migrations/run-admin-qc-user-manage.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

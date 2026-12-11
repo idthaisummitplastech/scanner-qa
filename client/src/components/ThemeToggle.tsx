@@ -9,24 +9,11 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
     <button
       type="button"
       onClick={toggleTheme}
-      className={`relative p-2 rounded-xl border transition-all duration-300 flex items-center justify-center group ${
-        isDark
-          ? 'bg-slate-900 hover:bg-slate-800 border-slate-700/80 text-amber-400 hover:text-amber-300 shadow-sm'
-          : 'bg-white hover:bg-slate-50 border-slate-200 text-amber-500 hover:text-amber-600 shadow-sm'
-      } ${className}`}
-      title={isDark ? 'Ganti ke Mode Terang (Light Mode)' : 'Ganti ke Mode Gelap (Dark Mode)'}
+      className={`p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition flex items-center justify-center ${className}`}
+      title={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
       aria-label="Toggle Dark and Light Mode"
     >
-      <div className="relative w-4 h-4 flex items-center justify-center">
-        {isDark ? (
-          <Moon className="w-4 h-4 transition-transform duration-300 group-hover:-rotate-12" />
-        ) : (
-          <Sun className="w-4 h-4 transition-transform duration-300 group-hover:rotate-45" />
-        )}
-      </div>
-      <span className="sr-only">
-        {isDark ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
-      </span>
+      {isDark ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
     </button>
   );
 };
