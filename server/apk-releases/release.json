@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.9",
-  "versionCode": 11,
-  "notes": "APK System-QGate v2.0.9: Isolasi ketat daftar Part sesuai Plant Location aktif (GIIC tidak lagi mencampur part KIIC), alur scan otomatis tanpa klik ulang dari scan Location langsung ke scan Part (Honeywell Laser & Kamera), serta update in-place tanpa uninstall."
+  "versionName": "2.0.10",
+  "versionCode": 12,
+  "notes": "APK System-QGate v2.0.10: Perbaikan reset otomatis seluruh isian form & ID pengiriman baru segera setelah Kirim berhasil (menjaga Location & Area Kerja tetap terpasang sampai scan Location baru), penanda error otomatis di dekat tombol Kirim serta auto-scroll & sorot merah ke kolom yang kurang, plus update in-place tanpa uninstall."
 }

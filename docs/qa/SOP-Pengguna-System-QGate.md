@@ -93,7 +93,9 @@ Apabila **Total NG > 0**, bagian **Rincian Jenis NG** akan muncul otomatis:
 4. Unggah **Foto Bukti NG** langsung di dalam baris Detail NG tersebut:
    - **Maksimal 3 foto untuk setiap Detail NG**, ukuran maksimal **1 MB per foto** (aplikasi akan mengompres foto kamera secara otomatis agar ringan).
    - Jika dalam 1 part ditemukan lebih dari satu jenis NG, klik **+ Tambah Jenis NG** — baris Detail NG kedua juga memiliki slot upload **3 foto terpisah** sendiri!
-5. Jika masih ada part lain yang diperiksa pada batch yang sama, klik **+ Tambah Part**. Setelah lengkap, tekan **Simpan Data Inspeksi**.
+5. Jika masih ada part lain yang diperiksa pada batch yang sama, klik **+ Tambah Part**. Setelah lengkap, tekan **Kirim Data Inspeksi**:
+   - Jika ada kolom yang belum diisi atau jumlah belum sesuai, layar **otomatis bergulir tepat ke kolom yang bermasalah** dan ringkasan error muncul di dekat tombol **Kirim Data Inspeksi** agar langsung terlihat.
+   - Begitu pengiriman **berhasil**, seluruh isian part dan jumlah **langsung di-reset otomatis** (siap untuk batch berikutnya dengan ID pengiriman baru), sementara **Location & Area Kerja tetap dipertahankan** sampai Anda scan atau memilih Location/Area baru.
 
 ---
 

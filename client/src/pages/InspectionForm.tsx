@@ -820,6 +820,8 @@ export const InspectionForm: React.FC = () => {
     const [lines, setLines] = useState<FormLineDraft[]>([createBlankLine()]);
 
     const [fieldErrors, setFieldErrors] = useState<FieldErrorEntry[]>([]);
+    const [highlightedErrorKey, setHighlightedErrorKey] = useState<string | null>(null);
+    const highlightTimerRef = useRef<number | null>(null);
     const [submitError, setSubmitError] = useState<string | null>(null);
     const [uncertainWarning, setUncertainWarning] = useState<string | null>(null);
     const [draftMessage, setDraftMessage] = useState<string | null>(null);
@@ -1021,12 +1023,17 @@ export const InspectionForm: React.FC = () => {
                                     photos: [],
                                 }))
                             );
+                            const hasSelectedPartInDraft = parsed.lines.some(
+                                (l: Partial<FormLineDraft>) => Boolean(l.part_variant_id)
+                            );
                             setOperationId(
-                                typeof parsed.operationId === 'string' && parsed.operationId
+                                hasSelectedPartInDraft &&
+                                    typeof parsed.operationId === 'string' &&
+                                    parsed.operationId
                                     ? parsed.operationId
                                     : generateUuid()
                             );
-                            setRestoredFromDraft(true);
+                            setRestoredFromDraft(hasSelectedPartInDraft);
                             loadedDraft = true;
                         }
                     }
@@ -1150,7 +1157,9 @@ export const InspectionForm: React.FC = () => {
         );
         setLines([createBlankLine(defaultMethod)]);
         setOperationId(generateUuid());
+        setPendingPartMatches(null);
         setFieldErrors([]);
+        setHighlightedErrorKey(null);
         setSubmitError(null);
         setUncertainWarning(null);
         setRestoredFromDraft(false);
@@ -1161,11 +1170,79 @@ export const InspectionForm: React.FC = () => {
         receiptModalRef,
         () => {
             setReceipt(null);
-            clearDraft(true);
+            focusHardwareScannerAfterLocation();
         },
         false,
         Boolean(receipt)
     );
+
+    const getFieldErrorDomKey = useCallback((entry: FieldErrorEntry): string => {
+        if (entry.lineIndex === undefined) return entry.field;
+        if (entry.defectIndex !== undefined) {
+            return `line-${entry.lineIndex}-defect-${entry.defectIndex}-${entry.field}`;
+        }
+        return `line-${entry.lineIndex}-${entry.field}`;
+    }, []);
+
+    const errorHighlightClass = useCallback(
+        (domKey: string) =>
+            highlightedErrorKey === domKey
+                ? 'ring-2 ring-rose-500 ring-offset-2 ring-offset-white dark:ring-offset-slate-900 rounded-xl animate-pulse'
+                : '',
+        [highlightedErrorKey]
+    );
+
+    const scrollToErrorEntry = useCallback(
+        (entry?: FieldErrorEntry) => {
+            window.setTimeout(() => {
+                if (entry) {
+                    const domKey = getFieldErrorDomKey(entry);
+                    const candidateKeys = [domKey];
+                    if (entry.lineIndex !== undefined && entry.defectIndex !== undefined) {
+                        candidateKeys.push(`line-${entry.lineIndex}-defect-${entry.defectIndex}`);
+                    }
+                    if (entry.lineIndex !== undefined) {
+                        candidateKeys.push(`line-${entry.lineIndex}-defects`, `line-${entry.lineIndex}`);
+                    }
+                    for (const key of candidateKeys) {
+                        const el = document.querySelector<HTMLElement>(`[data-error-key="${key}"]`);
+                        if (el) {
+                            setHighlightedErrorKey(key);
+                            if (highlightTimerRef.current !== null) {
+                                window.clearTimeout(highlightTimerRef.current);
+                            }
+                            highlightTimerRef.current = window.setTimeout(() => {
+                                setHighlightedErrorKey(null);
+                            }, 2800);
+                            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            const focusTarget = el.matches('input, select, button, textarea')
+                                ? el
+                                : el.querySelector<HTMLElement>(
+                                      'select:not([disabled]), input:not([disabled]):not([type="file"]), button:not([disabled])'
+                                  );
+                            if (focusTarget) {
+                                focusTarget.focus({ preventScroll: true });
+                            }
+                            return;
+                        }
+                    }
+                }
+                const banner =
+                    document.getElementById('form-top-error-banner') ||
+                    document.getElementById('bottom-error-summary');
+                banner?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 60);
+        },
+        [getFieldErrorDomKey]
+    );
+
+    useEffect(() => {
+        return () => {
+            if (highlightTimerRef.current !== null) {
+                window.clearTimeout(highlightTimerRef.current);
+            }
+        };
+    }, []);
 
     const headerErrors = useMemo(() => {
         const map = new Map<string, string>();
@@ -2042,21 +2119,66 @@ export const InspectionForm: React.FC = () => {
                     });
                 }
                 line.defects.forEach((def, dIdx) => {
+                    if (!def.ng_type_id) {
+                        clientErrors.push({
+                            field: 'ng_type_id',
+                            lineIndex: idx,
+                            defectIndex: dIdx,
+                            message: `Baris #${idx + 1} Detail NG #${dIdx + 1}: Jenis NG wajib dipilih.`,
+                        });
+                    }
+                    if (!isStrictIntText(def.ng_qty) || Number(def.ng_qty) < 1) {
+                        clientErrors.push({
+                            field: 'ng_qty',
+                            lineIndex: idx,
+                            defectIndex: dIdx,
+                            message: `Baris #${idx + 1} Detail NG #${dIdx + 1}: Qty NG minimal 1.`,
+                        });
+                    }
+                    if (def.repair_ok_qty.trim() !== '' && !isStrictIntText(def.repair_ok_qty)) {
+                        clientErrors.push({
+                            field: 'repair_ok_qty',
+                            lineIndex: idx,
+                            defectIndex: dIdx,
+                            message: `Baris #${idx + 1} Detail NG #${dIdx + 1}: Repair OK harus berupa angka bulat.`,
+                        });
+                    }
                     if (def.photos.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
                         clientErrors.push({
                             field: 'photos',
                             lineIndex: idx,
                             defectIndex: dIdx,
-                            message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto untuk setiap detail NG.`,
+                            message: `Baris #${idx + 1} Detail NG #${dIdx + 1}: Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto.`,
                         });
                     }
                 });
+                const ngTotalNum = isStrictIntText(line.total_ng) ? Number(line.total_ng) : 0;
+                if (ngTotalNum > 0) {
+                    if (line.defects.length === 0) {
+                        clientErrors.push({
+                            field: 'defects',
+                            lineIndex: idx,
+                            message: `Baris #${idx + 1}: Tambahkan minimal 1 rincian Jenis NG karena Total NG = ${ngTotalNum}.`,
+                        });
+                    } else {
+                        const sumDefNg = line.defects.reduce((s, d) => s + toIntOrZero(d.ng_qty), 0);
+                        if (sumDefNg !== ngTotalNum) {
+                            clientErrors.push({
+                                field: 'defects',
+                                lineIndex: idx,
+                                message: `Baris #${idx + 1}: Total Qty rincian NG (${sumDefNg}) harus sama dengan Total NG (${ngTotalNum}).`,
+                            });
+                        }
+                    }
+                }
             }
         });
 
         if (clientErrors.length > 0) {
             setFieldErrors(clientErrors);
             setSubmitError(clientErrors[0].message);
+            hapticTap();
+            scrollToErrorEntry(clientErrors[0]);
             return;
         }
 
@@ -2216,8 +2338,8 @@ export const InspectionForm: React.FC = () => {
             });
 
             hapticSuccess();
-            if (draftKey) localStorage.removeItem(draftKey);
-            setRestoredFromDraft(false);
+            // Immediately reset all form inputs & mint fresh operationId while preserving Location & Area Kerja
+            clearDraft(true);
             setReceipt(res.batch);
         } catch (err) {
             if (isConnectivityFailure(err)) {
@@ -2228,7 +2350,7 @@ export const InspectionForm: React.FC = () => {
                         batch: ReceiptState | null;
                     }>(`/inspections/operations/${operationId}`);
                     if (check.exists && check.batch) {
-                        if (draftKey) localStorage.removeItem(draftKey);
+                        clearDraft(true);
                         setReceipt(check.batch);
                         return;
                     }
@@ -2240,9 +2362,18 @@ export const InspectionForm: React.FC = () => {
                 if (err.fieldErrors.length > 0) {
                     setFieldErrors(err.fieldErrors);
                 }
-                setSubmitError(toFriendlyErrorMessage(err));
+                if (err.status === 409 && /operation_id/i.test(err.message)) {
+                    setOperationId(generateUuid());
+                    setSubmitError(
+                        'ID pengiriman sebelumnya sudah tercatat di server. Sistem sudah menyiapkan ID pengiriman baru — silakan klik Kirim Data Inspeksi sekali lagi.'
+                    );
+                } else {
+                    setSubmitError(toFriendlyErrorMessage(err));
+                }
+                scrollToErrorEntry(err.fieldErrors[0]);
             } else {
                 setSubmitError(toFriendlyErrorMessage(err, 'Gagal mengirim data inspeksi. Silakan coba lagi.'));
+                scrollToErrorEntry(undefined);
             }
         } finally {
             setSubmitting(false);
@@ -2327,6 +2458,7 @@ export const InspectionForm: React.FC = () => {
 
             {submitError && (
                 <div
+                    id="form-top-error-banner"
                     role="alert"
                     className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 px-4 py-3 space-y-1 text-sm text-rose-800 dark:text-rose-200"
                 >
@@ -2669,7 +2801,10 @@ export const InspectionForm: React.FC = () => {
                             </p>
                         </div>
 
-                        <div className="space-y-1.5">
+                        <div
+                            data-error-key="qgate_id"
+                            className={`space-y-1.5 ${errorHighlightClass('qgate_id')}`}
+                        >
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                 {canSelectLocationManually
                                     ? 'Location (Scan / Pilih Manual)'
@@ -2746,7 +2881,10 @@ export const InspectionForm: React.FC = () => {
                             )}
                         </div>
 
-                        <div className="space-y-1.5">
+                        <div
+                            data-error-key="working_area_id"
+                            className={`space-y-1.5 ${errorHighlightClass('working_area_id')}`}
+                        >
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                 Area Kerja {selectedQgate?.working_area_id ? '(Otomatis dari Location)' : canSelectLocationManually ? '(Pilih / Scan)' : '(Otomatis dari Location / Scan)'}{' '}
                                 <span className="text-rose-500">*</span>
@@ -2951,7 +3089,10 @@ export const InspectionForm: React.FC = () => {
                                 </div>
 
                                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                                    <div className="lg:col-span-2">
+                                    <div
+                                        data-error-key={`line-${lineIndex}-part_variant_id`}
+                                        className={`lg:col-span-2 ${errorHighlightClass(`line-${lineIndex}-part_variant_id`)}`}
+                                    >
                                         <PartSelectorField
                                             areaId={workingAreaId}
                                             plant={activeFormPlant}
@@ -3004,7 +3145,10 @@ export const InspectionForm: React.FC = () => {
                                         />
                                     </div>
 
-                                    <div className="space-y-1.5">
+                                    <div
+                                        data-error-key={`line-${lineIndex}-method_id`}
+                                        className={`space-y-1.5 ${errorHighlightClass(`line-${lineIndex}-method_id`)}`}
+                                    >
                                         <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                             Cara Pemeriksaan <span className="text-rose-500">*</span>
                                         </label>
@@ -3067,7 +3211,10 @@ export const InspectionForm: React.FC = () => {
                                         </div>
 
                                         {/* Upload Foto Khusus SME Check */}
-                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 space-y-3">
+                                        <div
+                                            data-error-key={`line-${lineIndex}-photos`}
+                                            className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 space-y-3 ${errorHighlightClass(`line-${lineIndex}-photos`)}`}
+                                        >
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <div>
                                                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
@@ -3138,7 +3285,10 @@ export const InspectionForm: React.FC = () => {
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                                        <div className="space-y-1.5">
+                                        <div
+                                            data-error-key={`line-${lineIndex}-total_ok`}
+                                            className={`space-y-1.5 ${errorHighlightClass(`line-${lineIndex}-total_ok`)}`}
+                                        >
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                                 Total OK <span className="text-rose-500">*</span>
                                             </label>
@@ -3167,7 +3317,10 @@ export const InspectionForm: React.FC = () => {
                                             )}
                                         </div>
 
-                                        <div className="space-y-1.5">
+                                        <div
+                                            data-error-key={`line-${lineIndex}-total_ng`}
+                                            className={`space-y-1.5 ${errorHighlightClass(`line-${lineIndex}-total_ng`)}`}
+                                        >
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                                 Total NG <span className="text-rose-500">*</span>
                                             </label>
@@ -3220,7 +3373,10 @@ export const InspectionForm: React.FC = () => {
 
                                 {/* Detail NG Block — setiap Detail NG punya Spesifik Part NG & 3 Foto sendiri */}
                                 {!isSme && hasSelectedPart && (ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0)) && (
-                                    <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-900/50 p-4 space-y-3">
+                                    <div
+                                        data-error-key={`line-${lineIndex}-defects`}
+                                        className={`rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-900/50 p-4 space-y-3 ${errorHighlightClass(`line-${lineIndex}-defects`)}`}
+                                    >
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -3310,7 +3466,10 @@ export const InspectionForm: React.FC = () => {
                                                         </div>
 
                                                         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start">
-                                                            <div className="md:col-span-4 space-y-1">
+                                                            <div
+                                                                data-error-key={`line-${lineIndex}-defect-${dIdx}-ng_type_id`}
+                                                                className={`md:col-span-4 space-y-1 ${errorHighlightClass(`line-${lineIndex}-defect-${dIdx}-ng_type_id`)}`}
+                                                            >
                                                                 <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                                                                     Jenis NG <span className="text-rose-500">*</span>
                                                                 </label>
@@ -3394,7 +3553,10 @@ export const InspectionForm: React.FC = () => {
                                                                 </select>
                                                             </div>
 
-                                                            <div className="md:col-span-1 space-y-1">
+                                                            <div
+                                                                data-error-key={`line-${lineIndex}-defect-${dIdx}-ng_qty`}
+                                                                className={`md:col-span-1 space-y-1 ${errorHighlightClass(`line-${lineIndex}-defect-${dIdx}-ng_qty`)}`}
+                                                            >
                                                                 <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                                                                     Qty NG <span className="text-rose-500">*</span>
                                                                 </label>
@@ -3419,7 +3581,10 @@ export const InspectionForm: React.FC = () => {
                                                                 />
                                                             </div>
 
-                                                            <div className="md:col-span-2 space-y-1">
+                                                            <div
+                                                                data-error-key={`line-${lineIndex}-defect-${dIdx}-repair_ok_qty`}
+                                                                className={`md:col-span-2 space-y-1 ${errorHighlightClass(`line-${lineIndex}-defect-${dIdx}-repair_ok_qty`)}`}
+                                                            >
                                                                 <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                                                                     Repair OK
                                                                 </label>
@@ -3466,7 +3631,10 @@ export const InspectionForm: React.FC = () => {
                                                         </div>
 
                                                         {/* Foto Bukti Khusus Detail NG Ini (maks 3 foto, 1 MB/foto) */}
-                                                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2.5">
+                                                        <div
+                                                            data-error-key={`line-${lineIndex}-defect-${dIdx}-photos`}
+                                                            className={`rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2.5 ${errorHighlightClass(`line-${lineIndex}-defect-${dIdx}-photos`)}`}
+                                                        >
                                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                                 <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                                                                     <Camera className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
@@ -3561,6 +3729,37 @@ export const InspectionForm: React.FC = () => {
                         );
                     })}
                 </section>
+
+                {(submitError || fieldErrors.length > 0) && (
+                    <div
+                        id="bottom-error-summary"
+                        role="alert"
+                        className="rounded-2xl border-2 border-rose-500/60 bg-rose-50 dark:bg-rose-950/45 p-4 space-y-2 text-xs sm:text-sm text-rose-900 dark:text-rose-100 shadow-sm"
+                    >
+                        <div className="flex items-start gap-2 font-bold text-rose-700 dark:text-rose-300">
+                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>
+                                {fieldErrors.length > 1
+                                    ? `Ada ${fieldErrors.length} bagian yang perlu dilengkapi sebelum mengirim:`
+                                    : submitError || fieldErrors[0]?.message}
+                            </span>
+                        </div>
+                        {fieldErrors.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                                {fieldErrors.map((fe, idx) => (
+                                    <button
+                                        key={`${getFieldErrorDomKey(fe)}-${idx}`}
+                                        type="button"
+                                        onClick={() => scrollToErrorEntry(fe)}
+                                        className="text-left rounded-lg border border-rose-300 dark:border-rose-700 bg-white/90 dark:bg-slate-900/80 hover:bg-rose-100 dark:hover:bg-rose-900/60 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-200 transition"
+                                    >
+                                        Lihat: {fe.message}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Action Bar: inline card on mobile/APK (zero overlap with Bottom Dock!), sticky glass bar on desktop */}
                 <div className="md:sticky md:bottom-3 z-20 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0f172a]/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3.5">
@@ -3697,11 +3896,12 @@ export const InspectionForm: React.FC = () => {
                                 onClick={() => {
                                     setReceipt(null);
                                     clearDraft(true);
+                                    focusHardwareScannerAfterLocation();
                                 }}
                                 className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
                             >
                                 <Copy className="w-4 h-4" />
-                                Isi Lagi (Salin Header)
+                                Input Batch Baru (Location Tetap)
                             </button>
                             <button
                                 type="button"
