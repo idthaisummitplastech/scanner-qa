@@ -22,7 +22,7 @@ Setiap pengguna hanya melihat menu sesuai tugasnya agar tampilan tetap rapi dan 
 
 | Peran (Role) | Menu Utama yang Dapat Diakses | Hak Khusus |
 | :--- | :--- | :--- |
-| **Operator** | Scanner Mode, Input Inspeksi, Riwayat Input (milik sendiri), Panduan & SOP | Input inspeksi & ajukan perbaikan data (maks. 24 jam). **Tidak dapat** menandai Trouble Registration. |
+| **Operator** | Scanner Mode, Input Inspeksi, Riwayat Input (milik sendiri), Panduan & SOP | **Terkunci ketat sesuai penempatan Plant akun:** Operator **KIIC** hanya bisa input di **KIIC**; Operator **GIIC** hanya bisa input di **GIIC**; pengecualian hanya untuk Operator penempatan **Customer / Supplier** (di luar KIIC & GIIC). Dapat ajukan edit (maks. 24 jam). |
 | **Leader** | Scanner Mode, Input Inspeksi, Riwayat Input, **Trouble Registration**, Dashboard Inspeksi, Panduan & SOP | Dapat melihat riwayat area & **menandai / mengelola / mengekspor Trouble Registration**. |
 | **Supervisor** | Semua menu Operasional + persetujuan edit operator + akses pantau KIIC & GIIC | Menerima **notifikasi lonceng** saat operator mengajukan perubahan, edit langsung, dan kelola Trouble Registration. |
 | **Admin QC** | Data Master (KIIC & GIIC), Cetak Barcode A4, Import Excel, Manajemen User, Trouble Registration, Dashboard, Folders & Videos | Menambah/mengatur akun operator (termasuk penempatan KIIC, GIIC, atau Customer), mengelola master data & cetak barcode. |

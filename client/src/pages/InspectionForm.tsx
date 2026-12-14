@@ -778,6 +778,14 @@ export const InspectionForm: React.FC = () => {
         canSwitchPlantManually ||
         (Boolean(user?.role) && !/\boperator\b/i.test(user!.role));
     const isCustomerPlacement = user?.plant === 'CUSTOMER';
+    const isStrictOperatorAccount = !canSelectLocationManually;
+    const lockedOperatorPlant: PlacementPlant | null = isStrictOperatorAccount
+        ? isCustomerPlacement
+            ? 'CUSTOMER'
+            : user?.plant === 'GIIC'
+              ? 'GIIC'
+              : 'KIIC'
+        : null;
 
     const [options, setOptions] = useState<IrqOptionsPayload | null>(null);
     const [loadingOptions, setLoadingOptions] = useState(true);
@@ -927,6 +935,23 @@ export const InspectionForm: React.FC = () => {
             });
             return;
         }
+        if (lockedOperatorPlant === 'KIIC' || lockedOperatorPlant === 'GIIC') {
+            setDetectingPlant(true);
+            try {
+                const gpsRes = await detectAutoPlantFromGps(lockedOperatorPlant);
+                const gpsDiffers = gpsRes.source === 'gps' && gpsRes.plant !== lockedOperatorPlant;
+                setPlantInfo({
+                    plant: lockedOperatorPlant,
+                    source: 'account',
+                    message: gpsDiffers
+                        ? `GPS mendeteksi lokasi ${gpsRes.plant}, namun akun Operator Anda terkunci khusus plant ${lockedOperatorPlant} (hanya dapat input inspeksi di ${lockedOperatorPlant}).`
+                        : `Akun Operator terdaftar khusus plant ${lockedOperatorPlant}.`,
+                });
+            } finally {
+                setDetectingPlant(false);
+            }
+            return;
+        }
         setDetectingPlant(true);
         try {
             const res = canSwitchPlantManually
@@ -936,7 +961,7 @@ export const InspectionForm: React.FC = () => {
         } finally {
             setDetectingPlant(false);
         }
-    }, [canSwitchPlantManually, isCustomerPlacement, user?.plant]);
+    }, [canSwitchPlantManually, isCustomerPlacement, lockedOperatorPlant, user?.plant]);
 
     useEffect(() => {
         void runPlantDetect();
@@ -961,11 +986,25 @@ export const InspectionForm: React.FC = () => {
             setShiftId(autoShiftId);
 
             const savedStickyAreaId = readStickyArea();
-            const stickyValid = savedStickyAreaId && data.working_areas.some((a) => String(a.id) === savedStickyAreaId);
+            const stickyAreaObj = savedStickyAreaId
+                ? data.working_areas.find((a) => String(a.id) === savedStickyAreaId)
+                : undefined;
+            const stickyAreaPlantOk =
+                !lockedOperatorPlant ||
+                (lockedOperatorPlant === 'CUSTOMER'
+                    ? stickyAreaObj?.site_plant === 'CUSTOMER' || stickyAreaObj?.area_type === 'external'
+                    : stickyAreaObj?.site_plant === lockedOperatorPlant);
+            const stickyValid = Boolean(stickyAreaObj) && stickyAreaPlantOk;
             const savedStickyQgateId = readStickyQgate();
-            const stickyQgateObj = savedStickyQgateId
+            const rawStickyQgateObj = savedStickyQgateId
                 ? (data.qgates || []).find((q) => String(q.id) === savedStickyQgateId)
                 : undefined;
+            const stickyQgateObj =
+                rawStickyQgateObj &&
+                (lockedOperatorPlant === 'KIIC' || lockedOperatorPlant === 'GIIC') &&
+                rawStickyQgateObj.plant !== lockedOperatorPlant
+                    ? undefined
+                    : rawStickyQgateObj;
             const assignedCustomerAreaId =
                 isCustomerPlacement && data.auto_context?.customer_working_area_id
                     ? String(data.auto_context.customer_working_area_id)
@@ -1061,7 +1100,7 @@ export const InspectionForm: React.FC = () => {
         } finally {
             setLoadingOptions(false);
         }
-    }, [draftKey, isCustomerPlacement, readStickyArea, readStickyQgate]);
+    }, [draftKey, isCustomerPlacement, lockedOperatorPlant, readStickyArea, readStickyQgate]);
 
     useEffect(() => {
         void loadOptions();
@@ -1469,6 +1508,7 @@ export const InspectionForm: React.FC = () => {
                     });
                     const nextQgateId = String(scannedQgate.id);
                     const plantChanged =
+                        !isStrictOperatorAccount &&
                         !isCustomerPlacement &&
                         scannedQgate.plant &&
                         scannedQgate.plant !== plantInfo.plant;
@@ -1487,6 +1527,7 @@ export const InspectionForm: React.FC = () => {
 
                     if (linkedArea) {
                         if (
+                            !isStrictOperatorAccount &&
                             !isCustomerPlacement &&
                             linkedArea.site_plant &&
                             linkedArea.site_plant !== (plantChanged ? scannedQgate.plant : plantInfo.plant)
@@ -1565,6 +1606,7 @@ export const InspectionForm: React.FC = () => {
                         return { ...prev, working_areas: [...prev.working_areas, scannedArea] };
                     });
                     if (
+                        !isStrictOperatorAccount &&
                         !isCustomerPlacement &&
                         scannedArea.site_plant &&
                         scannedArea.site_plant !== plantInfo.plant
@@ -1635,6 +1677,7 @@ export const InspectionForm: React.FC = () => {
             canSwitchPlantManually,
             focusHardwareScannerAfterLocation,
             isCustomerPlacement,
+            isStrictOperatorAccount,
             options?.working_areas,
             persistStickyArea,
             persistStickyQgate,

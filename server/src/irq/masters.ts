@@ -1437,6 +1437,21 @@ export async function updatePart(db: PoolClient, actorId: number, idValue: unkno
 
 /* ─── Read-Only Scoped Lookup for Inspection Form (No scan_logs side effects) ─── */
 
+export function getOperatorLockedPlant(actor: AccessUser): PlacementPlant | null {
+    const roleText = `${actor.role_name || ''} ${actor.role || ''}`.trim();
+    const perms = Array.isArray(actor.permissions) ? actor.permissions : [];
+    const canCrossPlant =
+        perms.includes('inspection.edit_all') ||
+        perms.includes('master.manage') ||
+        perms.includes('user.manage') ||
+        perms.includes('role.manage');
+    if (canCrossPlant) return null;
+    if (/\boperator\b/i.test(roleText)) {
+        return normalizePlacementPlantFilter(actor.plant) || 'KIIC';
+    }
+    return null;
+}
+
 export async function getActorAllowedAreas(
     actor: AccessUser,
     dbOrQuery: Pick<PoolClient, 'query'> | Record<string, unknown> = pool,
@@ -1445,7 +1460,8 @@ export async function getActorAllowedAreas(
     const isDb = typeof (dbOrQuery as Pick<PoolClient, 'query'>)?.query === 'function';
     const db = isDb ? (dbOrQuery as Pick<PoolClient, 'query'>) : maybeDb || pool;
     const query = isDb ? {} : (dbOrQuery as Record<string, unknown>);
-    const plant = normalizePlacementPlantFilter(query.plant);
+    const lockedPlant = getOperatorLockedPlant(actor);
+    const plant = lockedPlant || normalizePlacementPlantFilter(query.plant);
     const hasExt = await hasSimplificationSchema(db);
     const hasPlace = await hasPlacementSchema(db);
 
@@ -1457,7 +1473,12 @@ export async function getActorAllowedAreas(
     const selectCols = hasExt
         ? 'id, code, name, area_type, plant, site_plant, source_check_areas, part_scope_mode'
         : 'id, code, name, area_type, plant, source_check_areas, part_scope_mode';
-    const plantClause = plant && hasExt ? ' AND site_plant = $1' : '';
+    const plantClause =
+        plant === 'CUSTOMER' && hasExt
+            ? " AND (site_plant = 'CUSTOMER' OR area_type = 'external')"
+            : plant && hasExt
+              ? ' AND site_plant = $1'
+              : '';
 
     // Check if actor has an admin-assigned customer working area (CUSTOMER placement)
     let customerAreaId: number | null = null;
@@ -1467,10 +1488,18 @@ export async function getActorAllowedAreas(
     }
 
     if (!scopes.length) {
+        if (plant === 'CUSTOMER' && customerAreaId) {
+            return (
+                await db.query(
+                    `SELECT ${selectCols} FROM inspection_working_areas WHERE is_active AND id = $1 ORDER BY sort_order ASC, lower(name) ASC, id ASC`,
+                    [customerAreaId]
+                )
+            ).rows;
+        }
         return (
             await db.query(
                 `SELECT ${selectCols} FROM inspection_working_areas WHERE is_active${plantClause} ORDER BY sort_order ASC, lower(name) ASC, id ASC`,
-                plant && hasExt ? [plant] : []
+                plant === 'KIIC' || plant === 'GIIC' ? (hasExt ? [plant] : []) : []
             )
         ).rows;
     }
@@ -1502,7 +1531,11 @@ export async function getIrqOptionsForActor(
     const isDb = typeof (dbOrQuery as Pick<PoolClient, 'query'>)?.query === 'function';
     const db = isDb ? (dbOrQuery as Pick<PoolClient, 'query'>) : maybeDb || pool;
     const query = isDb ? {} : (dbOrQuery as Record<string, unknown>);
-    const plant = normalizePlantFilter(query.plant);
+    const lockedPlant = getOperatorLockedPlant(actor);
+    const plant =
+        lockedPlant === 'KIIC' || lockedPlant === 'GIIC'
+            ? lockedPlant
+            : normalizePlantFilter(query.plant);
     const hasExt = await hasSimplificationSchema(db);
 
     const [workingAreas, shifts, inspectionTypes, methods, ngTypes, qgates] = await Promise.all([
@@ -1581,7 +1614,8 @@ export async function resolveWorkingAreaBarcodeForActor(
 ) {
     const rawBarcode = typeof query.barcode === 'string' ? query.barcode.trim().slice(0, 150) : '';
     if (!rawBarcode) fail(400, 'Kode barcode QGate atau Area Kerja wajib diisi.');
-    const plant = normalizePlacementPlantFilter(query.plant);
+    const lockedPlant = getOperatorLockedPlant(actor);
+    const plant = lockedPlant || normalizePlacementPlantFilter(query.plant);
     const hasExt = await hasSimplificationSchema(db);
     const selectCols = hasExt
         ? 'id, code, name, area_type, plant, site_plant, source_check_areas, part_scope_mode'
@@ -1606,6 +1640,12 @@ export async function resolveWorkingAreaBarcodeForActor(
                 plant: string;
                 working_area_id: number | null;
             };
+            if ((lockedPlant === 'KIIC' || lockedPlant === 'GIIC') && qgate.plant !== lockedPlant) {
+                throw fail(
+                    403,
+                    `Akun Operator Anda terdaftar untuk plant ${lockedPlant}. Location "${qgate.name}" milik plant ${qgate.plant} tidak dapat digunakan.`
+                );
+            }
             let linkedArea: Record<string, unknown> | null = null;
             if (qgate.working_area_id) {
                 const aRes = await db.query(
@@ -1615,7 +1655,12 @@ export async function resolveWorkingAreaBarcodeForActor(
                 if (aRes.rowCount) {
                     const candidate = aRes.rows[0];
                     if (!allowedAreas.some((a: { id: number }) => a.id === candidate.id)) {
-                        fail(403, `Anda belum memiliki izin akses untuk Area Kerja "${candidate.name}" yang terhubung ke ${qgate.name}.`);
+                        throw fail(
+                            403,
+                            lockedPlant
+                                ? `Akun Operator Anda terdaftar khusus plant ${lockedPlant}, sehingga tidak dapat mengakses Area Kerja "${candidate.name}" yang terhubung ke ${qgate.name}.`
+                                : `Anda belum memiliki izin akses untuk Area Kerja "${candidate.name}" yang terhubung ke ${qgate.name}.`
+                        );
                     }
                     linkedArea = candidate;
                 }
@@ -1638,7 +1683,12 @@ export async function resolveWorkingAreaBarcodeForActor(
     }
     const area = foundRes.rows[0];
     if (!allowedAreas.some((a: { id: number }) => a.id === area.id)) {
-        fail(403, `Anda belum memiliki izin akses untuk Area Kerja "${area.name}".`);
+        throw fail(
+            403,
+            lockedPlant
+                ? `Akun Operator Anda terdaftar khusus plant ${lockedPlant} dan tidak diizinkan mengakses Area Kerja "${area.name}".`
+                : `Anda belum memiliki izin akses untuk Area Kerja "${area.name}".`
+        );
     }
     const linkedQgates = hasExt
         ? (
@@ -1682,9 +1732,14 @@ function buildAreaFilterSql(
 
 async function resolveEffectivePartPlant(
     db: Pick<PoolClient, 'query'>,
+    actor: AccessUser,
     query: Record<string, unknown>,
     requestedAreaId: number | null
 ): Promise<PlantCode | null> {
+    const lockedPlant = getOperatorLockedPlant(actor);
+    if (lockedPlant === 'KIIC' || lockedPlant === 'GIIC') {
+        return lockedPlant;
+    }
     const requestedQgateId = query.qgate_id ? positiveId(query.qgate_id) : null;
     if (requestedQgateId) {
         const qRes = await db.query('SELECT plant FROM inspection_qgates WHERE id = $1 LIMIT 1', [requestedQgateId]);
@@ -1713,7 +1768,7 @@ export async function searchPartsForActor(
     const limit = Math.min(50, Math.max(1, cleanInt(query.limit, 20)));
     const allowedAreas = await getActorAllowedAreas(actor, {}, db);
     const hasExt = await hasSimplificationSchema(db);
-    const plant = hasExt ? await resolveEffectivePartPlant(db, query, requestedAreaId) : normalizePlantFilter(query.plant);
+    const plant = hasExt ? await resolveEffectivePartPlant(db, actor, query, requestedAreaId) : normalizePlantFilter(query.plant);
 
     const conditions: string[] = ['p.is_active = true'];
     const params: unknown[] = [];
@@ -1788,7 +1843,7 @@ export async function resolveBarcodeForActor(
     const requestedAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
     const allowedAreas = await getActorAllowedAreas(actor, {}, db);
     const hasExt = await hasSimplificationSchema(db);
-    const plant = hasExt ? await resolveEffectivePartPlant(db, query, requestedAreaId) : normalizePlantFilter(query.plant);
+    const plant = hasExt ? await resolveEffectivePartPlant(db, actor, query, requestedAreaId) : normalizePlantFilter(query.plant);
 
     const conditions: string[] = ['p.is_active = true'];
     const params: unknown[] = [];

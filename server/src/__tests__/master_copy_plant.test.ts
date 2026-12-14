@@ -10,7 +10,13 @@ import { runAccessMigration } from '../access/migration';
 import { runAdministrationMigration } from '../access/administrationMigration';
 import { runMastersMigration } from '../irq/mastersMigration';
 import { runOperatorSimplificationMigration } from '../irq/operatorSimplificationMigration';
-import { copyMasterItemsToPlant, resolveBarcodeForActor, searchPartsForActor } from '../irq/masters';
+import {
+    copyMasterItemsToPlant,
+    getOperatorLockedPlant,
+    resolveBarcodeForActor,
+    resolveWorkingAreaBarcodeForActor,
+    searchPartsForActor,
+} from '../irq/masters';
 import type { AccessUser } from '../access/repository';
 import { JWT_SECRET, getTestDatabaseUrl } from '../config';
 import masterRouter from '../routes/master';
@@ -222,10 +228,24 @@ describe('copyMasterItemsToPlant unit logic', () => {
 });
 
 describe('Strict plant isolation in searchPartsForActor and resolveBarcodeForActor', () => {
-    const actor: AccessUser = {
-        id: 1,
-        username: 'qa.op',
-        name: 'QA Op',
+    const supervisorActor: AccessUser = {
+        id: 2,
+        username: 'qa.sup',
+        name: 'QA Sup',
+        role: 'Supervisor',
+        role_id: 3,
+        role_name: 'Supervisor',
+        permissions: ['inspection.create', 'inspection.edit_all'],
+        plant: 'KIIC',
+        is_active: true,
+        mfa_enabled: false,
+        must_change_password: false,
+    };
+
+    const kiicOperatorActor: AccessUser = {
+        id: 5,
+        username: 'qa.op.kiic',
+        name: 'QA Op KIIC',
         role: 'operator',
         role_id: 2,
         role_name: 'Operator',
@@ -236,7 +256,21 @@ describe('Strict plant isolation in searchPartsForActor and resolveBarcodeForAct
         must_change_password: false,
     };
 
-    it('infers plant GIIC from qgate_id in both searchPartsForActor and resolveBarcodeForActor even when plant query param is omitted', async () => {
+    const customerOperatorActor: AccessUser = {
+        id: 6,
+        username: 'qa.op.cust',
+        name: 'QA Op Customer',
+        role: 'operator',
+        role_id: 2,
+        role_name: 'Operator',
+        permissions: ['inspection.create'],
+        plant: 'CUSTOMER',
+        is_active: true,
+        mfa_enabled: false,
+        must_change_password: false,
+    };
+
+    it('infers plant GIIC from qgate_id for non-operator roles even when plant query param is omitted', async () => {
         const capturedParams: unknown[][] = [];
         const mockDb = {
             query: async (sql: string, params?: unknown[]) => {
@@ -266,12 +300,49 @@ describe('Strict plant isolation in searchPartsForActor and resolveBarcodeForAct
             },
         } as unknown as PoolClient;
 
-        await searchPartsForActor(actor, { qgate_id: '6', working_area_id: '12', q: '21579' }, mockDb);
+        expect(getOperatorLockedPlant(supervisorActor)).toBeNull();
+        await searchPartsForActor(supervisorActor, { qgate_id: '6', working_area_id: '12', q: '21579' }, mockDb);
         expect(capturedParams.some((p) => p.includes('GIIC'))).toBe(true);
 
         capturedParams.length = 0;
-        await resolveBarcodeForActor(actor, { qgate_id: '6', working_area_id: '12', barcode: '21579W010P' }, mockDb);
+        await resolveBarcodeForActor(supervisorActor, { qgate_id: '6', working_area_id: '12', barcode: '21579W010P' }, mockDb);
         expect(capturedParams.some((p) => p.includes('GIIC'))).toBe(true);
+    });
+
+    it('locks KIIC Operator strictly to KIIC (blocks GIIC Location scan with 403 and preserves CUSTOMER exception)', async () => {
+        expect(getOperatorLockedPlant(kiicOperatorActor)).toBe('KIIC');
+        expect(getOperatorLockedPlant(customerOperatorActor)).toBe('CUSTOMER');
+
+        const mockDb = {
+            query: async (sql: string) => {
+                if (sql.includes('to_regclass') && sql.includes('inspection_qgates')) {
+                    return { rowCount: 1, rows: [{ qg: 'inspection_qgates', sp: 'subparts', pnt: 'part_ng_types' }] };
+                }
+                if (sql.includes('FROM pg_attribute')) {
+                    return { rowCount: 1, rows: [{ cnt: 3 }] };
+                }
+                if (sql.includes('FROM role_area_scopes')) {
+                    return { rowCount: 0, rows: [] };
+                }
+                if (sql.includes('FROM inspection_working_areas WHERE is_active')) {
+                    return {
+                        rowCount: 1,
+                        rows: [{ id: 2, code: 'KIIC_AS1', name: 'KIIC AS1', site_plant: 'KIIC', source_check_areas: ['AS1'], part_scope_mode: 'mapped' }],
+                    };
+                }
+                if (sql.includes('FROM inspection_qgates')) {
+                    return {
+                        rowCount: 1,
+                        rows: [{ id: 6, code: 'QGATE_GIIC_1', name: 'QGate GIIC 1', plant: 'GIIC', working_area_id: 12 }],
+                    };
+                }
+                return { rowCount: 0, rows: [] };
+            },
+        } as unknown as PoolClient;
+
+        await expect(
+            resolveWorkingAreaBarcodeForActor(kiicOperatorActor, { barcode: 'QGATE_GIIC_1', plant: 'GIIC' }, mockDb)
+        ).rejects.toMatchObject({ status: 403 });
     });
 });
 

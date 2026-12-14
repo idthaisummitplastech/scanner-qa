@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.11",
-  "versionCode": 13,
-  "notes": "APK System-QGate v2.0.11: Refresh instan ikon notifikasi Supervisor seketika setelah approve/reject maupun saat APK kembali aktif dari latar belakang, dukungan simpan NIK/Username & Autofill Google Password Manager yang aman saat login, serta penghapusan kolom Catatan Part (Opsional) agar input reguler fokus pada Total OK dan Total NG."
+  "versionName": "2.0.12",
+  "versionCode": 14,
+  "notes": "APK System-QGate v2.0.12: Penguncian ketat plant Operator (Operator KIIC hanya dapat menginput di KIIC, Operator GIIC hanya di GIIC, kecuali penempatan Customer/Supplier) di sisi frontend dan server API, plus update in-place tanpa uninstall."
 }

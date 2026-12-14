@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import type { AccessUser } from '../access/repository';
 import { AccessError, fail } from '../access/administration';
 import {
+    getOperatorLockedPlant,
     hasPlacementSchema,
     hasSimplificationSchema,
     normalizePlacementPlantFilter,
@@ -274,6 +275,7 @@ export function canonicalInspectionHash(validated: ValidatedInspectionPayload): 
 interface AreaRow {
     id: number;
     name: string;
+    area_type?: string;
     source_check_areas: string[];
     part_scope_mode: string;
     is_active: boolean;
@@ -284,6 +286,7 @@ interface PartRow {
     id: number;
     part_number: string;
     check_area_code: string;
+    plant?: string;
     material_description: string;
     model: string;
     product_type: string;
@@ -395,10 +398,11 @@ export async function validateAndResolveInspectionPayload(
     const notes = cleanText(body.notes, 1000);
 
     // Resolve header masters in parallel where valid IDs were provided
+    const lockedPlant = getOperatorLockedPlant(actor);
     let areaRow: AreaRow | null = null;
     if (workingAreaId) {
         const areaRes = await db.query(
-            `SELECT id, name, source_check_areas, part_scope_mode, is_active${
+            `SELECT id, name, area_type, source_check_areas, part_scope_mode, is_active${
                 hasExt ? ', site_plant' : ''
             } FROM inspection_working_areas WHERE id = $1`,
             [workingAreaId]
@@ -409,10 +413,24 @@ export async function validateAndResolveInspectionPayload(
                 field: 'working_area_id',
                 message: 'Area kerja tidak ditemukan atau sudah tidak aktif.',
             });
-        } else if (enforceAreaScope) {
-            const allowed = await actorCanAccessAreaId(actor, areaRow.id, db);
-            if (!allowed) {
-                return fail(403, 'Anda tidak memiliki izin akses untuk area kerja tersebut.');
+        } else {
+            if (enforceAreaScope) {
+                const allowed = await actorCanAccessAreaId(actor, areaRow.id, db);
+                if (!allowed) {
+                    return fail(403, 'Anda tidak memiliki izin akses untuk area kerja tersebut.');
+                }
+            }
+            if ((lockedPlant === 'KIIC' || lockedPlant === 'GIIC') && areaRow.site_plant && areaRow.site_plant !== lockedPlant) {
+                return fail(
+                    403,
+                    `Akun Operator Anda terdaftar khusus plant ${lockedPlant}. Penginputan pada area plant ${areaRow.site_plant} tidak diizinkan.`
+                );
+            }
+            if (lockedPlant === 'CUSTOMER' && areaRow.site_plant && areaRow.site_plant !== 'CUSTOMER' && areaRow.area_type !== 'external') {
+                return fail(
+                    403,
+                    'Akun Operator penempatan Customer/Supplier hanya diizinkan menginput inspeksi pada area Customer/Supplier.'
+                );
             }
         }
     }
@@ -455,6 +473,12 @@ export async function validateAndResolveInspectionPayload(
             if (!qgateRow || !qgateRow.is_active) {
                 fieldErrors.push({ field: 'qgate_id', message: 'QGate tidak ditemukan atau tidak aktif.' });
             } else {
+                if ((lockedPlant === 'KIIC' || lockedPlant === 'GIIC') && qgateRow.plant !== lockedPlant) {
+                    fieldErrors.push({
+                        field: 'qgate_id',
+                        message: `Akun Operator Anda terdaftar khusus plant ${lockedPlant}. Location "${qgateRow.name}" (${qgateRow.plant}) tidak dapat digunakan.`,
+                    });
+                }
                 if (areaRow?.site_plant && areaRow.site_plant !== 'CUSTOMER' && qgateRow.plant !== areaRow.site_plant) {
                     fieldErrors.push({
                         field: 'qgate_id',
@@ -488,15 +512,17 @@ export async function validateAndResolveInspectionPayload(
     }
 
     const hasPlace = await hasPlacementSchema(db);
-    const plant: PlacementPlant = hasPlace
-        ? actor.plant === 'CUSTOMER'
-            ? 'CUSTOMER'
-            : normalizePlacementPlantFilter(areaRow?.site_plant) ||
-              normalizePlacementPlantFilter(body.plant) ||
-              (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC')
-        : normalizePlantFilter(body.plant) ||
-          normalizePlantFilter(areaRow?.site_plant) ||
-          (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC');
+    const plant: PlacementPlant =
+        lockedPlant ||
+        (hasPlace
+            ? actor.plant === 'CUSTOMER'
+                ? 'CUSTOMER'
+                : normalizePlacementPlantFilter(areaRow?.site_plant) ||
+                  normalizePlacementPlantFilter(body.plant) ||
+                  (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC')
+            : normalizePlantFilter(body.plant) ||
+              normalizePlantFilter(areaRow?.site_plant) ||
+              (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC'));
 
     if (!Array.isArray(body.lines) || body.lines.length === 0) {
         fieldErrors.push({ field: 'lines', message: 'Minimal 1 part inspeksi wajib diisi.' });
@@ -536,7 +562,7 @@ export async function validateAndResolveInspectionPayload(
 
     const partsRes = requestedPartIds.size
         ? await db.query(
-              `SELECT id, part_number, check_area_code, material_description, model,
+              `SELECT id, part_number, check_area_code, ${hasExt ? 'plant, ' : ''}material_description, model,
                       product_type, manufactured_by, customer, is_active
                FROM part_variants WHERE id = ANY($1::int[])`,
               [[...requestedPartIds]]
@@ -614,6 +640,12 @@ export async function validateAndResolveInspectionPayload(
                 field: 'part_variant_id',
                 lineIndex: i,
                 message: 'Part number wajib dipilih dari Data Master yang aktif.',
+            });
+        } else if ((lockedPlant === 'KIIC' || lockedPlant === 'GIIC') && part.plant && part.plant !== lockedPlant) {
+            fieldErrors.push({
+                field: 'part_variant_id',
+                lineIndex: i,
+                message: `Part "${part.part_number}" terdaftar untuk plant ${part.plant}, sedangkan akun Operator Anda khusus plant ${lockedPlant}.`,
             });
         } else if (areaRow && areaRow.is_active && areaRow.part_scope_mode !== 'all_active') {
             const matchesMapping =
