@@ -350,9 +350,12 @@ export function applyDefectRepairChange(
 interface PartSelectorProps {
     areaId: string;
     plant?: PlantCode;
+    qgateId?: string;
     selectedPart: PartSearchItem | null;
     onSelect: (part: PartSearchItem) => void;
     onClear: () => void;
+    onRequestCameraScan?: () => void;
+    externalScanMatch?: { nonce: number; code: string; items: PartSearchItem[] } | null;
     errorMessage?: string;
     disabledReason?: string;
 }
@@ -360,9 +363,12 @@ interface PartSelectorProps {
 export const PartSelectorField: React.FC<PartSelectorProps> = ({
     areaId,
     plant,
+    qgateId,
     selectedPart,
     onSelect,
     onClear,
+    onRequestCameraScan,
+    externalScanMatch,
     errorMessage,
     disabledReason,
 }) => {
@@ -387,6 +393,7 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
         let cancelled = false;
         const params = new URLSearchParams({ working_area_id: areaId, limit: '8' });
         if (plant) params.set('plant', plant);
+        if (qgateId) params.set('qgate_id', qgateId);
         void apiRequest<{ items: PartSearchItem[] }>(`/irq/parts/search?${params.toString()}`)
             .then((res) => {
                 if (!cancelled) setFrequentParts(res.items || []);
@@ -397,7 +404,17 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
         return () => {
             cancelled = true;
         };
-    }, [areaId, plant]);
+    }, [areaId, plant, qgateId]);
+
+    useEffect(() => {
+        if (!externalScanMatch || !externalScanMatch.items.length) return;
+        setShowBarcodeBox(true);
+        setBarcodeInput(externalScanMatch.code);
+        setMultiMatches(externalScanMatch.items);
+        setBarcodeNotice(
+            `Ditemukan ${externalScanMatch.items.length} varian part untuk "${externalScanMatch.code}". Pilih varian yang sesuai:`
+        );
+    }, [externalScanMatch]);
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -419,6 +436,7 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                     limit: '25',
                 });
                 if (plant) params.set('plant', plant);
+                if (qgateId) params.set('qgate_id', qgateId);
                 if (searchText.trim()) params.set('q', searchText.trim());
                 const res = await apiRequest<{ items: PartSearchItem[] }>(
                     `/irq/parts/search?${params.toString()}`
@@ -431,7 +449,7 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
             }
         }, 200);
         return () => window.clearTimeout(timer);
-    }, [openDropdown, areaId, plant, searchText]);
+    }, [openDropdown, areaId, plant, qgateId, searchText]);
 
     const handleBarcodeLookup = async (e?: React.FormEvent) => {
         if (e) e.preventDefault();
@@ -452,6 +470,8 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                 working_area_id: areaId,
                 barcode: code,
             });
+            if (plant) params.set('plant', plant);
+            if (qgateId) params.set('qgate_id', qgateId);
             const res = await apiRequest<{
                 match_type: 'none' | 'exact' | 'multiple';
                 items: PartSearchItem[];
@@ -483,19 +503,32 @@ export const PartSelectorField: React.FC<PartSelectorProps> = ({
                 <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                     Part Number / Material <span className="text-rose-500">*</span>
                 </label>
-                <button
-                    type="button"
-                    disabled={isLocked}
-                    onClick={() => {
-                        setShowBarcodeBox((prev) => !prev);
-                        setBarcodeNotice(null);
-                        setMultiMatches([]);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:text-teal-600 dark:hover:text-teal-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                    <Barcode className="w-3.5 h-3.5" />
-                    {showBarcodeBox ? 'Tutup Scan Barcode' : 'Scan Barcode'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                    {onRequestCameraScan && (
+                        <button
+                            type="button"
+                            disabled={isLocked}
+                            onClick={onRequestCameraScan}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 px-2.5 py-1 text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                        >
+                            <QrCode className="w-3.5 h-3.5" />
+                            Kamera Part
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => {
+                            setShowBarcodeBox((prev) => !prev);
+                            setBarcodeNotice(null);
+                            setMultiMatches([]);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:text-teal-600 dark:hover:text-teal-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    >
+                        <Barcode className="w-3.5 h-3.5" />
+                        {showBarcodeBox ? 'Tutup Scan Barcode' : 'Scan Barcode'}
+                    </button>
+                </div>
             </div>
 
             {showBarcodeBox && (
@@ -777,6 +810,13 @@ export const InspectionForm: React.FC = () => {
     const honeywellInputRef = useRef<HTMLInputElement>(null);
     const honeywellDebounceRef = useRef<number | null>(null);
     const lastHardwareScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+    const partSectionRef = useRef<HTMLElement | null>(null);
+    const [pendingPartMatches, setPendingPartMatches] = useState<{
+        lineIndex: number;
+        nonce: number;
+        code: string;
+        items: PartSearchItem[];
+    } | null>(null);
     const [lines, setLines] = useState<FormLineDraft[]>([createBlankLine()]);
 
     const [fieldErrors, setFieldErrors] = useState<FieldErrorEntry[]>([]);
@@ -1174,14 +1214,27 @@ export const InspectionForm: React.FC = () => {
         return options.qgates.find((q) => String(q.id) === qgateId) || null;
     }, [options?.qgates, qgateId]);
 
+    // Derive strict effective plant from selected Location -> selected Area Kerja -> plantInfo
+    // so KIIC and GIIC parts never mix even when switching Locations or in Customer/Semua Area mode.
+    const activeFormPlant: PlantCode | undefined = useMemo(() => {
+        if (selectedQgate?.plant === 'KIIC' || selectedQgate?.plant === 'GIIC') {
+            return selectedQgate.plant;
+        }
+        if (selectedWorkingArea?.site_plant === 'KIIC' || selectedWorkingArea?.site_plant === 'GIIC') {
+            return selectedWorkingArea.site_plant;
+        }
+        return plantInfo.plant === 'KIIC' || plantInfo.plant === 'GIIC' ? plantInfo.plant : undefined;
+    }, [selectedQgate, selectedWorkingArea, plantInfo.plant]);
+
     const plantQgates = useMemo(() => {
         if (!options?.qgates) return [];
+        const filterPlant = activeFormPlant || plantInfo.plant;
         return options.qgates.filter(
             (qg) =>
-                (plantInfo.plant === 'CUSTOMER' || qg.plant === plantInfo.plant) &&
+                (filterPlant === 'CUSTOMER' || qg.plant === filterPlant) &&
                 (!qg.working_area_id || !workingAreaId || String(qg.working_area_id) === workingAreaId)
         );
-    }, [options?.qgates, plantInfo.plant, workingAreaId]);
+    }, [options?.qgates, activeFormPlant, plantInfo.plant, workingAreaId]);
 
     const manualLocationOptions = useMemo(() => {
         if (!options?.qgates) return [];
@@ -1190,17 +1243,34 @@ export const InspectionForm: React.FC = () => {
             : options.qgates.filter((qg) => qg.plant === plantInfo.plant);
     }, [options?.qgates, plantInfo.plant]);
 
+    const focusHardwareScannerAfterLocation = useCallback(() => {
+        window.setTimeout(() => {
+            if (!cameraScanOpen) {
+                honeywellInputRef.current?.focus({ preventScroll: true });
+            }
+        }, 120);
+    }, [cameraScanOpen]);
+
     const handleManualLocationChange = useCallback(
         (nextId: string) => {
             setQgateId(nextId);
             persistStickyQgate(nextId);
             setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+            setPendingPartMatches(null);
             if (!nextId) {
                 setAreaBarcodeNotice(null);
                 return;
             }
             const chosen = options?.qgates?.find((q) => String(q.id) === nextId);
             if (!chosen) return;
+            if (!isCustomerPlacement && chosen.plant && chosen.plant !== plantInfo.plant) {
+                if (canSwitchPlantManually) saveManualPlant(chosen.plant);
+                setPlantInfo({
+                    plant: chosen.plant,
+                    source: 'gps',
+                    message: `Lokasi aktif disesuaikan ke ${chosen.plant} (${chosen.name}).`,
+                });
+            }
             const areaMap = new Map((options?.working_areas || []).map((a) => [String(a.id), a]));
             const linkedArea = chosen.working_area_id ? areaMap.get(String(chosen.working_area_id)) : undefined;
             if (linkedArea) {
@@ -1221,17 +1291,46 @@ export const InspectionForm: React.FC = () => {
                 hapticSuccess();
                 setAreaBarcodeNotice({
                     type: 'ok',
-                    text: `Location "${chosen.name}" & Area Kerja "${linkedArea.name}" terisi otomatis.`,
+                    text: `Location "${chosen.name}" (${chosen.plant}) & Area Kerja "${linkedArea.name}" terisi! Langsung arahkan laser ke barcode Part (tanpa perlu klik lagi).`,
                 });
+                focusHardwareScannerAfterLocation();
             } else {
+                const currentAreaObj = workingAreaId ? areaMap.get(workingAreaId) : undefined;
+                if (
+                    currentAreaObj &&
+                    currentAreaObj.site_plant &&
+                    currentAreaObj.site_plant !== 'CUSTOMER' &&
+                    currentAreaObj.site_plant !== chosen.plant
+                ) {
+                    setWorkingAreaId('');
+                    persistStickyArea('');
+                    setLines((prev) =>
+                        prev.map((line) => ({
+                            ...line,
+                            part_variant_id: null,
+                            part_snapshot: null,
+                            subpart_id: '',
+                        }))
+                    );
+                }
                 hapticTap();
                 setAreaBarcodeNotice({
                     type: 'ok',
-                    text: `Location "${chosen.name}" diset Berlaku di Semua Area. Silakan pilih Area Kerja atau scan barcode Area Kerja.`,
+                    text: `Location "${chosen.name}" (${chosen.plant}) diset Berlaku di Semua Area. Pilih atau scan Area Kerja untuk memfilter part ${chosen.plant}.`,
                 });
             }
         },
-        [options?.qgates, options?.working_areas, persistStickyArea, persistStickyQgate, workingAreaId]
+        [
+            canSwitchPlantManually,
+            focusHardwareScannerAfterLocation,
+            isCustomerPlacement,
+            options?.qgates,
+            options?.working_areas,
+            persistStickyArea,
+            persistStickyQgate,
+            plantInfo.plant,
+            workingAreaId,
+        ]
     );
 
     // Guarantee Area Kerja always stays synced when selected Location maps to a dedicated working_area_id
@@ -1292,15 +1391,28 @@ export const InspectionForm: React.FC = () => {
                         };
                     });
                     const nextQgateId = String(scannedQgate.id);
+                    const plantChanged =
+                        !isCustomerPlacement &&
+                        scannedQgate.plant &&
+                        scannedQgate.plant !== plantInfo.plant;
+                    if (plantChanged && (scannedQgate.plant === 'KIIC' || scannedQgate.plant === 'GIIC')) {
+                        if (canSwitchPlantManually) saveManualPlant(scannedQgate.plant);
+                        setPlantInfo({
+                            plant: scannedQgate.plant,
+                            source: 'gps',
+                            message: `Lokasi disesuaikan ke ${scannedQgate.plant} sesuai ${scannedQgate.name}.`,
+                        });
+                    }
                     setQgateId(nextQgateId);
                     persistStickyQgate(nextQgateId);
                     setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+                    setPendingPartMatches(null);
 
                     if (linkedArea) {
                         if (
                             !isCustomerPlacement &&
                             linkedArea.site_plant &&
-                            linkedArea.site_plant !== plantInfo.plant
+                            linkedArea.site_plant !== (plantChanged ? scannedQgate.plant : plantInfo.plant)
                         ) {
                             if (canSwitchPlantManually && (linkedArea.site_plant === 'KIIC' || linkedArea.site_plant === 'GIIC')) {
                                 saveManualPlant(linkedArea.site_plant);
@@ -1312,7 +1424,7 @@ export const InspectionForm: React.FC = () => {
                             });
                         }
                         const nextAreaId = String(linkedArea.id);
-                        const changedArea = nextAreaId !== workingAreaId;
+                        const changedArea = nextAreaId !== workingAreaId || Boolean(plantChanged);
                         persistStickyArea(nextAreaId);
                         setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
                         setWorkingAreaId(nextAreaId);
@@ -1329,18 +1441,41 @@ export const InspectionForm: React.FC = () => {
                         hapticSuccess();
                         setAreaBarcodeNotice({
                             type: 'ok',
-                            text: `Location "${scannedQgate.name}" & Area Kerja "${linkedArea.name}" terisi otomatis!`,
+                            text: `Location "${scannedQgate.name}" (${scannedQgate.plant}) & Area "${linkedArea.name}" terisi! Langsung tembak / scan barcode Part (tanpa perlu klik lagi).`,
                         });
+                        focusHardwareScannerAfterLocation();
                     } else {
+                        const currentAreaObj = options?.working_areas.find((a) => String(a.id) === workingAreaId);
+                        const areaPlantMismatch =
+                            currentAreaObj &&
+                            currentAreaObj.site_plant &&
+                            currentAreaObj.site_plant !== 'CUSTOMER' &&
+                            currentAreaObj.site_plant !== scannedQgate.plant;
+                        if (areaPlantMismatch || plantChanged) {
+                            if (areaPlantMismatch) {
+                                setWorkingAreaId('');
+                                persistStickyArea('');
+                            }
+                            setLines((prev) =>
+                                prev.map((line) => ({
+                                    ...line,
+                                    part_variant_id: null,
+                                    part_snapshot: null,
+                                    subpart_id: '',
+                                }))
+                            );
+                        }
                         hapticSuccess();
                         setAreaBarcodeNotice({
                             type: 'ok',
-                            text: workingAreaId
-                                ? `Location "${scannedQgate.name}" (${scannedQgate.code}) berhasil dipindai.`
-                                : `Location "${scannedQgate.name}" berhasil dipindai. Location ini belum tercatu ke Area Kerja — silakan scan barcode Area Kerja juga.`,
+                            text: workingAreaId && !areaPlantMismatch
+                                ? `Location "${scannedQgate.name}" (${scannedQgate.plant}) terisi! Langsung arahkan scanner ke barcode Part.`
+                                : `Location "${scannedQgate.name}" (${scannedQgate.plant}) dipindai. Location ini Semua Area — silakan scan atau pilih Area Kerja ${scannedQgate.plant}.`,
                         });
+                        if (workingAreaId && !areaPlantMismatch) {
+                            focusHardwareScannerAfterLocation();
+                        }
                     }
-                    setCameraScanOpen(false);
                     return;
                 }
 
@@ -1395,14 +1530,19 @@ export const InspectionForm: React.FC = () => {
                         persistStickyQgate(autoQgId);
                     }
                     hapticSuccess();
+                    const readyForPart = Boolean(linkedQgates.length === 1 || qgateId);
                     setAreaBarcodeNotice({
                         type: 'ok',
                         text:
                             linkedQgates.length === 1
-                                ? `Area "${scannedArea.name}" & Location "${linkedQgates[0].name}" terisi otomatis!`
-                                : `Area aktif: ${scannedArea.name} (${scannedArea.code}). Silakan scan barcode Location untuk mulai mengisi part.`,
+                                ? `Area "${scannedArea.name}" & Location "${linkedQgates[0].name}" terisi! Langsung tembak / scan barcode Part (tanpa perlu klik lagi).`
+                                : readyForPart
+                                  ? `Area aktif: ${scannedArea.name}. Langsung tembak / scan barcode Part.`
+                                  : `Area aktif: ${scannedArea.name} (${scannedArea.code}). Silakan scan barcode Location.`,
                     });
-                    setCameraScanOpen(false);
+                    if (readyForPart) {
+                        focusHardwareScannerAfterLocation();
+                    }
                 }
             } catch (err) {
                 setAreaBarcodeNotice({
@@ -1414,11 +1554,158 @@ export const InspectionForm: React.FC = () => {
                 setAreaBarcodeLoading(false);
             }
         },
-        [canSwitchPlantManually, isCustomerPlacement, persistStickyArea, persistStickyQgate, plantInfo.plant, qgateId, workingAreaId]
+        [
+            canSwitchPlantManually,
+            focusHardwareScannerAfterLocation,
+            isCustomerPlacement,
+            options?.working_areas,
+            persistStickyArea,
+            persistStickyQgate,
+            plantInfo.plant,
+            qgateId,
+            workingAreaId,
+        ]
     );
 
     const resolveAreaBarcodeRef = useRef(resolveAreaBarcode);
     resolveAreaBarcodeRef.current = resolveAreaBarcode;
+
+    const smartContextRef = useRef({
+        qgateId,
+        workingAreaId,
+        activeFormPlant,
+        lines,
+        defaultMethodId: options?.methods?.[0]?.id ? String(options.methods[0].id) : '',
+        workingAreaName: selectedWorkingArea?.name || '',
+    });
+    smartContextRef.current = {
+        qgateId,
+        workingAreaId,
+        activeFormPlant,
+        lines,
+        defaultMethodId: options?.methods?.[0]?.id ? String(options.methods[0].id) : '',
+        workingAreaName: selectedWorkingArea?.name || '',
+    };
+
+    const applyScannedPartToForm = useCallback((part: PartSearchItem) => {
+        const currentLines = smartContextRef.current.lines;
+        const emptyIdx = currentLines.findIndex((l) => !l.part_variant_id);
+        const buildApplied = (prev: FormLineDraft): FormLineDraft => ({
+            ...prev,
+            part_variant_id: part.id,
+            part_snapshot: part,
+            subpart_id: '',
+            defects: prev.defects.map((d) => ({
+                ...d,
+                subpart_id: part.subparts && part.subparts.length === 1 ? String(part.subparts[0].id) : '',
+            })),
+        });
+        if (emptyIdx !== -1) {
+            setLines((prev) => prev.map((l, i) => (i === emptyIdx ? buildApplied(l) : l)));
+            setFieldErrors((prev) =>
+                prev.filter((err) => !(err.field === 'part_variant_id' && err.lineIndex === emptyIdx))
+            );
+            return emptyIdx;
+        }
+        if (currentLines.length < 50) {
+            const newIdx = currentLines.length;
+            setLines((prev) => [...prev, buildApplied(createBlankLine(smartContextRef.current.defaultMethodId))]);
+            return newIdx;
+        }
+        return -1;
+    }, []);
+
+    // Smart auto-route scan: if Location & Area already set, scan Part directly without extra click;
+    // falls back to Area/Location resolution so operator can switch station at any time.
+    const resolveSmartScan = useCallback(
+        async (rawCode: string) => {
+            const code = rawCode.trim();
+            if (!code || areaScanInFlightRef.current) return;
+            const ctx = smartContextRef.current;
+
+            if (!ctx.qgateId || !ctx.workingAreaId) {
+                await resolveAreaBarcodeRef.current(code);
+                return;
+            }
+
+            areaScanInFlightRef.current = true;
+            setAreaBarcodeLoading(true);
+            setAreaBarcodeNotice(null);
+            try {
+                const params = new URLSearchParams({
+                    working_area_id: ctx.workingAreaId,
+                    qgate_id: ctx.qgateId,
+                    barcode: code,
+                });
+                if (ctx.activeFormPlant) params.set('plant', ctx.activeFormPlant);
+
+                const res = await apiRequest<{
+                    match_type: 'none' | 'exact' | 'multiple';
+                    items: PartSearchItem[];
+                }>(`/irq/parts/resolve-barcode?${params.toString()}`);
+
+                if (res.match_type === 'exact' && res.items[0]) {
+                    const matchedPart = res.items[0];
+                    const appliedIdx = applyScannedPartToForm(matchedPart);
+                    setPendingPartMatches(null);
+                    hapticSuccess();
+                    setAreaBarcodeNotice({
+                        type: 'ok',
+                        text:
+                            appliedIdx >= 0
+                                ? `Part ${matchedPart.part_number} (${matchedPart.material_description || matchedPart.check_area_code}) otomatis terisi ke Baris #${appliedIdx + 1}!`
+                                : `Part ${matchedPart.part_number} terdeteksi, tetapi jumlah baris sudah maksimal (50).`,
+                    });
+                    setCameraScanOpen(false);
+                    if (appliedIdx >= 0) {
+                        window.setTimeout(() => {
+                            partSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }, 80);
+                    }
+                    return;
+                }
+
+                if (res.match_type === 'multiple' && res.items.length > 0) {
+                    const targetIdx = Math.max(0, ctx.lines.findIndex((l) => !l.part_variant_id));
+                    setPendingPartMatches({
+                        lineIndex: targetIdx,
+                        nonce: Date.now(),
+                        code,
+                        items: res.items,
+                    });
+                    hapticTap();
+                    setAreaBarcodeNotice({
+                        type: 'ok',
+                        text: `Ditemukan ${res.items.length} varian part untuk "${code}". Pilih varian pada Baris #${targetIdx + 1}.`,
+                    });
+                    setCameraScanOpen(false);
+                    window.setTimeout(() => {
+                        partSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }, 80);
+                    return;
+                }
+
+                // Not a Part in the current plant/area: try resolving as a Location / Area switch!
+                areaScanInFlightRef.current = false;
+                await resolveAreaBarcodeRef.current(code);
+            } catch (err) {
+                setAreaBarcodeNotice({
+                    type: 'err',
+                    text: toFriendlyErrorMessage(
+                        err,
+                        `Barcode "${code}" tidak ditemukan sebagai Part di ${ctx.activeFormPlant || 'plant aktif'} maupun sebagai Location.`
+                    ),
+                });
+            } finally {
+                areaScanInFlightRef.current = false;
+                setAreaBarcodeLoading(false);
+            }
+        },
+        [applyScannedPartToForm]
+    );
+
+    const resolveSmartScanRef = useRef(resolveSmartScan);
+    resolveSmartScanRef.current = resolveSmartScan;
 
     const triggerDedupedAreaScan = useCallback((rawCode: string) => {
         const clean = rawCode.trim();
@@ -1431,7 +1718,7 @@ export const InspectionForm: React.FC = () => {
             return;
         }
         lastHardwareScanRef.current = { code: clean, at: now };
-        void resolveAreaBarcodeRef.current(clean);
+        void resolveSmartScanRef.current(clean);
     }, []);
 
     // Native Android Honeywell EDA52 bridge (Broadcast Intent & KeyEvent.ACTION_MULTIPLE from MainActivity)
@@ -1460,21 +1747,19 @@ export const InspectionForm: React.FC = () => {
         return () => window.removeEventListener('qgate:hardware-scan', onNativeScan);
     }, [triggerDedupedAreaScan]);
 
-    // Auto-arm Honeywell inputMode="none" Wedge receiver when QGate/Area is not yet scanned
+    // Auto-arm Honeywell inputMode="none" receiver when form loads or Location+Area completes (never pops soft keyboard)
     useEffect(() => {
         if (loadingOptions || receipt || cameraScanOpen) return;
-        if (!qgateId || !workingAreaId) {
+        const hasBlankPartLine = lines.some((l) => !l.part_variant_id);
+        if (!qgateId || !workingAreaId || hasBlankPartLine) {
             const t = window.setTimeout(() => {
-                if (
-                    document.activeElement === document.body ||
-                    !document.activeElement
-                ) {
+                if (document.activeElement === document.body || !document.activeElement) {
                     honeywellInputRef.current?.focus({ preventScroll: true });
                 }
             }, 180);
             return () => window.clearTimeout(t);
         }
-    }, [loadingOptions, receipt, cameraScanOpen, qgateId, workingAreaId]);
+    }, [loadingOptions, receipt, cameraScanOpen, qgateId, workingAreaId, lines]);
 
     useEffect(() => {
         return () => {
@@ -2254,7 +2539,7 @@ export const InspectionForm: React.FC = () => {
                                     </span>
                                 ) : selectedQgate && selectedWorkingArea ? (
                                     <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
-                                        ✓ {selectedQgate.name} · {selectedWorkingArea.name}
+                                        ✓ {selectedQgate.name} ({selectedQgate.plant}) · Siap Scan Part
                                     </span>
                                 ) : (
                                     <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
@@ -2322,8 +2607,12 @@ export const InspectionForm: React.FC = () => {
                                         if (code.length >= 2) triggerDedupedAreaScan(code);
                                     }
                                 }}
-                                aria-label="Penerima scan laser Honeywell EDA52 untuk Location dan Area Kerja"
-                                placeholder="Siap menerima tembakan laser Honeywell EDA52 (ketuk di sini jika fokus berpindah)..."
+                                aria-label="Penerima scan laser Honeywell EDA52 untuk Location, Area Kerja, dan Part"
+                                placeholder={
+                                    qgateId && workingAreaId
+                                        ? 'Siap menerima scan barcode PART langsung (tidak perlu klik lagi)...'
+                                        : 'Siap menerima scan Location / Area Kerja (Honeywell EDA52)...'
+                                }
                                 className="flex-1 rounded-xl border border-teal-500/35 bg-white/90 dark:bg-slate-900/80 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                             />
                         </div>
@@ -2467,6 +2756,17 @@ export const InspectionForm: React.FC = () => {
                                     value={workingAreaId}
                                     onChange={(e) => {
                                         const nextArea = e.target.value;
+                                        if (nextArea !== workingAreaId) {
+                                            setPendingPartMatches(null);
+                                            setLines((prev) =>
+                                                prev.map((line) => ({
+                                                    ...line,
+                                                    part_variant_id: null,
+                                                    part_snapshot: null,
+                                                    subpart_id: '',
+                                                }))
+                                            );
+                                        }
                                         setWorkingAreaId(nextArea);
                                         persistStickyArea(nextArea);
                                         setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
@@ -2482,7 +2782,7 @@ export const InspectionForm: React.FC = () => {
                                 >
                                     <option value="">-- Pilih Area Kerja --</option>
                                     {options.working_areas
-                                        .filter((a) => !a.site_plant || a.site_plant === plantInfo.plant)
+                                        .filter((a) => !a.site_plant || a.site_plant === (activeFormPlant || plantInfo.plant))
                                         .map((a) => (
                                             <option key={a.id} value={a.id}>
                                                 {a.name} ({a.code})
@@ -2534,7 +2834,7 @@ export const InspectionForm: React.FC = () => {
                 </section>
 
                 {/* Bagian B: Daftar Part */}
-                <section className="space-y-4">
+                <section ref={partSectionRef} className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -2614,7 +2914,7 @@ export const InspectionForm: React.FC = () => {
                         const groupedNgForPart = buildGroupedNgTypesForPart(
                             options.ng_types,
                             line.part_variant_id,
-                            plantInfo.plant === 'CUSTOMER' ? undefined : plantInfo.plant
+                            activeFormPlant
                         );
 
                         return (
@@ -2654,8 +2954,15 @@ export const InspectionForm: React.FC = () => {
                                     <div className="lg:col-span-2">
                                         <PartSelectorField
                                             areaId={workingAreaId}
-                                            plant={plantInfo.plant === 'CUSTOMER' ? undefined : plantInfo.plant}
+                                            plant={activeFormPlant}
+                                            qgateId={qgateId}
                                             selectedPart={line.part_snapshot}
+                                            onRequestCameraScan={() => setCameraScanOpen(true)}
+                                            externalScanMatch={
+                                                pendingPartMatches && pendingPartMatches.lineIndex === lineIndex
+                                                    ? pendingPartMatches
+                                                    : null
+                                            }
                                             errorMessage={getLineError(lineIndex, 'part_variant_id')}
                                             disabledReason={
                                                 plantQgates.length > 0 && !qgateId
@@ -3306,14 +3613,22 @@ export const InspectionForm: React.FC = () => {
                 </div>
             </form>
 
-            {/* Camera QR / Barcode Modal for QGate & Area Kerja */}
+            {/* Camera QR / Barcode Modal for Location -> Part Seamless Flow */}
             <QrBarcodeScannerModal
                 isOpen={cameraScanOpen}
-                title="Scan Barcode / QR QGate & Area Kerja"
-                subtitle="Arahkan kamera ke barcode QGate (otomatis mengisi QGate + Area Kerja) atau barcode Area Kerja."
-                continuous={false}
+                title={
+                    !qgateId || !workingAreaId
+                        ? 'Langkah 1: Scan Location / Area Kerja'
+                        : 'Langkah 2: Langsung Scan Barcode Part'
+                }
+                subtitle={
+                    !qgateId || !workingAreaId
+                        ? 'Scan Location dahulu; setelah terisi, kamera tetap siap agar langsung scan barcode Part tanpa klik ulang.'
+                        : 'Arahkan kamera ke barcode Part (otomatis mengisi Part dan menutup setelah berhasil).'
+                }
+                continuous={true}
                 statusMessage={areaBarcodeNotice}
-                onScan={(code) => void resolveAreaBarcode(code)}
+                onScan={(code) => void resolveSmartScan(code)}
                 onClose={() => setCameraScanOpen(false)}
             />
 

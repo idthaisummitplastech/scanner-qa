@@ -1680,6 +1680,29 @@ function buildAreaFilterSql(
     return `(EXISTS (SELECT 1 FROM part_variant_areas pva WHERE pva.part_variant_id = p.id AND pva.working_area_id = ANY($${idIdx}::int[])) OR upper(p.check_area_code) = ANY($${codeIdx}::text[]))`;
 }
 
+async function resolveEffectivePartPlant(
+    db: Pick<PoolClient, 'query'>,
+    query: Record<string, unknown>,
+    requestedAreaId: number | null
+): Promise<PlantCode | null> {
+    const requestedQgateId = query.qgate_id ? positiveId(query.qgate_id) : null;
+    if (requestedQgateId) {
+        const qRes = await db.query('SELECT plant FROM inspection_qgates WHERE id = $1 LIMIT 1', [requestedQgateId]);
+        const qPlant = normalizePlantFilter(qRes.rows[0]?.plant);
+        if (qPlant) return qPlant;
+    }
+    const explicitPlant = normalizePlantFilter(query.plant);
+    if (explicitPlant) return explicitPlant;
+    if (requestedAreaId !== null) {
+        const aRes = await db.query('SELECT site_plant FROM inspection_working_areas WHERE id = $1 LIMIT 1', [
+            requestedAreaId,
+        ]);
+        const areaPlant = normalizePlantFilter(aRes.rows[0]?.site_plant);
+        if (areaPlant) return areaPlant;
+    }
+    return null;
+}
+
 export async function searchPartsForActor(
     actor: AccessUser,
     query: Record<string, unknown>,
@@ -1687,10 +1710,10 @@ export async function searchPartsForActor(
 ) {
     const q = cleanStr(query.q, 120);
     const requestedAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
-    const plant = normalizePlantFilter(query.plant);
     const limit = Math.min(50, Math.max(1, cleanInt(query.limit, 20)));
     const allowedAreas = await getActorAllowedAreas(actor, {}, db);
     const hasExt = await hasSimplificationSchema(db);
+    const plant = hasExt ? await resolveEffectivePartPlant(db, query, requestedAreaId) : normalizePlantFilter(query.plant);
 
     const conditions: string[] = ['p.is_active = true'];
     const params: unknown[] = [];
@@ -1763,9 +1786,9 @@ export async function resolveBarcodeForActor(
     const rawBarcode = typeof query.barcode === 'string' ? query.barcode.trim().slice(0, 300) : '';
     if (!rawBarcode) fail(400, 'Kode barcode wajib diisi.');
     const requestedAreaId = query.working_area_id ? positiveId(query.working_area_id) : null;
-    const plant = normalizePlantFilter(query.plant);
     const allowedAreas = await getActorAllowedAreas(actor, {}, db);
     const hasExt = await hasSimplificationSchema(db);
+    const plant = hasExt ? await resolveEffectivePartPlant(db, query, requestedAreaId) : normalizePlantFilter(query.plant);
 
     const conditions: string[] = ['p.is_active = true'];
     const params: unknown[] = [];

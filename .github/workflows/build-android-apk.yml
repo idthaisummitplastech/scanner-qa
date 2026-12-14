@@ -81,10 +81,10 @@ jobs:
           mkdir -p apk-output
           if [ "${{ inputs.variant }}" = "release" ]; then
             SRC=$(find client/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
-            OUT="apk-output/System-QGate-v2.0.8-release.apk"
+            OUT="apk-output/System-QGate-v2.0.9-release.apk"
           else
             SRC=$(find client/android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-            OUT="apk-output/System-QGate-v2.0.8-debug.apk"
+            OUT="apk-output/System-QGate-v2.0.9-debug.apk"
           fi
           cp "$SRC" "$OUT"
           sha256sum "$OUT" > "${OUT}.sha256"

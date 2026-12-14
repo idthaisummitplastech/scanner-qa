@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.8",
-  "versionCode": 10,
-  "notes": "APK System-QGate v2.0.8: Fitur baru Copy-Paste Data Master lintas plant (KIIC <-> GIIC) untuk Part Master, Location, Spesifik Part NG, dan Jenis NG secara satuan maupun massal (termasuk auto-buat folder video & pemetaan area), disertai dukungan update in-place tanpa uninstall."
+  "versionName": "2.0.9",
+  "versionCode": 11,
+  "notes": "APK System-QGate v2.0.9: Isolasi ketat daftar Part sesuai Plant Location aktif (GIIC tidak lagi mencampur part KIIC), alur scan otomatis tanpa klik ulang dari scan Location langsung ke scan Part (Honeywell Laser & Kamera), serta update in-place tanpa uninstall."
 }

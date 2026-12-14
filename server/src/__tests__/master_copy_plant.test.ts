@@ -10,7 +10,8 @@ import { runAccessMigration } from '../access/migration';
 import { runAdministrationMigration } from '../access/administrationMigration';
 import { runMastersMigration } from '../irq/mastersMigration';
 import { runOperatorSimplificationMigration } from '../irq/operatorSimplificationMigration';
-import { copyMasterItemsToPlant } from '../irq/masters';
+import { copyMasterItemsToPlant, resolveBarcodeForActor, searchPartsForActor } from '../irq/masters';
+import type { AccessUser } from '../access/repository';
 import { JWT_SECRET, getTestDatabaseUrl } from '../config';
 import masterRouter from '../routes/master';
 
@@ -217,6 +218,60 @@ describe('copyMasterItemsToPlant unit logic', () => {
         expect(sqlLog.some((s) => s.includes('INSERT INTO part_barcode_aliases'))).toBe(true);
         expect(sqlLog.some((s) => s.includes('INSERT INTO subparts('))).toBe(true);
         expect(sqlLog.some((s) => s.includes("UPDATE ng_types SET plant = 'ALL'"))).toBe(true);
+    });
+});
+
+describe('Strict plant isolation in searchPartsForActor and resolveBarcodeForActor', () => {
+    const actor: AccessUser = {
+        id: 1,
+        username: 'qa.op',
+        name: 'QA Op',
+        role: 'operator',
+        role_id: 2,
+        role_name: 'Operator',
+        permissions: ['inspection.create'],
+        plant: 'KIIC',
+        is_active: true,
+        mfa_enabled: false,
+        must_change_password: false,
+    };
+
+    it('infers plant GIIC from qgate_id in both searchPartsForActor and resolveBarcodeForActor even when plant query param is omitted', async () => {
+        const capturedParams: unknown[][] = [];
+        const mockDb = {
+            query: async (sql: string, params?: unknown[]) => {
+                if (params) capturedParams.push(params);
+                if (sql.includes('FROM inspection_working_areas') && !sql.includes('site_plant FROM')) {
+                    return {
+                        rowCount: 1,
+                        rows: [{ id: 12, code: 'GIIC_AS1', name: 'GIIC AS1', source_check_areas: ['AS1'], part_scope_mode: 'mapped' }],
+                    };
+                }
+                if (sql.includes('SELECT site_plant FROM inspection_working_areas WHERE id = $1')) {
+                    return { rowCount: 1, rows: [{ site_plant: 'GIIC' }] };
+                }
+                if (sql.includes('to_regclass') && sql.includes('inspection_qgates')) {
+                    return { rowCount: 1, rows: [{ qg: 'inspection_qgates', sp: 'subparts', pnt: 'part_ng_types' }] };
+                }
+                if (sql.includes('SELECT plant FROM inspection_qgates WHERE id = $1')) {
+                    return { rowCount: 1, rows: [{ plant: 'GIIC' }] };
+                }
+                if (sql.includes("to_regclass(current_schema() || '.inspection_lines')")) {
+                    return { rowCount: 1, rows: [{ tbl: 'inspection_lines' }] };
+                }
+                if (sql.includes('FROM part_variants p')) {
+                    return { rowCount: 0, rows: [] };
+                }
+                return { rowCount: 1, rows: [] };
+            },
+        } as unknown as PoolClient;
+
+        await searchPartsForActor(actor, { qgate_id: '6', working_area_id: '12', q: '21579' }, mockDb);
+        expect(capturedParams.some((p) => p.includes('GIIC'))).toBe(true);
+
+        capturedParams.length = 0;
+        await resolveBarcodeForActor(actor, { qgate_id: '6', working_area_id: '12', barcode: '21579W010P' }, mockDb);
+        expect(capturedParams.some((p) => p.includes('GIIC'))).toBe(true);
     });
 });
 

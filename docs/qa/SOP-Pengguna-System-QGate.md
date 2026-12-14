@@ -70,8 +70,10 @@ Menu: **Input Inspeksi** (`/inspections/new`)
    - Pilihan ini **tersimpan terus** untuk inspeksi berikutnya sehingga Anda tidak perlu scan ulang setiap batch.
    - Jika berpindah pos/area, cukup scan atau pilih **Location** yang baru, maka lokasi langsung berpindah otomatis.
 
-### Langkah 2 — Pilih atau Scan Part Number Terlebih Dahulu
-1. Setelah Location dan Area Kerja terisi, pindai barcode **Part Number** atau cari nama/nomor part pada kolom **Part Number**.
+### Langkah 2 — Pilih atau Scan Part Number Tanpa Klik Ulang
+1. Setelah **Location** dan **Area Kerja** terisi:
+   - Daftar dan pencarian **Part Number** otomatis hanya menampilkan part dari **Plant** milik Location tersebut (**KIIC** hanya menampilkan part KIIC; **GIIC** hanya menampilkan part GIIC).
+   - **Scan Langsung Tanpa Klik Ulang (Honeywell Laser / Kamera):** Begitu Location & Area terisi, Anda cukup **langsung tembakkan laser scanner ke barcode Part** (tanpa perlu menekan tombol/kotak input Part terlebih dahulu), atau jika memakai modal kamera HP, kamera tetap terbuka otomatis untuk langsung memindai barcode Part lalu menutup sendiri begitu Part terpilih.
 2. **Pengaman Urutan Input:** Sebelum Part Number dipilih, kolom **Cara Pemeriksaan, Total OK, Total NG, Catatan Part, dan Rincian NG** akan terkunci otomatis agar tidak pernah terjadi input tanpa Part Number.
 
 ### Langkah 3 — Isi Hasil Pemeriksaan
