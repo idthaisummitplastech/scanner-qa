@@ -157,6 +157,8 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
+    const [copiedSwitchPlant, setCopiedSwitchPlant] = useState<PlantCode | null>(null);
+    const [blockedAlertsTitle, setBlockedAlertsTitle] = useState('Data Tidak Dihapus (Terlindungi Validasi)');
     const [blockedAlerts, setBlockedAlerts] = useState<Array<{ id: number; label: string; reason: string }>>([]);
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
     const [deleteConfirm, setDeleteConfirm] = useState<{
@@ -165,8 +167,17 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
         ids: number[];
         summaryLabel: string;
     } | null>(null);
+    const [copyConfirm, setCopyConfirm] = useState<{
+        entity: 'parts' | 'subparts' | 'ng_types' | 'qgates';
+        entityLabel: string;
+        ids: number[];
+        targetPlant: PlantCode;
+        summaryLabel: string;
+    } | null>(null);
     const [deleting, setDeleting] = useState(false);
+    const [copying, setCopying] = useState(false);
     const [importTarget, setImportTarget] = useState<'parts' | 'ng_types' | null>(null);
+    const otherPlant: PlantCode = plant === 'KIIC' ? 'GIIC' : 'KIIC';
 
     const toggleSelectId = (id: number) => {
         setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -186,7 +197,9 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
         setDeleting(true);
         setError('');
         setNotice('');
+        setCopiedSwitchPlant(null);
         setBlockedAlerts([]);
+        setBlockedAlertsTitle('Data Tidak Dihapus (Terlindungi Validasi)');
         try {
             if (deleteConfirm.ids.length === 1) {
                 const res = await apiRequest<{ message?: string }>(
@@ -227,6 +240,60 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             setDeleteConfirm(null);
         } finally {
             setDeleting(false);
+        }
+    };
+
+    const executeConfirmedCopy = async () => {
+        if (!copyConfirm || copying) return;
+        setCopying(true);
+        setError('');
+        setNotice('');
+        setCopiedSwitchPlant(null);
+        setBlockedAlerts([]);
+        try {
+            const res = await apiRequest<{
+                message?: string;
+                copied_count: number;
+                skipped_count: number;
+                skipped: Array<{ id: number; label: string; reason: string }>;
+            }>('/master/copy-to-plant', {
+                method: 'POST',
+                body: JSON.stringify({
+                    entity: copyConfirm.entity,
+                    ids: copyConfirm.ids,
+                    target_plant: copyConfirm.targetPlant,
+                }),
+            });
+            if (res.copied_count > 0) {
+                setNotice(
+                    res.message ||
+                        `${res.copied_count} ${copyConfirm.entityLabel} berhasil disalin ke ${copyConfirm.targetPlant}.`
+                );
+                if (!forcedPlant) {
+                    setCopiedSwitchPlant(copyConfirm.targetPlant);
+                }
+            }
+            if (res.skipped && res.skipped.length > 0) {
+                setBlockedAlertsTitle(`Data Dilewati Saat Salin ke ${copyConfirm.targetPlant}`);
+                setBlockedAlerts(res.skipped);
+                if (res.copied_count === 0) {
+                    setError(
+                        res.message ||
+                            `Semua ${copyConfirm.entityLabel} yang dipilih sudah terdaftar di ${copyConfirm.targetPlant}.`
+                    );
+                }
+            }
+            setSelectedIds([]);
+            setCopyConfirm(null);
+            await refreshActive();
+            if (copyConfirm.entity === 'qgates' || copyConfirm.entity === 'subparts' || copyConfirm.entity === 'ng_types') {
+                await loadAreasAndRefs();
+            }
+        } catch (err) {
+            setError(toFriendlyErrorMessage(err, 'Gagal menyalin data master ke plant lain.'));
+            setCopyConfirm(null);
+        } finally {
+            setCopying(false);
         }
     };
 
@@ -783,13 +850,31 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                     role="status"
                     className="rounded-xl border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/35 p-3.5 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm flex items-start justify-between gap-3"
                 >
-                    <div className="flex items-start gap-2.5">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span>{notice}</span>
+                        {copiedSwitchPlant && !forcedPlant && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPlant(copiedSwitchPlant);
+                                    setPartPage(1);
+                                    setNgPage(1);
+                                    setPartAreaFilter('');
+                                    setCopiedSwitchPlant(null);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
+                            >
+                                Lihat di {copiedSwitchPlant}
+                            </button>
+                        )}
                     </div>
                     <button
                         type="button"
-                        onClick={() => setNotice('')}
+                        onClick={() => {
+                            setNotice('');
+                            setCopiedSwitchPlant(null);
+                        }}
                         aria-label="Tutup informasi"
                         className="p-1 rounded-lg hover:bg-emerald-200/50 dark:hover:bg-emerald-900/50 shrink-0"
                     >
@@ -805,7 +890,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                     <div className="flex items-center justify-between gap-2">
                         <span className="font-bold flex items-center gap-1.5">
                             <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                            {blockedAlerts.length} Data Tidak Dihapus (Terlindungi Validasi)
+                            {blockedAlerts.length} {blockedAlertsTitle}
                         </span>
                         <button
                             type="button"
@@ -861,11 +946,11 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
 
             {/* Bulk Selection Action Bar */}
             {selectedIds.length > 0 && tab !== 'references' && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-rose-800 dark:text-rose-200">
+                <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">
                         {selectedIds.length} data terpilih untuk aksi massal
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <button
                             type="button"
                             onClick={() => setSelectedIds([])}
@@ -873,6 +958,30 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         >
                             Batal Pilih
                         </button>
+                        {tab !== 'areas' && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const copyMap = {
+                                        parts: { entity: 'parts' as const, label: 'Part Master' },
+                                        subparts: { entity: 'subparts' as const, label: 'Spesifik Part NG' },
+                                        ng_types: { entity: 'ng_types' as const, label: 'Jenis NG' },
+                                        qgates: { entity: 'qgates' as const, label: 'Location' },
+                                    }[tab];
+                                    setCopyConfirm({
+                                        entity: copyMap.entity,
+                                        entityLabel: copyMap.label,
+                                        ids: [...selectedIds],
+                                        targetPlant: otherPlant,
+                                        summaryLabel: `${selectedIds.length} data ${copyMap.label} terpilih`,
+                                    });
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition"
+                            >
+                                <Copy size={14} />
+                                Salin ke {otherPlant} ({selectedIds.length})
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={() => {
@@ -1023,6 +1132,22 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                     <div className="flex items-center gap-1.5 shrink-0">
                                         <button
                                             type="button"
+                                            title={`Salin part ini ke ${otherPlant}`}
+                                            onClick={() =>
+                                                setCopyConfirm({
+                                                    entity: 'parts',
+                                                    entityLabel: 'Part Master',
+                                                    ids: [p.id],
+                                                    targetPlant: otherPlant,
+                                                    summaryLabel: `${p.part_number} (${p.check_area_code})`,
+                                                })
+                                            }
+                                            className="p-2 rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 shrink-0"
+                                        >
+                                            <Copy size={14} />
+                                        </button>
+                                        <button
+                                            type="button"
                                             title="Edit part"
                                             onClick={() => void openEditPart(p.id)}
                                             className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0"
@@ -1131,6 +1256,23 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                         </td>
                                         <td className="py-3">
                                             <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    title={`Salin ke ${otherPlant}`}
+                                                    className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:border-sky-400 text-xs font-semibold transition"
+                                                    onClick={() =>
+                                                        setCopyConfirm({
+                                                            entity: 'parts',
+                                                            entityLabel: 'Part Master',
+                                                            ids: [p.id],
+                                                            targetPlant: otherPlant,
+                                                            summaryLabel: `${p.part_number} (${p.check_area_code})`,
+                                                        })
+                                                    }
+                                                >
+                                                    <Copy size={13} />
+                                                    <span>{otherPlant}</span>
+                                                </button>
                                                 <button
                                                     type="button"
                                                     title="Edit part"
@@ -1313,6 +1455,25 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                         </td>
                                         <td className="py-3">
                                             <div className="flex items-center gap-1.5">
+                                                {ng.plant !== 'ALL' && (
+                                                    <button
+                                                        type="button"
+                                                        title={`Salin / aktifkan juga untuk ${otherPlant}`}
+                                                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:border-sky-400 text-xs font-semibold transition"
+                                                        onClick={() =>
+                                                            setCopyConfirm({
+                                                                entity: 'ng_types',
+                                                                entityLabel: 'Jenis NG',
+                                                                ids: [ng.id],
+                                                                targetPlant: otherPlant,
+                                                                summaryLabel: `${ng.name} (${ng.code})`,
+                                                            })
+                                                        }
+                                                    >
+                                                        <Copy size={13} />
+                                                        <span>{otherPlant}</span>
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
                                                     title="Edit & tautkan part untuk jenis NG"
@@ -1490,6 +1651,23 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                                 <div className="flex items-center gap-1.5">
                                                     <button
                                                         type="button"
+                                                        title={`Salin ke ${otherPlant}`}
+                                                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:border-sky-400 text-xs font-semibold transition"
+                                                        onClick={() =>
+                                                            setCopyConfirm({
+                                                                entity: 'subparts',
+                                                                entityLabel: 'Spesifik Part NG',
+                                                                ids: [sp.id],
+                                                                targetPlant: otherPlant,
+                                                                summaryLabel: `${sp.name} (${sp.code})`,
+                                                            })
+                                                        }
+                                                    >
+                                                        <Copy size={13} />
+                                                        <span>{otherPlant}</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
                                                         title="Edit & tautkan part ke Spesifik Part NG"
                                                         className={buttonClass}
                                                         onClick={() =>
@@ -1609,6 +1787,23 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                         </td>
                                         <td className="py-3">
                                             <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    title={`Salin Location ke ${otherPlant}`}
+                                                    className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:border-sky-400 text-xs font-semibold transition"
+                                                    onClick={() =>
+                                                        setCopyConfirm({
+                                                            entity: 'qgates',
+                                                            entityLabel: 'Location',
+                                                            ids: [qg.id],
+                                                            targetPlant: otherPlant,
+                                                            summaryLabel: `${qg.name} (${qg.code})`,
+                                                        })
+                                                    }
+                                                >
+                                                    <Copy size={13} />
+                                                    <span>{otherPlant}</span>
+                                                </button>
                                                 <button
                                                     type="button"
                                                     title="Edit Location"
@@ -2521,6 +2716,57 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                 }}
                 onClose={() => setPartScanModalOpen(false)}
             />
+
+            {/* Copy-Paste Cross-Plant Confirmation Dialog */}
+            {copyConfirm && (
+                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] p-5 shadow-2xl space-y-4"
+                    >
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-sky-100 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                                <Copy size={20} />
+                            </div>
+                            <div className="space-y-1.5">
+                                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                                    Salin {copyConfirm.entityLabel} ke {copyConfirm.targetPlant}?
+                                </h3>
+                                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                                    Data <strong>{copyConfirm.summaryLabel}</strong> akan diduplikasi ke plant{' '}
+                                    <strong>{copyConfirm.targetPlant}</strong>. Data yang sudah ada di{' '}
+                                    {copyConfirm.targetPlant} dilewati otomatis agar tidak dobel
+                                    {copyConfirm.entity === 'parts'
+                                        ? ', dan folder /videos plant tujuan dibuatkan otomatis.'
+                                        : copyConfirm.entity === 'qgates'
+                                          ? ' serta area kerja dipetakan bila cocok.'
+                                          : '.'}
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <button
+                                type="button"
+                                disabled={copying}
+                                onClick={() => setCopyConfirm(null)}
+                                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="button"
+                                disabled={copying}
+                                onClick={() => void executeConfirmedCopy()}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-xs font-semibold text-white"
+                            >
+                                <Copy size={14} />
+                                {copying ? 'Menyalin Data...' : `Salin ke ${copyConfirm.targetPlant}`}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Validated Hard Delete / Bulk Delete Confirmation Dialog */}
             {deleteConfirm && (

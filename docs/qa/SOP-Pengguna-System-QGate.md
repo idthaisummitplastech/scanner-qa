@@ -171,6 +171,9 @@ Menu: **Data Master** (`/master/kiic` atau `/master/giic`)
 - Kelola 6 tab: **Part Master**, **Spesifik Part NG**, **Jenis NG**, **Location**, **Area Kerja**, dan **Referensi**.
 - **Penautan Mudah:** Saat mengedit Part, Spesifik Part NG, Jenis NG, atau Area Kerja, Anda dapat menautkan data dengan **ketik pencarian** maupun **scan QR/Barcode**.
 - **Folder Video Otomatis:** Menambah atau mengimpor Part baru otomatis menyiapkan folder video SOP sesuai Part Number tanpa menimpa video yang sudah ada.
+- **Salin ke Plant Lain (`KIIC` <-> `GIIC`):**
+  - Pada tab **Part Master**, **Spesifik Part NG**, **Jenis NG**, dan **Location**, setiap baris memiliki tombol **Salin (`KIIC` / `GIIC`)**, atau centang beberapa baris sekaligus lalu klik tombol **Salin ke GIIC / KIIC** di bilah aksi massal.
+  - Data **Part Master** otomatis diduplikasi ke plant tujuan beserta **folder video `/videos`**, relasi area kerja yang cocok, dan **Spesifik Part NG** terkait; data **Location** juga memetakan area kerja yang cocok di plant tujuan; **Jenis NG** diaktifkan otomatis untuk kedua plant (**ALL**). Data yang sudah terdaftar di plant tujuan dilewati aman agar tidak duplikat.
 - **Hapus Permanen & Hapus Massal (Bulk Delete):**
   - Setiap baris memiliki tombol hapus permanen, dan Anda dapat mencentang beberapa baris sekaligus lalu klik **Hapus Terpilih**.
   - **Perlindungan Otomatis:** Sebelum menghapus permanen, sistem selalu memeriksa apakah data tersebut sudah pernah dipakai dalam riwayat inspeksi. Jika sudah pernah dipakai, sistem akan menolaknya dengan penjelasan yang jelas agar laporan historis tetap aman.

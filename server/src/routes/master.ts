@@ -32,6 +32,7 @@ import {
     updateQGate,
     deleteQGate,
     bulkDeleteQGates,
+    copyMasterItemsToPlant,
     listSubparts,
     createSubpart,
     updateSubpart,
@@ -527,6 +528,37 @@ router.post('/parts/bulk-delete', async (req, res) => {
             message: result.blocked_count
                 ? `${result.deleted_count} part dihapus, ${result.blocked_count} dilewati karena sudah dipakai di riwayat inspeksi.`
                 : `${result.deleted_count} part berhasil dihapus permanen.`,
+        });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/copy-to-plant', async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            copyMasterItemsToPlant(db, actor.id, req.body || {})
+        );
+        const entityLabel =
+            result.entity === 'parts'
+                ? 'Part Master'
+                : result.entity === 'subparts'
+                  ? 'Spesifik Part NG'
+                  : result.entity === 'qgates'
+                    ? 'Location'
+                    : 'Jenis NG';
+        const message =
+            result.entity === 'ng_types'
+                ? result.copied_count > 0
+                    ? `${result.copied_count} ${entityLabel} diaktifkan untuk KIIC & GIIC${result.skipped_count ? ` (${result.skipped_count} dilewati)` : ''}.`
+                    : `Semua ${entityLabel} terpilih sudah aktif untuk ${result.target_plant}.`
+                : result.copied_count > 0
+                  ? `${result.copied_count} ${entityLabel} berhasil disalin ke ${result.target_plant}${result.skipped_count ? ` (${result.skipped_count} sudah ada/dilewati)` : ''}.`
+                  : `Tidak ada ${entityLabel} yang disalin karena data sudah terdaftar di ${result.target_plant}.`;
+        res.json({
+            success: true,
+            ...result,
+            message,
         });
     } catch (e) {
         respondError(res, e);

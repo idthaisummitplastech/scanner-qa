@@ -2119,3 +2119,452 @@ export async function bulkDeleteQGates(db: PoolClient, actorId: number, rawIds: 
     }
     return { deleted_count: deleted_ids.length, blocked_count: blocked.length, deleted_ids, blocked };
 }
+
+export type CopyMasterEntity = 'parts' | 'subparts' | 'ng_types' | 'qgates';
+
+export interface CopyToPlantResult {
+    entity: CopyMasterEntity;
+    target_plant: PlantCode;
+    copied_count: number;
+    skipped_count: number;
+    promoted_count: number;
+    copied_ids: number[];
+    skipped: Array<{ id: number; label: string; reason: string }>;
+}
+
+function normalizeCopyEntity(value: unknown): CopyMasterEntity {
+    if (typeof value !== 'string') throw fail(400, 'Jenis data master yang disalin tidak valid.');
+    const v = value.trim().toLowerCase();
+    if (v === 'parts' || v === 'subparts' || v === 'qgates') return v;
+    if (v === 'ng_types' || v === 'ng-types') return 'ng_types';
+    throw fail(400, 'Tipe data master untuk disalin harus Part Master, Spesifik Part NG, Jenis NG, atau Location.');
+}
+
+async function buildCollisionFreePartUniqueCode(
+    db: PoolClient,
+    partNumber: string,
+    checkAreaCode: string,
+    materialDescription: string,
+    model: string,
+    targetPlant: PlantCode,
+    sourceId: number
+): Promise<string> {
+    const base = `${buildDefaultUniqueCode(partNumber, checkAreaCode, materialDescription, model)} || ${targetPlant}`;
+    let candidate = base.slice(0, 500);
+    let suffix = 0;
+    // part_variants_unique_code_ci is global across plants, so disambiguate if already taken.
+    for (;;) {
+        const exists = await db.query('SELECT 1 FROM part_variants WHERE lower(unique_code) = lower($1) LIMIT 1', [
+            candidate,
+        ]);
+        if (!exists.rowCount) return candidate;
+        suffix += 1;
+        const tag = suffix === 1 ? ` #${sourceId}` : ` #${sourceId}-${suffix}`;
+        candidate = `${base.slice(0, Math.max(10, 500 - tag.length))}${tag}`;
+    }
+}
+
+function findMatchingTargetAreaId(
+    srcCheckAreas: string[] | null,
+    targetAreas: Array<{ id: number; code: string; name: string; source_check_areas: string[] }>
+): number | null {
+    const cleanSrc = Array.isArray(srcCheckAreas)
+        ? srcCheckAreas.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+    if (!cleanSrc.length) return null;
+    const matched = targetAreas.filter((ta) =>
+        (ta.source_check_areas || []).some((code) => cleanSrc.includes(String(code || '').trim().toUpperCase()))
+    );
+    return matched.length === 1 ? matched[0].id : null;
+}
+
+/**
+ * Copy selected Data Master records across plants (KIIC <-> GIIC) while preserving
+ * global unique constraints, target video folders, and plant-level relations.
+ */
+export async function copyMasterItemsToPlant(
+    db: PoolClient,
+    actorId: number,
+    raw: Record<string, unknown>
+): Promise<CopyToPlantResult> {
+    if (!(await hasSimplificationSchema(db))) {
+        fail(400, 'Skema multi-plant belum diterapkan di database ini.');
+    }
+    const entity = normalizeCopyEntity(raw.entity);
+    const ids = parseIdList(raw.ids);
+    const parsedTargetPlant = normalizePlantFilter(raw.target_plant);
+    if (!parsedTargetPlant) {
+        throw fail(400, 'Plant tujuan wajib dipilih (KIIC atau GIIC).');
+    }
+    const targetPlant: PlantCode = parsedTargetPlant;
+
+    const copied_ids: number[] = [];
+    const skipped: Array<{ id: number; label: string; reason: string }> = [];
+    let promoted_count = 0;
+
+    if (entity === 'subparts') {
+        const rows = (
+            await db.query(
+                'SELECT id, code, name, plant, is_active, sort_order FROM subparts WHERE id = ANY($1::int[]) ORDER BY id ASC',
+                [ids]
+            )
+        ).rows as Array<{ id: number; code: string; name: string; plant: PlantCode; is_active: boolean; sort_order: number }>;
+
+        for (const row of rows) {
+            const srcPlant = (row.plant || 'KIIC') as PlantCode;
+            const label = `${row.name} (${row.code})`;
+            if (srcPlant === targetPlant) {
+                skipped.push({ id: row.id, label, reason: `Sudah berada di plant ${targetPlant}.` });
+                continue;
+            }
+            const dup = await db.query(
+                'SELECT id FROM subparts WHERE plant = $1 AND (lower(code) = lower($2) OR lower(name) = lower($3)) LIMIT 1',
+                [targetPlant, row.code, row.name]
+            );
+            if (dup.rowCount) {
+                skipped.push({
+                    id: row.id,
+                    label,
+                    reason: `Nama atau kode Spesifik Part NG sudah ada di ${targetPlant}.`,
+                });
+                continue;
+            }
+            const ins = await db.query(
+                'INSERT INTO subparts(code, name, plant, is_active, sort_order) VALUES($1, $2, $3, $4, $5) RETURNING id',
+                [row.code, row.name, targetPlant, row.is_active, row.sort_order]
+            );
+            const newId = Number(ins.rows[0].id);
+            copied_ids.push(newId);
+            await audit(
+                db,
+                actorId,
+                'master.subpart.copy',
+                'subpart',
+                newId,
+                { source_id: row.id, source_plant: srcPlant },
+                { id: newId, code: row.code, name: row.name, plant: targetPlant },
+                targetPlant
+            );
+        }
+    } else if (entity === 'ng_types') {
+        const rows = (
+            await db.query(
+                'SELECT id, code, name, ng_group, plant, is_active, sort_order FROM ng_types WHERE id = ANY($1::int[]) ORDER BY id ASC',
+                [ids]
+            )
+        ).rows as Array<{ id: number; code: string; name: string; ng_group: string; plant: 'ALL' | PlantCode }>;
+
+        for (const row of rows) {
+            const srcPlant = (row.plant || 'ALL') as 'ALL' | PlantCode;
+            const label = `${row.name} (${row.code})`;
+            if (srcPlant === 'ALL') {
+                skipped.push({ id: row.id, label, reason: 'Sudah aktif untuk kedua plant (KIIC & GIIC).' });
+                continue;
+            }
+            if (srcPlant === targetPlant) {
+                skipped.push({ id: row.id, label, reason: `Sudah berada di plant ${targetPlant}.` });
+                continue;
+            }
+            // ng_types has global lower(code)/lower(name) indexes, so cross-plant copy promotes plant to ALL.
+            await db.query("UPDATE ng_types SET plant = 'ALL', updated_at = now() WHERE id = $1", [row.id]);
+            copied_ids.push(row.id);
+            promoted_count += 1;
+            await audit(
+                db,
+                actorId,
+                'master.ng_type.copy',
+                'ng_type',
+                row.id,
+                { plant: srcPlant },
+                { plant: 'ALL', target_plant: targetPlant },
+                targetPlant
+            );
+        }
+    } else if (entity === 'qgates') {
+        const rows = (
+            await db.query(
+                `SELECT q.id, q.code, q.name, q.plant, q.working_area_id, q.is_active, q.sort_order,
+                        wa.source_check_areas AS working_area_check_areas
+                 FROM inspection_qgates q
+                 LEFT JOIN inspection_working_areas wa ON wa.id = q.working_area_id
+                 WHERE q.id = ANY($1::int[])
+                 ORDER BY q.id ASC`,
+                [ids]
+            )
+        ).rows as Array<{
+            id: number;
+            code: string;
+            name: string;
+            plant: PlantCode;
+            working_area_id: number | null;
+            is_active: boolean;
+            sort_order: number;
+            working_area_check_areas: string[] | null;
+        }>;
+        const targetAreas = (
+            await db.query(
+                `SELECT id, code, name, source_check_areas
+                 FROM inspection_working_areas
+                 WHERE site_plant = $1 AND area_type = 'internal'
+                 ORDER BY sort_order ASC, id ASC`,
+                [targetPlant]
+            )
+        ).rows as Array<{ id: number; code: string; name: string; source_check_areas: string[] }>;
+
+        for (const row of rows) {
+            const srcPlant = (row.plant || 'KIIC') as PlantCode;
+            const label = `${row.name} (${row.code})`;
+            if (srcPlant === targetPlant) {
+                skipped.push({ id: row.id, label, reason: `Sudah berada di plant ${targetPlant}.` });
+                continue;
+            }
+            const dup = await db.query(
+                'SELECT id FROM inspection_qgates WHERE plant = $1 AND (lower(code) = lower($2) OR lower(name) = lower($3)) LIMIT 1',
+                [targetPlant, row.code, row.name]
+            );
+            if (dup.rowCount) {
+                skipped.push({
+                    id: row.id,
+                    label,
+                    reason: `Nama atau kode Location sudah ada di ${targetPlant}.`,
+                });
+                continue;
+            }
+            const targetWorkingAreaId = row.working_area_id
+                ? findMatchingTargetAreaId(row.working_area_check_areas, targetAreas)
+                : null;
+            const ins = await db.query(
+                `INSERT INTO inspection_qgates(code, name, plant, working_area_id, is_active, sort_order)
+                 VALUES($1, $2, $3, $4, $5, $6)
+                 RETURNING id`,
+                [row.code, row.name, targetPlant, targetWorkingAreaId, row.is_active, row.sort_order]
+            );
+            const newId = Number(ins.rows[0].id);
+            copied_ids.push(newId);
+            await audit(
+                db,
+                actorId,
+                'master.qgate.copy',
+                'qgate',
+                newId,
+                { source_id: row.id, source_plant: srcPlant },
+                { id: newId, code: row.code, name: row.name, plant: targetPlant, working_area_id: targetWorkingAreaId },
+                targetPlant
+            );
+        }
+    } else {
+        const srcRows = (
+            await db.query(
+                `SELECT id, plant, part_number, check_area_code, material_description, model, product_type,
+                        manufactured_by, customer, delivery_by, supplier_name, supplier_nick_name,
+                        is_active, sort_order
+                 FROM part_variants
+                 WHERE id = ANY($1::int[])
+                 ORDER BY id ASC`,
+                [ids]
+            )
+        ).rows as Array<{
+            id: number;
+            plant: PlantCode;
+            part_number: string;
+            check_area_code: string;
+            material_description: string;
+            model: string;
+            product_type: string;
+            manufactured_by: string;
+            customer: string;
+            delivery_by: string;
+            supplier_name: string;
+            supplier_nick_name: string;
+            is_active: boolean;
+            sort_order: number;
+        }>;
+        const targetAreas = (
+            await db.query(
+                `SELECT id, code, name, source_check_areas
+                 FROM inspection_working_areas
+                 WHERE site_plant = $1 AND area_type = 'internal'
+                 ORDER BY sort_order ASC, id ASC`,
+                [targetPlant]
+            )
+        ).rows as Array<{ id: number; code: string; name: string; source_check_areas: string[] }>;
+
+        for (const src of srcRows) {
+            const srcPlant = (src.plant || 'KIIC') as PlantCode;
+            const label = `${src.part_number} (${src.check_area_code})`;
+            if (srcPlant === targetPlant) {
+                skipped.push({ id: src.id, label, reason: `Sudah berada di plant ${targetPlant}.` });
+                continue;
+            }
+            const dup = await db.query(
+                'SELECT id FROM part_variants WHERE plant = $1 AND lower(part_number) = lower($2) AND upper(check_area_code) = upper($3) LIMIT 1',
+                [targetPlant, src.part_number, src.check_area_code]
+            );
+            if (dup.rowCount) {
+                skipped.push({
+                    id: src.id,
+                    label,
+                    reason: `Part dan Check Area yang sama sudah ada di ${targetPlant}.`,
+                });
+                continue;
+            }
+
+            const uniqueCode = await buildCollisionFreePartUniqueCode(
+                db,
+                src.part_number,
+                src.check_area_code,
+                src.material_description || '',
+                src.model || '',
+                targetPlant,
+                src.id
+            );
+
+            const ins = await db.query(
+                `INSERT INTO part_variants(
+                   part_number, check_area_code, plant, material_description, model, product_type,
+                   manufactured_by, customer, delivery_by, supplier_name, supplier_nick_name,
+                   unique_code, is_active, sort_order
+                 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+                 RETURNING id`,
+                [
+                    src.part_number,
+                    src.check_area_code,
+                    targetPlant,
+                    src.material_description || '',
+                    src.model || '',
+                    src.product_type || '',
+                    src.manufactured_by || '',
+                    src.customer || '',
+                    src.delivery_by || '',
+                    src.supplier_name || '',
+                    src.supplier_nick_name || '',
+                    uniqueCode,
+                    src.is_active,
+                    src.sort_order,
+                ]
+            );
+            const newPartId = Number(ins.rows[0].id);
+
+            // Map target working areas by check_area_code and any overlapping source area check codes
+            const areaIds = new Set<number>(await resolveWorkingAreaIdsForPart(db, src.check_area_code, targetPlant));
+            const srcLinkedAreas = (
+                await db.query(
+                    `SELECT wa.source_check_areas
+                     FROM part_variant_areas pva
+                     JOIN inspection_working_areas wa ON wa.id = pva.working_area_id
+                     WHERE pva.part_variant_id = $1`,
+                    [src.id]
+                )
+            ).rows as Array<{ source_check_areas: string[] }>;
+            for (const sa of srcLinkedAreas) {
+                const matchedId = findMatchingTargetAreaId(sa.source_check_areas, targetAreas);
+                if (matchedId) areaIds.add(matchedId);
+            }
+            for (const areaId of areaIds) {
+                await db.query(
+                    'INSERT INTO part_variant_areas(part_variant_id, working_area_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
+                    [newPartId, areaId]
+                );
+            }
+
+            // Copy barcode aliases
+            const aliasRows = (
+                await db.query(
+                    'SELECT barcode_value FROM part_barcode_aliases WHERE part_variant_id = $1 AND is_active ORDER BY id ASC',
+                    [src.id]
+                )
+            ).rows as Array<{ barcode_value: string }>;
+            for (const a of aliasRows) {
+                await db.query('INSERT INTO part_barcode_aliases(part_variant_id, barcode_value) VALUES($1,$2)', [
+                    newPartId,
+                    a.barcode_value,
+                ]);
+            }
+
+            // Map/clone Spesifik Part NG (subparts) into target plant
+            const linkedSubparts = (
+                await db.query(
+                    `SELECT s.id, s.code, s.name, s.is_active, s.sort_order, pvs.sort_order AS link_sort
+                     FROM part_variant_subparts pvs
+                     JOIN subparts s ON s.id = pvs.subpart_id
+                     WHERE pvs.part_variant_id = $1
+                     ORDER BY pvs.sort_order ASC, s.id ASC`,
+                    [src.id]
+                )
+            ).rows as Array<{ id: number; code: string; name: string; is_active: boolean; sort_order: number; link_sort: number }>;
+            for (let idx = 0; idx < linkedSubparts.length; idx++) {
+                const sp = linkedSubparts[idx];
+                const existingSp = await db.query(
+                    'SELECT id FROM subparts WHERE plant = $1 AND (lower(code) = lower($2) OR lower(name) = lower($3)) LIMIT 1',
+                    [targetPlant, sp.code, sp.name]
+                );
+                let targetSubpartId: number;
+                if (existingSp.rowCount) {
+                    targetSubpartId = Number(existingSp.rows[0].id);
+                } else {
+                    const insSp = await db.query(
+                        'INSERT INTO subparts(code, name, plant, is_active, sort_order) VALUES($1,$2,$3,$4,$5) RETURNING id',
+                        [sp.code, sp.name, targetPlant, sp.is_active, sp.sort_order]
+                    );
+                    targetSubpartId = Number(insSp.rows[0].id);
+                }
+                await db.query(
+                    'INSERT INTO part_variant_subparts(part_variant_id, subpart_id, sort_order) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                    [newPartId, targetSubpartId, idx]
+                );
+            }
+
+            // Link Jenis NG and promote any opposite-plant-only NG type to ALL
+            const linkedNgs = (
+                await db.query(
+                    `SELECT nt.id, nt.plant, pnt.sort_order AS link_sort
+                     FROM part_ng_types pnt
+                     JOIN ng_types nt ON nt.id = pnt.ng_type_id
+                     WHERE pnt.part_variant_id = $1
+                     ORDER BY pnt.sort_order ASC, nt.id ASC`,
+                    [src.id]
+                )
+            ).rows as Array<{ id: number; plant: 'ALL' | PlantCode; link_sort: number }>;
+            for (let idx = 0; idx < linkedNgs.length; idx++) {
+                const nt = linkedNgs[idx];
+                if (nt.plant !== 'ALL' && nt.plant !== targetPlant) {
+                    await db.query("UPDATE ng_types SET plant = 'ALL', updated_at = now() WHERE id = $1", [nt.id]);
+                }
+                await db.query(
+                    'INSERT INTO part_ng_types(part_variant_id, ng_type_id, sort_order) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                    [newPartId, nt.id, idx]
+                );
+            }
+
+            await ensureBarcodeFolderForPart(db, {
+                partNumber: src.part_number,
+                plant: targetPlant,
+                partName: src.material_description || '',
+                description: src.model ? `Model: ${src.model}` : undefined,
+                actorId,
+            });
+
+            copied_ids.push(newPartId);
+            await audit(
+                db,
+                actorId,
+                'master.part.copy',
+                'part_variant',
+                newPartId,
+                { source_id: src.id, source_plant: srcPlant },
+                { id: newPartId, part_number: src.part_number, check_area_code: src.check_area_code, plant: targetPlant },
+                targetPlant
+            );
+        }
+    }
+
+    return {
+        entity,
+        target_plant: targetPlant,
+        copied_count: copied_ids.length,
+        skipped_count: skipped.length,
+        promoted_count,
+        copied_ids,
+        skipped,
+    };
+}
