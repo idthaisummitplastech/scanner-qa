@@ -47,11 +47,18 @@ export const DownloadApp: React.FC = () => {
 
   const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const apkUrl = release ? resolveApiUrl(release.downloadPath) : resolveApiUrl('/app-release/apk');
-  const fullShareUrl = currentOrigin ? `${currentOrigin}/api/app-release/apk` : apkUrl;
+  const releaseQuery = release
+    ? `?v=${release.versionCode}&h=${release.sha256.slice(0, 8)}`
+    : '';
+  const apkUrl = `${release ? resolveApiUrl(release.downloadPath) : resolveApiUrl('/app-release/apk')}${releaseQuery}`;
+  const fullShareUrl = currentOrigin
+    ? `${currentOrigin}/api/app-release/apk${releaseQuery}`
+    : apkUrl;
   const qrUrl = currentOrigin
-    ? resolveApiUrl(`/app-release/qr?origin=${encodeURIComponent(currentOrigin)}`)
-    : resolveApiUrl('/app-release/qr');
+    ? resolveApiUrl(
+        `/app-release/qr?origin=${encodeURIComponent(currentOrigin)}${release ? `&v=${release.versionCode}` : ''}`
+      )
+    : resolveApiUrl(`/app-release/qr${release ? `?v=${release.versionCode}` : ''}`);
 
   useEffect(() => {
     let active = true;

@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.6",
-  "versionCode": 8,
-  "notes": "APK System-QGate v2.0.6: Rilis development dengan default server LAN Dev (http://192.168.2.10:3011) + auto-failover URL Internet, sinkronisasi otomatis Location -> Area Kerja, bebas konflik kamera vs laser Honeywell EDA52, dan update in-place tanpa uninstall."
+  "versionName": "2.0.7",
+  "versionCode": 9,
+  "notes": "APK System-QGate v2.0.7: Perbaikan sinkronisasi langsung scan Location -> Area Kerja pada role Operator & seluruh role, perbaikan posisi tombol Keluar di mobile/APK agar tidak tertutup bottom dock, pembersihan APK v1.0.0 lama + cache-buster unduhan APK, dan update in-place tanpa uninstall."
 }

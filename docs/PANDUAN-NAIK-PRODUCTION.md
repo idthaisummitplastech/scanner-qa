@@ -204,7 +204,7 @@ SET primary_server_url  = 'http://192.168.2.10:3010',
     fallback_server_urls = ARRAY['http://192.168.2.10:3010']::text[],
     active_mode = 'lan_dev',  -- Ubah ke 'auto' atau 'internet' jika sudah memakai HTTPS publik
     force_switch_clients = true,
-    apk_version_label = '2.0.6',
+    apk_version_label = '2.0.7',
     updated_at = now()
 WHERE id = 1;
 

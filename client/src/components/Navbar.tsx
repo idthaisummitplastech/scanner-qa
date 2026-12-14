@@ -283,7 +283,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full glass-navbar border-b border-slate-200/80 dark:border-slate-800/80 pt-safe">
+      <header className="sticky top-0 z-[45] w-full glass-navbar border-b border-slate-200/80 dark:border-slate-800/80 pt-safe">
         <div className="w-full px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
           {/* Left: Clean Brand + Single Smart Plant Badge (zero crowding on 360px APK screens) */}
           <div className="flex items-center gap-2 min-w-0 flex-1">

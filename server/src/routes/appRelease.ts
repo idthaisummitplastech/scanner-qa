@@ -270,7 +270,9 @@ router.get('/qr', stationLimiter, async (req: Request, res: Response) => {
       });
     }
 
-    const downloadUrl = `${targetOrigin.replace(/\/+$/, '')}/api/app-release/apk`;
+    const release = findLatestApkRelease();
+    const versionSuffix = release ? `?v=${release.versionCode}&h=${release.sha256.slice(0, 8)}` : '';
+    const downloadUrl = `${targetOrigin.replace(/\/+$/, '')}/api/app-release/apk${versionSuffix}`;
     const svg = await QRCode.toString(downloadUrl, {
       type: 'svg',
       margin: 1,

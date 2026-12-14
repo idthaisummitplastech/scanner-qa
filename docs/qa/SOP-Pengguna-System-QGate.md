@@ -1,6 +1,6 @@
 # SOP Pengguna System-QGate (Web & APK Android)
 
-**Versi Dokumen:** 2.0.6 (Terbaru)  
+**Versi Dokumen:** 2.0.7 (Terbaru)  
 **Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer  
 **Perangkat:** Browser Komputer/HP (Chrome, Edge, Firefox), PWA, dan Aplikasi Android APK (Honeywell EDA52)
 

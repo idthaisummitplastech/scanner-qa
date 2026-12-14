@@ -1594,7 +1594,7 @@ export async function resolveWorkingAreaBarcodeForActor(
             `SELECT id, code, name, plant, working_area_id
              FROM inspection_qgates
              WHERE is_active AND (lower(code) = lower($1) OR lower(name) = lower($1))
-             ORDER BY ${plant && plant !== 'CUSTOMER' ? '(plant = $2) DESC,' : ''} id ASC
+             ORDER BY ${plant && plant !== 'CUSTOMER' ? '(plant = $2) DESC, ' : ''}(working_area_id IS NOT NULL) DESC, id ASC
              LIMIT 1`,
             plant && plant !== 'CUSTOMER' ? [rawBarcode, plant] : [rawBarcode]
         );

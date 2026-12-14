@@ -1271,6 +1271,26 @@ export const InspectionForm: React.FC = () => {
                 if (res.kind === 'qgate' && res.qgate) {
                     const scannedQgate = res.qgate;
                     const linkedArea = res.area || null;
+                    // Ensure scanned Location & Area exist in local options state immediately so labels never stay blank
+                    setOptions((prev) => {
+                        if (!prev) return prev;
+                        const hasQg = prev.qgates?.some((q) => Number(q.id) === Number(scannedQgate.id));
+                        const nextQgates = hasQg
+                            ? prev.qgates
+                            : [...(prev.qgates || []), scannedQgate];
+                        const hasArea =
+                            !linkedArea ||
+                            prev.working_areas.some((a) => Number(a.id) === Number(linkedArea.id));
+                        const nextAreas = hasArea
+                            ? prev.working_areas
+                            : [...prev.working_areas, linkedArea];
+                        if (hasQg && hasArea) return prev;
+                        return {
+                            ...prev,
+                            qgates: nextQgates,
+                            working_areas: nextAreas,
+                        };
+                    });
                     const nextQgateId = String(scannedQgate.id);
                     setQgateId(nextQgateId);
                     persistStickyQgate(nextQgateId);
@@ -1292,10 +1312,11 @@ export const InspectionForm: React.FC = () => {
                             });
                         }
                         const nextAreaId = String(linkedArea.id);
+                        const changedArea = nextAreaId !== workingAreaId;
                         persistStickyArea(nextAreaId);
                         setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
-                        if (nextAreaId !== workingAreaId) {
-                            setWorkingAreaId(nextAreaId);
+                        setWorkingAreaId(nextAreaId);
+                        if (changedArea) {
                             setLines((prev) =>
                                 prev.map((line) => ({
                                     ...line,
@@ -1325,6 +1346,12 @@ export const InspectionForm: React.FC = () => {
 
                 if (res.area) {
                     const scannedArea = res.area;
+                    setOptions((prev) => {
+                        if (!prev) return prev;
+                        const exists = prev.working_areas.some((a) => Number(a.id) === Number(scannedArea.id));
+                        if (exists) return prev;
+                        return { ...prev, working_areas: [...prev.working_areas, scannedArea] };
+                    });
                     if (
                         !isCustomerPlacement &&
                         scannedArea.site_plant &&

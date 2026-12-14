@@ -98,6 +98,15 @@ WHERE NOT EXISTS (
   WHERE q.plant = s.plant AND (lower(q.code) = lower(s.code) OR lower(q.name) = lower(s.name))
 );
 
+UPDATE inspection_qgates q
+SET working_area_id = a.id,
+    updated_at = now()
+FROM inspection_working_areas a
+WHERE q.code = 'QGATE_1'
+  AND q.plant = 'KIIC'
+  AND a.code = 'KIIC_AS1'
+  AND q.working_area_id IS NULL;
+
 -- ============================================================================
 -- 3. Master Jenis NG (Saging sudah digabung ke Sagging)
 -- ============================================================================

@@ -139,6 +139,11 @@ jobs:
           }
           Copy-Item "$buildDir\client\dist" "client\dist" -Recurse -Force
 
+          # Hapus sisa APK lama agar /download-app Production tidak menyajikan versi lama
+          Get-ChildItem "server\apk-releases" -Filter "*.apk*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notin @("System-QGate.apk", "release.json") } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+
           # Sync node_modules menggunakan robocopy /MIR (reliable untuk deeply nested dirs)
           # robocopy exit codes: 0-7 = success, >= 8 = error
           function Invoke-Robocopy {

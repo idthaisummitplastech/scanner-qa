@@ -31,6 +31,7 @@ import {
   ShieldCheck,
   PanelLeftClose,
   PanelLeftOpen,
+  LogOut,
 } from 'lucide-react';
 
 type SectionId = 'ops' | 'plant' | 'admin';
@@ -132,7 +133,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMobile }) => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const location = useLocation();
   const { activePlant, canSwitchPlants, isCustomerOperator, switchPlant } = usePlant();
   const canSelectStation = Boolean(user && !user.workstation_bound);
@@ -751,6 +752,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMob
             </nav>
 
             {!isGmDashboardOnly && renderWorkstationFooter()}
+            <div className="px-3 pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] pt-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  onCloseMobile?.();
+                  logout();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 px-3 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300 transition"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>Keluar</span>
+              </button>
+            </div>
           </aside>
         </div>
       )}
