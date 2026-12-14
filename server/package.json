@@ -19,7 +19,11 @@
     "irq:operator-simplification:migrate": "tsx scripts/migrations/run-operator-simplification.ts",
     "irq:plant-placement:migrate": "tsx scripts/migrations/run-plant-placement.ts",
     "irq:barcode-menu:migrate": "tsx scripts/migrations/run-barcode-menu.ts",
-    "irq:admin-qc-user-manage:migrate": "tsx scripts/migrations/run-admin-qc-user-manage.ts"
+    "irq:admin-qc-user-manage:migrate": "tsx scripts/migrations/run-admin-qc-user-manage.ts",
+    "irq:defect-trouble-roles:migrate": "tsx scripts/migrations/run-defect-trouble-roles.ts",
+    "irq:live-presence-api-studio:migrate": "tsx scripts/migrations/run-live-presence-api-studio.ts",
+    "irq:operator-migrasi-inspection:migrate": "tsx scripts/migrations/run-operator-migrasi-inspection.ts",
+    "irq:app-server-config:migrate": "tsx scripts/migrations/run-app-server-config.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

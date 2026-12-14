@@ -61,6 +61,9 @@ client/android/local.properties
 apk-releases/
 **/apk-releases/
 *.apk
+!server/apk-releases/
+!server/apk-releases/release.json
+!server/apk-releases/System-QGate.apk
 *.aab
 *.jks
 *.keystore

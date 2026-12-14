@@ -4,6 +4,7 @@ import { Computer } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { TableRowsSkeleton } from '../components/Skeleton';
 import { detectAutoPlantFromGps, PlantCode } from '../utils/plantLocation';
 import { 
   Monitor, 
@@ -330,7 +331,9 @@ export const ComputerManagement: React.FC<ComputerManagementProps> = ({ forcedPl
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
-              {computers.map((c) => {
+              {isLoading && computers.length === 0 ? (
+                <TableRowsSkeleton rows={5} columns={9} label="Memuat daftar workstation..." />
+              ) : computers.map((c) => {
                 const isActiveThisStation = c.computer_code === activeStationCode;
                 const hasBoundIp = Boolean(c.ip_address);
                 return (

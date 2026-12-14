@@ -11,7 +11,6 @@ import {
   Copy,
   Check,
   AlertCircle,
-  Loader2,
   Share2,
   ArrowLeft,
   FolderArchive,
@@ -20,6 +19,7 @@ import {
 import { apiRequest, formatBytes, resolveApiUrl } from '../utils/api';
 import { copyToClipboard } from '../utils/browser';
 import { hapticTap } from '../utils/haptics';
+import { Skeleton } from '../components/Skeleton';
 
 interface ApkRelease {
   filename: string;
@@ -116,12 +116,12 @@ export const DownloadApp: React.FC = () => {
       body: 'Saat dialog keamanan Android muncul, pilih Setelan → Izinkan dari sumber ini (Install unknown apps) satu kali saja.',
     },
     {
-      title: 'Atur alamat server pabrik',
-      body: `Buka aplikasi System-QGate, tekan Atur Server, lalu masukkan ${currentOrigin || 'http://192.168.2.10:3011'} (Wi-Fi pabrik) atau URL HTTPS Cloudflare.`,
+      title: 'Langsung terhubung ke Server Dev (:3011)',
+      body: 'APK sudah disetel otomatis ke http://192.168.2.10:3011 (Wi-Fi pabrik) dan dapat berpindah otomatis ke URL Internet jika Super Admin mengubahnya di menu Server & APK Config.',
     },
     {
-      title: 'Tes koneksi & mulai inspeksi',
-      body: 'Tekan Tes Koneksi hingga status hijau, simpan pengaturan, lalu login menggunakan NIK / Username Anda.',
+      title: 'Login & mulai inspeksi',
+      body: 'Buka aplikasi, login memakai NIK / Username Anda, atau tekan Atur Server (mendukung Scan QR Config) jika ingin pindah server secara manual.',
     },
   ];
 
@@ -183,10 +183,11 @@ export const DownloadApp: React.FC = () => {
           {/* Live release readiness badge */}
           <div className="shrink-0 flex md:flex-col items-start md:items-end justify-between gap-2 pt-3 md:pt-0 border-t md:border-t-0 border-slate-200 dark:border-slate-800">
             {loading ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-semibold">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600 dark:text-teal-400" />
-                Memeriksa server...
-              </span>
+              <div role="status" aria-busy="true" className="flex flex-col items-start md:items-end gap-1.5">
+                <span className="sr-only">Memeriksa rilis APK di server...</span>
+                <Skeleton className="h-6 w-36 rounded-full" />
+                <Skeleton className="h-3.5 w-16 rounded-md" />
+              </div>
             ) : release ? (
               <>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
@@ -231,9 +232,30 @@ export const DownloadApp: React.FC = () => {
           </div>
 
           {loading ? (
-            <div className="py-10 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-              <Loader2 className="w-5 h-5 animate-spin text-teal-600 dark:text-teal-400" />
-              <span>Memeriksa rilis APK di server...</span>
+            <div role="status" aria-busy="true" className="space-y-4">
+              <span className="sr-only">Memeriksa rilis APK di server...</span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2">
+                  <Skeleton className="h-3 w-12 rounded" />
+                  <Skeleton className="h-4 w-20 rounded" />
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2">
+                  <Skeleton className="h-3 w-14 rounded" />
+                  <Skeleton className="h-4 w-16 rounded" />
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 col-span-2 space-y-2">
+                  <Skeleton className="h-3 w-20 rounded" />
+                  <Skeleton className="h-4 w-40 rounded" />
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
+                <Skeleton className="h-3.5 w-5/6 rounded" />
+                <Skeleton className="h-3 w-2/3 rounded" />
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <Skeleton className="h-11 w-48 rounded-xl" />
+                <Skeleton className="h-11 w-40 rounded-xl" />
+              </div>
             </div>
           ) : release ? (
             <div className="space-y-4">
@@ -290,7 +312,7 @@ export const DownloadApp: React.FC = () => {
                   href={apkUrl}
                   download={release.filename}
                   onClick={() => hapticTap()}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white text-sm font-bold shadow-sm transition"
+                  className="neu-btn-primary inline-flex items-center gap-2 px-5 py-3 rounded-xl text-white text-sm font-bold"
                 >
                   <Download className="w-4 h-4" />
                   <span>Unduh {release.filename}</span>
@@ -298,7 +320,7 @@ export const DownloadApp: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => copyText(fullShareUrl, 'link')}
-                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-800 dark:text-slate-200 text-xs font-bold border border-slate-300 dark:border-slate-700 transition"
+                  className="neu-btn inline-flex items-center gap-2 px-4 py-3 rounded-xl text-slate-800 dark:text-slate-100 text-xs font-bold"
                 >
                   {copiedKey === 'link' ? (
                     <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -320,7 +342,7 @@ export const DownloadApp: React.FC = () => {
                   <p className="leading-relaxed">
                     Admin IT dapat mengunduh artifact hasil build{' '}
                     <code className="font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 border border-amber-300/70 dark:border-amber-700/60 text-amber-950 dark:text-amber-100">
-                      System-QGate-v1.0.0-debug.apk
+                      System-QGate-v2.0.0-debug.apk
                     </code>{' '}
                     dari GitHub Actions (<em>Build Android APK</em>), lalu menyalinnya ke folder{' '}
                     <code className="font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 border border-amber-300/70 dark:border-amber-700/60 text-amber-950 dark:text-amber-100">

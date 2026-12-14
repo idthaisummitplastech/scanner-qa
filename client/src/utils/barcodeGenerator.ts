@@ -54,7 +54,7 @@ export const A4_LAYOUT_PRESETS: Record<A4LayoutPreset, A4PresetMeta> = {
     rows: 3,
     cardSizeLabel: '184 × 78 mm',
     recommendation:
-      'Ideal untuk Area Kerja & QGate yang ditempel di dinding/meja agar mudah di-scan dari jauh.',
+      'Ideal untuk Area Kerja & Location yang ditempel di dinding/meja agar mudah di-scan dari jauh.',
   },
   compact_18: {
     id: 'compact_18',

@@ -14,9 +14,16 @@ import {
   Server,
   Smartphone,
   Bell,
+  BookOpen,
+  ClipboardEdit,
   Menu,
   ChevronDown,
+  Sun,
+  Moon,
+  ArrowLeftRight,
+  Search,
 } from 'lucide-react';
+import { openCommandPalette } from './CommandPalette';
 import { StationModal } from './StationModal';
 import { MfaModal } from './MfaModal';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -24,6 +31,7 @@ import { ServerUrlModal } from './ServerUrlModal';
 import { ThemeToggle } from './ThemeToggle';
 import { NetworkStatusWidget } from './NetworkStatusWidget';
 import { DropdownMenu, DropdownItem } from './DropdownMenu';
+import { useTheme } from '../context/ThemeContext';
 import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
 import { hapticTap } from '../utils/haptics';
 
@@ -53,6 +61,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton = false }) => {
   const { user, isAuthenticated, logout } = useAuth();
   const { activePlant, canSwitchPlants, isCustomerOperator, switchPlant } = usePlant();
+  const { isDark, toggleTheme } = useTheme();
   const {
     computerCode,
     clientIp,
@@ -65,9 +74,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
   const [isMfaModalOpen, setIsMfaModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const nativeAndroid = isNativeAndroid();
-  const [isServerModalOpen, setIsServerModalOpen] = useState(
-    () => nativeAndroid && !getServerOrigin()
-  );
+  const [isServerModalOpen, setIsServerModalOpen] = useState(false);
   const [notif, setNotif] = useState<NotificationFeed>({
     enabled: false,
     pending_count: 0,
@@ -110,6 +117,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
   }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
+    const onOpenServerModal = () => setIsServerModalOpen(true);
+    window.addEventListener('qgate:open-server-url-modal', onOpenServerModal);
+    return () => window.removeEventListener('qgate:open-server-url-modal', onOpenServerModal);
+  }, []);
+
+  useEffect(() => {
     if (!isNotifOpen) return;
     const onDown = (e: MouseEvent) => {
       if (notifContainerRef.current && !notifContainerRef.current.contains(e.target as Node)) {
@@ -129,6 +142,15 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
 
   const canSelectStation = Boolean(user && !user.workstation_bound);
   const assignedStationCode = user?.assigned_computer_code || computerCode;
+  const userMenuKeys = useMemo(() => new Set((user?.menus || []).map((m) => m.key)), [user?.menus]);
+  const hasInspectionForm = userMenuKeys.has('inspection.form');
+  const brandTarget = !isAuthenticated
+    ? '/scan'
+    : user?.must_change_password
+      ? '/profile'
+      : hasInspectionForm && !userMenuKeys.has('dashboard')
+        ? '/inspections/new'
+        : user?.landing_route || '/profile';
 
   const handleLogout = () => {
     logout();
@@ -137,25 +159,31 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
 
   const accountItems = useMemo<DropdownItem[]>(() => {
     if (!user) return [];
+    const menuKeys = new Set((user.menus || []).map((m) => m.key));
+    const isGmOnly = menuKeys.size === 1 && menuKeys.has('inspection.dashboard');
     const items: DropdownItem[] = [
-      {
-        id: 'station',
-        label: `Workstation: ${canSelectStation ? computerCode : assignedStationCode}`,
-        description: canSelectStation
-          ? isLockedByIp
-            ? `Terkunci IP ${clientIp || ''}`
-            : 'Klik untuk ganti workstation'
-          : 'Terkunci ke line ini',
-        icon: canSelectStation ? (
-          <Monitor className="w-4 h-4 text-slate-400" />
-        ) : (
-          <Lock className="w-4 h-4 text-slate-400" />
-        ),
-        disabled: !canSelectStation,
-        onClick: () => {
-          if (canSelectStation) openStationModal(true);
-        },
-      },
+      ...(!isGmOnly
+        ? [
+            {
+              id: 'station',
+              label: `Workstation: ${canSelectStation ? computerCode : assignedStationCode}`,
+              description: canSelectStation
+                ? isLockedByIp
+                  ? `Terkunci IP ${clientIp || ''}`
+                  : 'Klik untuk ganti workstation'
+                : 'Terkunci ke line ini',
+              icon: canSelectStation ? (
+                <Monitor className="w-4 h-4 text-slate-400" />
+              ) : (
+                <Lock className="w-4 h-4 text-slate-400" />
+              ),
+              disabled: !canSelectStation,
+              onClick: () => {
+                if (canSelectStation) openStationModal(true);
+              },
+            },
+          ]
+        : []),
       {
         id: 'profile',
         label: 'Profil Akun',
@@ -163,11 +191,41 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
         icon: <UserIcon className="w-4 h-4 text-slate-400" />,
         onClick: () => navigate('/profile'),
       },
+      ...(menuKeys.has('sop.guide')
+        ? [
+            {
+              id: 'sop',
+              label: 'Panduan & Unduh SOP',
+              description: 'SOP resmi Web & APK (PDF)',
+              icon: <BookOpen className="w-4 h-4 text-teal-500" />,
+              onClick: () => navigate('/sop'),
+            },
+          ]
+        : []),
+      ...(!isGmOnly
+        ? [
+            {
+              id: 'scanner',
+              label: 'Mode Scanner Publik',
+              icon: <QrCode className="w-4 h-4 text-slate-400" />,
+              onClick: () => navigate('/scan'),
+            },
+          ]
+        : []),
       {
-        id: 'scanner',
-        label: 'Mode Scanner Publik',
-        icon: <QrCode className="w-4 h-4 text-slate-400" />,
-        onClick: () => navigate('/scan'),
+        id: 'theme-switch',
+        label: isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap',
+        description: isDark ? 'Tampilan cerah untuk siang hari' : 'Tampilan gelap nyaman di mata',
+        icon: isDark ? (
+          <Sun className="w-4 h-4 text-amber-400" />
+        ) : (
+          <Moon className="w-4 h-4 text-indigo-500" />
+        ),
+        onClick: () => {
+          hapticTap();
+          toggleTheme();
+        },
+        dividerBefore: true,
       },
       {
         id: 'mfa',
@@ -179,7 +237,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
           />
         ),
         onClick: () => setIsMfaModalOpen(true),
-        dividerBefore: true,
       },
       {
         id: 'password',
@@ -220,15 +277,17 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
     isLockedByIp,
     clientIp,
     nativeAndroid,
+    isDark,
+    toggleTheme,
   ]);
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full bg-white/95 dark:bg-[#0d1321]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 pt-safe">
+      <header className="sticky top-0 z-40 w-full glass-navbar border-b border-slate-200/80 dark:border-slate-800/80 pt-safe">
         <div className="w-full px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
-          {/* Left: Mobile drawer trigger + Brand */}
-          <div className="flex items-center gap-2 min-w-0">
-            {isAuthenticated && showMenuButton && onOpenMobileMenu && (
+          {/* Left: Clean Brand + Single Smart Plant Badge (zero crowding on 360px APK screens) */}
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {!isAuthenticated && showMenuButton && onOpenMobileMenu && (
               <button
                 type="button"
                 onClick={() => {
@@ -236,69 +295,91 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                   onOpenMobileMenu();
                 }}
                 aria-label="Buka menu navigasi"
-                className="md:hidden p-2 -ml-1 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-90 transition shrink-0"
+                className="md:hidden p-2 -ml-1 rounded-xl neu-pill text-slate-600 dark:text-slate-300 shrink-0"
               >
-                <Menu className="w-5 h-5" />
+                <Menu className="w-4 h-4" />
               </button>
             )}
 
             <Link
-              to={isAuthenticated ? user?.landing_route || '/profile' : '/scan'}
-              className="flex items-center gap-2.5 min-w-0 group"
+              to={brandTarget}
+              onClick={() => hapticTap()}
+              className="flex items-center gap-2 min-w-0 group shrink"
             >
-              <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white shrink-0">
+              <div className="w-8 h-8 rounded-xl neu-btn-primary flex items-center justify-center text-white shrink-0">
                 <QrCode className="w-4 h-4" />
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm sm:text-[15px] tracking-tight text-slate-900 dark:text-white truncate">
-                    System-QGate
-                  </span>
-                  {isAuthenticated && user && (
-                    <span
-                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border uppercase tracking-wider shrink-0 ${
-                        isCustomerOperator
-                          ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
-                          : activePlant === 'GIIC'
-                            ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30'
-                            : 'bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30'
-                      }`}
-                    >
-                      {isCustomerOperator ? 'Customer' : activePlant}
-                    </span>
-                  )}
-                </div>
-              </div>
+              <span className="font-extrabold text-sm sm:text-[15px] tracking-tight text-slate-900 dark:text-white truncate">
+                <span className="sm:hidden">QGate</span>
+                <span className="hidden sm:inline">System-QGate</span>
+              </span>
             </Link>
+
+            {isAuthenticated && user && (
+              canSwitchPlants ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    switchPlant(activePlant === 'KIIC' ? 'GIIC' : 'KIIC');
+                  }}
+                  title={`Plant aktif: ${activePlant} — ketuk untuk pindah ${activePlant === 'KIIC' ? 'GIIC' : 'KIIC'}`}
+                  aria-label={`Plant aktif ${activePlant}, ketuk untuk ganti`}
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border uppercase tracking-wider shrink-0 active:scale-95 transition ${
+                    activePlant === 'GIIC'
+                      ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/35'
+                      : 'bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/35'
+                  }`}
+                >
+                  <span>{activePlant}</span>
+                  <ArrowLeftRight className="w-2.5 h-2.5 opacity-75 md:hidden" />
+                </button>
+              ) : (
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border uppercase tracking-wider shrink-0 ${
+                    isCustomerOperator
+                      ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                      : activePlant === 'GIIC'
+                        ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30'
+                        : 'bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30'
+                  }`}
+                >
+                  {isCustomerOperator ? 'Customer' : activePlant}
+                </span>
+              )
+            )}
           </div>
 
-          {/* Right: Compact, zero-duplication controls */}
+          {/* Right: Balanced, spacious controls (max 3 compact items on mobile/APK) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Mobile-only quick plant switcher for managers (desktop already has it in Sidebar) */}
-            {isAuthenticated && canSwitchPlants && (
-              <div
-                className="md:hidden inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px] font-semibold"
-                role="group"
-                aria-label="Pilih area pabrik"
+            {/* Desktop quick Input Inspeksi CTA (mobile/APK already has Input as Tab #1 in Bottom Dock) */}
+            {isAuthenticated && hasInspectionForm && (
+              <Link
+                to="/inspections/new"
+                onClick={() => hapticTap()}
+                className="hidden md:inline-flex neu-btn-primary items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white shrink-0"
+                title="Buka Form Input Inspeksi"
               >
-                {(['KIIC', 'GIIC'] as const).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => {
-                      hapticTap();
-                      switchPlant(p);
-                    }}
-                    className={`px-2 py-1 rounded-md active:scale-95 transition ${
-                      activePlant === p
-                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
+                <ClipboardEdit className="w-3.5 h-3.5" />
+                <span>Input Inspeksi</span>
+              </Link>
+            )}
+
+            {/* Floating Pill Command Palette trigger (desktop + tablet; keyboard shortcut Ctrl/Cmd+K) */}
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => openCommandPalette()}
+                aria-label="Buka pencarian menu cepat (Ctrl+K)"
+                title="Cari menu / perintah cepat (Ctrl+K)"
+                className="hidden sm:inline-flex neu-pill items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+              >
+                <Search className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                <span className="hidden lg:inline">Cari Cepat</span>
+                <kbd className="hidden lg:inline-block rounded bg-slate-200/80 dark:bg-slate-800 px-1.5 py-0.5 text-[9px] font-mono text-slate-600 dark:text-slate-300">
+                  Ctrl K
+                </kbd>
+              </button>
             )}
 
             {/* Interactive Network Speed & Server Telemetry */}
@@ -316,22 +397,22 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                   aria-expanded={isNotifOpen}
                   aria-label={`Notifikasi edit operator (${notif.pending_count} tertunda)`}
                   title="Notifikasi Perubahan Data Operator"
-                  className={`relative p-2 rounded-lg border active:scale-95 transition ${
+                  className={`relative w-9 h-9 rounded-xl border flex items-center justify-center active:scale-95 transition ${
                     notif.pending_count > 0
                       ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      : 'neu-pill text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   <Bell className="w-4 h-4" />
                   {notif.pending_count > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-sm">
                       {notif.pending_count > 99 ? '99+' : notif.pending_count}
                     </span>
                   )}
                 </button>
                 {isNotifOpen && (
-                  <div className="absolute right-0 mt-1.5 w-80 sm:w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-xl z-50 overflow-hidden text-left">
-                    <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-96 max-w-[calc(100vw-1.5rem)] rounded-2xl glass-modal shadow-2xl z-50 overflow-hidden text-left animate-panel-enter">
+                    <div className="px-4 py-3 border-b border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-semibold text-slate-900 dark:text-white">
                           Pengajuan Edit Operator
@@ -388,7 +469,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
               </div>
             )}
 
-            <ThemeToggle />
+            {/* Theme toggle visible directly on >= sm; on narrow phones it lives cleanly in Account dropdown */}
+            <div className="hidden sm:block">
+              <ThemeToggle />
+            </div>
 
             {/* Account Dropdown OR Public Login */}
             {isAuthenticated && user ? (
@@ -397,10 +481,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                 ariaLabel="Menu akun dan pengaturan"
                 menuWidthClass="w-64"
                 items={accountItems}
-                buttonClassName="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 transition"
+                buttonClassName="neu-pill inline-flex items-center gap-2 rounded-xl p-1 sm:px-2 sm:py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200"
                 customTrigger={
                   <>
-                    <span className="w-6 h-6 rounded-md bg-teal-600 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                    <span className="w-7 h-7 sm:w-6 sm:h-6 rounded-lg bg-teal-700 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
                       {user.name ? user.name[0].toUpperCase() : 'U'}
                     </span>
                     <span className="hidden sm:block max-w-[130px] truncate font-semibold text-slate-900 dark:text-slate-100">
@@ -438,7 +522,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                 )}
                 <Link
                   to="/login"
-                  className="px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                  className="neu-btn-primary px-3.5 py-2 rounded-xl text-white text-xs font-bold flex items-center gap-1.5"
                 >
                   <UserIcon className="w-3.5 h-3.5" />
                   <span>Masuk</span>

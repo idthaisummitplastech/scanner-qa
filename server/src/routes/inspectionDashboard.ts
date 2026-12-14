@@ -1,11 +1,15 @@
 import { Router, Response } from 'express';
+import { pool } from '../db';
 import { requireAuth, requirePermission } from '../middleware/auth';
 import { errorResponse } from '../access/administration';
+import { generateSignedPhotoUrl } from '../utils/signedUrl';
 import {
     exportInspectionDashboardWorkbook,
     getInspectionDashboardRecords,
     getInspectionDashboardSummary,
 } from '../irq/dashboard';
+import { getActorScopeConstraint, isSystemSuperAdmin } from '../irq/validation';
+import { normalizePlacementPlantFilter } from '../irq/masters';
 
 const router = Router();
 router.use(
@@ -31,6 +35,128 @@ router.get('/records', async (req, res) => {
     try {
         const data = await getInspectionDashboardRecords(req.user!, req.query);
         return res.json({ success: true, ...data });
+    } catch (error) {
+        return respondError(res, error);
+    }
+});
+
+router.get('/repeat-ng-detail', async (req, res) => {
+    try {
+        const actor = req.user!;
+        const partNumber = typeof req.query.part_number === 'string' ? req.query.part_number.trim() : '';
+        const spesifik = typeof req.query.spesifik_part_ng === 'string' ? req.query.spesifik_part_ng.trim() : '';
+        if (!partNumber) {
+            return res.status(400).json({ success: false, message: 'part_number wajib diisi.' });
+        }
+        const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
+        const scope = await getActorScopeConstraint(actor, pool);
+        const plant = normalizePlacementPlantFilter(req.query.plant);
+
+        const hasDefSubpart = Boolean(
+            (
+                await pool.query(
+                    "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'inspection_line_defects' AND column_name = 'subpart_name_snapshot'"
+                )
+            ).rowCount
+        );
+        const hasTrouble = Boolean(
+            (
+                await pool.query(
+                    "SELECT to_regclass(quote_ident(current_schema()) || '.trouble_registrations') IS NOT NULL AS ok"
+                )
+            ).rows[0]?.ok
+        );
+        const hasDefectPhoto = Boolean(
+            (
+                await pool.query(
+                    "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'inspection_line_photos' AND column_name = 'defect_id'"
+                )
+            ).rowCount
+        );
+
+        const spExpr = hasDefSubpart
+            ? "COALESCE(NULLIF(btrim(d.subpart_name_snapshot), ''), NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')"
+            : "COALESCE(NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')";
+
+        const params: unknown[] = [partNumber];
+        const conds: string[] = ["b.status = 'active'", 'lower(l.part_number) = lower($1)'];
+        if (spesifik) {
+            params.push(spesifik);
+            conds.push(`lower(${spExpr}) = lower($${params.length})`);
+        }
+        if (plant) {
+            params.push(plant);
+            conds.push(`upper(b.plant) = $${params.length}`);
+        }
+        if (!isSuper && !scope.unrestricted) {
+            if (!scope.allowedAreaIds.length) {
+                conds.push('1 = 0');
+            } else {
+                params.push(scope.allowedAreaIds);
+                conds.push(`b.working_area_id = ANY($${params.length}::int[])`);
+            }
+        }
+
+        const incidentsRes = await pool.query(
+            `SELECT
+                b.id AS batch_id, b.receipt_code, b.plant,
+                to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                b.shift_name_snapshot AS shift_name,
+                b.working_area_name_snapshot AS working_area_name,
+                COALESCE(b.qgate_name_snapshot, '') AS qgate_name,
+                b.inspector_name_snapshot AS inspector_name,
+                b.created_at,
+                l.id AS line_id, l.part_number, l.part_name, l.model, l.customer,
+                d.id AS defect_id, d.ng_type_name_snapshot AS ng_type_name,
+                ${spExpr} AS spesifik_part_ng,
+                d.ng_qty, d.repair_ok_qty,
+                ${hasTrouble ? 'tr.id AS trouble_id, tr.status AS trouble_status, tr.severity AS trouble_severity' : 'NULL::int AS trouble_id, NULL::text AS trouble_status, NULL::text AS trouble_severity'}
+             FROM inspection_batches b
+             JOIN inspection_lines l ON l.batch_id = b.id
+             JOIN inspection_line_defects d ON d.line_id = l.id
+             ${hasTrouble ? 'LEFT JOIN trouble_registrations tr ON tr.batch_id = b.id' : ''}
+             WHERE ${conds.join(' AND ')}
+             ORDER BY b.working_date DESC, b.created_at DESC, d.id DESC
+             LIMIT 100`,
+            params
+        );
+
+        const defectIds = incidentsRes.rows.map((r) => r.defect_id);
+        const lineIds = [...new Set(incidentsRes.rows.map((r) => r.line_id))];
+        const photosByDefect = new Map<number, Array<{ id: number; original_name: string; view_url: string }>>();
+        if (defectIds.length && hasDefectPhoto) {
+            const pRes = await pool.query(
+                `SELECT id, defect_id, line_id, original_name
+                 FROM inspection_line_photos
+                 WHERE defect_id = ANY($1::int[]) OR (defect_id IS NULL AND line_id = ANY($2::int[]))
+                 ORDER BY photo_order ASC, id ASC`,
+                [defectIds, lineIds]
+            );
+            for (const p of pRes.rows) {
+                const targetKey = p.defect_id || -p.line_id;
+                const list = photosByDefect.get(targetKey) || [];
+                list.push({
+                    id: p.id,
+                    original_name: p.original_name,
+                    view_url: generateSignedPhotoUrl(p.id),
+                });
+                photosByDefect.set(targetKey, list);
+            }
+        }
+
+        const incidents = incidentsRes.rows.map((r) => ({
+            ...r,
+            photos: photosByDefect.get(r.defect_id) || photosByDefect.get(-r.line_id) || [],
+        }));
+
+        return res.json({
+            success: true,
+            part_number: partNumber,
+            spesifik_part_ng: spesifik,
+            total_incidents: incidents.length,
+            total_ng_qty: incidents.reduce((sum, item) => sum + Number(item.ng_qty || 0), 0),
+            incidents,
+        });
     } catch (error) {
         return respondError(res, error);
     }

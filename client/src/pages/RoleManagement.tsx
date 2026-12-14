@@ -3,6 +3,7 @@ import { Shield, Plus, Copy, Edit, Trash2, RefreshCw, ChevronLeft, ChevronRight 
 import { apiRequest } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { TableRowsSkeleton } from '../components/Skeleton';
 interface Role {
     id: number;
     name: string;
@@ -181,7 +182,7 @@ export const RoleManagement: React.FC = () => {
                     <thead className="text-slate-400 text-xs uppercase">
                         <tr>{['Nama role', 'Deskripsi', 'Jumlah user', 'Status', 'Tindakan'].map(h => <th className="pb-3 pr-4" key={h}>{h}</th>)}</tr>
                     </thead>
-                    <tbody>{roles.map(role => <tr key={role.id} className="border-t border-slate-800">
+                    <tbody>{loading && roles.length === 0 ? <TableRowsSkeleton rows={5} columns={5} label="Memuat daftar role..." /> : roles.map(role => <tr key={role.id} className="border-t border-slate-800">
                         <td className="py-4 pr-4 font-semibold text-white">{role.name}{role.is_system && <span className="block text-xs text-slate-500">Bawaan</span>}</td>
                         <td className="pr-4 text-slate-400 max-w-xs break-words">{role.description || '—'}</td>
                         <td className="pr-4">{role.user_count}</td>

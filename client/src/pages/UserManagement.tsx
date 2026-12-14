@@ -6,6 +6,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { DropdownMenu } from '../components/DropdownMenu';
 import { UserImport } from '../components/UserImport';
 import { OperatorPlacementBoard } from '../components/OperatorPlacementBoard';
+import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
 import type { PlacementPlant } from '../utils/plantLocation';
 const confirmationContent = {
     delete: { title: 'Confirm User Deletion', description: 'Are you sure you want to permanently delete this user account from the database?', warning: 'This action is permanent. The user will no longer be able to log in.', confirm: 'Yes, Delete User' },
@@ -552,7 +553,9 @@ export const UserManagement: React.FC = () => {
             </div>
             {/* Mobile User Cards (Phone / Android APK) */}
             <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800 -mx-4 px-4">
-                {users.map((u) => {
+                {isLoading && users.length === 0 ? (
+                    <DetailCardsSkeleton count={4} label="Memuat daftar pengguna..." className="py-3 space-y-3" />
+                ) : users.map((u) => {
                     const isCurrent = u.id === currentUser?.id;
                     const canManageRow = u.manageable !== false;
                     return (
@@ -648,7 +651,9 @@ export const UserManagement: React.FC = () => {
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/60 font-medium">
-                        {users.map((u) => {
+                        {isLoading && users.length === 0 ? (
+                            <TableRowsSkeleton rows={6} columns={9} label="Memuat daftar pengguna..." />
+                        ) : users.map((u) => {
                             const isCurrent = u.id === currentUser?.id;
                             const canManageRow = u.manageable !== false;
                             return (<tr key={u.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition">

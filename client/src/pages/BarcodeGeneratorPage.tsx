@@ -22,6 +22,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiRequest, isNativeAndroid, saveOrDownloadBlob } from '../utils/api';
+import { Skeleton } from '../components/Skeleton';
 import {
   A4_LAYOUT_PRESETS,
   A4LayoutPreset,
@@ -304,7 +305,7 @@ export const BarcodeGeneratorPage: React.FC<{ forcedPlant?: PlantCode }> = ({ fo
           return {
             uid: `subpart:${s.id}`,
             category: 'subpart',
-            categoryLabel: 'SUBPART',
+            categoryLabel: 'SPESIFIK PART NG',
             code: s.code,
             title: s.name,
             subtitle: linked.length
@@ -312,7 +313,7 @@ export const BarcodeGeneratorPage: React.FC<{ forcedPlant?: PlantCode }> = ({ fo
                   .slice(0, 2)
                   .map((pv) => pv.part_number)
                   .join(', ')})`
-              : `Subpart ${s.plant}`,
+              : `Spesifik Part NG ${s.plant}`,
             plant: s.plant,
             badgeColor: [67, 56, 202],
           };
@@ -325,10 +326,10 @@ export const BarcodeGeneratorPage: React.FC<{ forcedPlant?: PlantCode }> = ({ fo
         .map((g) => ({
           uid: `qgate:${g.id}`,
           category: 'qgate',
-          categoryLabel: 'QGATE',
+          categoryLabel: 'LOCATION',
           code: g.code,
           title: g.name,
-          subtitle: g.working_area_name ? `Area: ${g.working_area_name}` : `Titik QGate ${g.plant}`,
+          subtitle: g.working_area_name ? `Area: ${g.working_area_name}` : `Titik Location ${g.plant}`,
           plant: g.plant,
           badgeColor: [14, 116, 144],
         }));
@@ -548,7 +549,7 @@ export const BarcodeGeneratorPage: React.FC<{ forcedPlant?: PlantCode }> = ({ fo
               Cetak Barcode &amp; QR Code &middot; {plant}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Generate label Barcode 1D (Code 128) &amp; QR Code 2D untuk Part, Area Kerja, Subpart, QGate, Jenis NG, dan Referensi — siap cetak A4.
+              Generate label Barcode 1D (Code 128) &amp; QR Code 2D untuk Part, Area Kerja, Spesifik Part NG, Location, Jenis NG, dan Referensi — siap cetak A4.
             </p>
           </div>
 
@@ -609,8 +610,8 @@ export const BarcodeGeneratorPage: React.FC<{ forcedPlant?: PlantCode }> = ({ fo
                 [
                   ['parts', 'Part Master', Package, partTotal],
                   ['areas', 'Area Kerja', MapPin, areas.length],
-                  ['subparts', 'Subpart', Layers, subparts.length],
-                  ['qgates', 'QGate', DoorOpen, qgates.length],
+                  ['subparts', 'Spesifik Part NG', Layers, subparts.length],
+                  ['qgates', 'Location', DoorOpen, qgates.length],
                   ['ng_types', 'Jenis NG', AlertTriangle, ngTotal],
                   [
                     'references',
@@ -786,9 +787,18 @@ export const BarcodeGeneratorPage: React.FC<{ forcedPlant?: PlantCode }> = ({ fo
             {/* Selectable Item List */}
             <div className="max-h-[520px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
               {loading && !visibleItems.length ? (
-                <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                  <Loader2 className="w-4 h-4 animate-spin inline mr-2 text-teal-500" />
-                  Memuat data master...
+                <div role="status" aria-busy="true" className="p-3.5 space-y-2.5">
+                  <span className="sr-only">Memuat data master...</span>
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="flex items-center gap-3 py-1.5">
+                      <Skeleton className="w-4 h-4 rounded shrink-0" />
+                      <div className="flex-1 space-y-1.5">
+                        <Skeleton className="h-3.5 w-36 rounded" />
+                        <Skeleton className="h-2.5 w-52 max-w-full rounded" />
+                      </div>
+                      <Skeleton className="h-5 w-14 rounded-full shrink-0" />
+                    </div>
+                  ))}
                 </div>
               ) : visibleItems.length === 0 ? (
                 <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -1096,7 +1106,7 @@ export const BarcodeGeneratorPage: React.FC<{ forcedPlant?: PlantCode }> = ({ fo
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     {expandedLabels.length > 0
                       ? `Perkiraan ${estimatedPages} lembar A4 (${presetMeta.perPage} label/lembar)`
-                      : 'Centang item dari tab mana saja (bisa campur Part, Area, Subpart, dll.)'}
+                      : 'Centang item dari tab mana saja (bisa campur Part, Area, Spesifik Part NG, dll.)'}
                   </p>
                 </div>
                 {queuedEntries.length > 0 && (

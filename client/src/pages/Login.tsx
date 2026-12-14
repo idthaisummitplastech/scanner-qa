@@ -7,6 +7,8 @@ import { useStation } from '../context/StationContext';
 import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
 import { hapticDodge, hapticSuccess, hapticTap } from '../utils/haptics';
 import { ServerUrlModal } from '../components/ServerUrlModal';
+import { OtpDominoInput } from '../components/OtpDominoInput';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   QrCode,
   Lock,
@@ -68,6 +70,7 @@ export const Login: React.FC = () => {
   const { login } = useAuth();
   const { detectStationByIp, fetchStations } = useStation();
   const navigate = useNavigate();
+  const prefersReduced = useReducedMotion();
 
   const nativeAndroid = isNativeAndroid();
   const [serverOrigin, setServerOriginState] = useState(() => getServerOrigin());
@@ -329,7 +332,13 @@ export const Login: React.FC = () => {
       } else if (res.token && res.user) {
         hapticSuccess();
         login(res.token, res.user);
-        navigate(res.user.landing_route || '/profile', { replace: true });
+        const menuKeys = new Set((res.user.menus || []).map((m) => m.key));
+        const nextRoute = res.user.must_change_password
+          ? '/profile'
+          : menuKeys.has('inspection.form') && !menuKeys.has('dashboard')
+            ? '/inspections/new'
+            : res.user.landing_route || '/profile';
+        navigate(nextRoute, { replace: true });
       }
     } catch (err: unknown) {
       setErrorMsg(
@@ -365,7 +374,13 @@ export const Login: React.FC = () => {
 
       if (res.token && res.user) {
         login(res.token, res.user);
-        navigate(res.user.landing_route || '/profile', { replace: true });
+        const menuKeys = new Set((res.user.menus || []).map((m) => m.key));
+        const nextRoute = res.user.must_change_password
+          ? '/profile'
+          : menuKeys.has('inspection.form') && !menuKeys.has('dashboard')
+            ? '/inspections/new'
+            : res.user.landing_route || '/profile';
+        navigate(nextRoute, { replace: true });
       }
     } catch (err: unknown) {
       setErrorMsg(
@@ -448,14 +463,14 @@ export const Login: React.FC = () => {
               transition: 'transform 220ms ease, background-color 180ms ease',
             }
       }
-      className={`py-2.5 px-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 select-none ${
+      className={`py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 select-none ${
         isCredentialsReady
-          ? `w-full bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white shadow-sm cursor-pointer ${
+          ? `w-full neu-btn-primary text-white cursor-pointer ${
               justLanded ? 'animate-catch-pop ring-2 ring-teal-400/60' : ''
             }`
           : isEscaping
-            ? 'bg-amber-600 text-white shadow-2xl ring-2 ring-amber-300/60 cursor-pointer'
-            : 'w-full bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white shadow-sm cursor-pointer'
+            ? 'bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-2xl ring-2 ring-amber-300/60 cursor-pointer'
+            : 'w-full neu-btn-primary text-white cursor-pointer'
       } disabled:opacity-60`}
     >
       {isLoading ? (
@@ -472,12 +487,12 @@ export const Login: React.FC = () => {
   );
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-4 sm:p-6 bg-slate-50 dark:bg-[#0b1120]">
-      <div className="w-full max-w-[420px] bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 shadow-sm dark:shadow-2xl space-y-6">
+    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-[420px] glass-modal rounded-3xl p-6 sm:p-8 space-y-6 animate-panel-enter">
         {/* Clean Brand Header */}
         <div className="space-y-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-600 dark:bg-teal-500 flex items-center justify-center text-white dark:text-slate-950 shrink-0">
+            <div className="w-11 h-11 rounded-2xl neu-btn-primary flex items-center justify-center text-white shrink-0">
               <QrCode className="w-5 h-5" />
             </div>
             <div>
@@ -510,8 +525,11 @@ export const Login: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setIsServerModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 text-xs font-semibold flex items-center gap-1.5 shrink-0 transition"
+              onClick={() => {
+                hapticTap();
+                setIsServerModalOpen(true);
+              }}
+              className="neu-pill px-3 py-1.5 rounded-xl text-teal-700 dark:text-teal-300 text-xs font-semibold flex items-center gap-1.5 shrink-0"
             >
               <Server className="w-3.5 h-3.5" />
               <span>Atur Server</span>
@@ -675,83 +693,58 @@ export const Login: React.FC = () => {
             </div>
           </form>
         ) : (
-          <form onSubmit={handleMfaSubmit} className="space-y-4">
-            <div className="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 text-center space-y-2">
-              <ShieldCheck className="w-7 h-7 text-teal-600 dark:text-teal-400 mx-auto" />
-              <p className="text-xs text-slate-700 dark:text-slate-300">
-                Buka <strong>Google Authenticator</strong> di ponsel Anda dan masukkan kode 6 digit:
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 text-center">
-                Kode Authenticator 6 Digit
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                required
-                autoFocus
-                placeholder="000000"
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9]/g, ''))}
-                className="w-full py-3.5 px-4 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-center text-2xl font-mono tracking-[0.35em] font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
-              />
-
-              <div className="flex justify-center gap-2 mt-3">
-                {[0, 1, 2, 3, 4, 5].map((idx) => {
-                  const digit = otpCode[idx];
-                  const isCurrent = idx === otpCode.length;
-                  return (
-                    <div
-                      key={idx}
-                      className={`w-7 h-1 rounded-full transition-all duration-200 ${
-                        digit
-                          ? 'bg-teal-500'
-                          : isCurrent
-                            ? 'bg-teal-400/50 animate-pulse'
-                            : 'bg-slate-200 dark:bg-slate-700'
-                      }`}
-                    />
-                  );
-                })}
+          <AnimatePresence mode="wait">
+            <motion.form
+              key="mfa-domino-step"
+              initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.98 }}
+              transition={prefersReduced ? { duration: 0.01 } : { type: 'spring', stiffness: 360, damping: 28 }}
+              onSubmit={handleMfaSubmit}
+              className="space-y-4"
+            >
+              <div className="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 text-center space-y-2">
+                <ShieldCheck className="w-7 h-7 text-teal-600 dark:text-teal-400 mx-auto" />
+                <p className="text-xs text-slate-700 dark:text-slate-300">
+                  Buka <strong>Google Authenticator</strong> di ponsel Anda dan masukkan kode 6 digit:
+                </p>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center mt-2">
-                {otpCode.length === 0
-                  ? 'Ketik 6 digit kode dari Google Authenticator'
-                  : `${otpCode.length} dari 6 digit terisi`}
-              </p>
-            </div>
 
-            <button
-              type="submit"
-              disabled={isLoading || otpCode.length !== 6}
-              className="w-full py-2.5 px-4 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2"
-            >
-              {isLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <>
-                  <span>Verifikasi &amp; Masuk</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-3 text-center">
+                  Kode Authenticator 6 Digit
+                </label>
+                <OtpDominoInput value={otpCode} onChange={setOtpCode} disabled={isLoading} />
+              </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setStep('credentials');
-                setOtpCode('');
-                setErrorMsg('');
-              }}
-              className="w-full py-2 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition"
-            >
-              Kembali ke Username &amp; Password
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={isLoading || otpCode.length !== 6}
+                className="neu-btn-primary w-full py-2.5 px-4 disabled:opacity-50 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {isLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <span>Verifikasi &amp; Masuk</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('credentials');
+                  setOtpCode('');
+                  setErrorMsg('');
+                }}
+                className="w-full py-2 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
+              >
+                Kembali ke Username &amp; Password
+              </button>
+            </motion.form>
+          </AnimatePresence>
         )}
 
         {/* Footer links */}

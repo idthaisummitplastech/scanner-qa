@@ -7,6 +7,8 @@ import {
     listWorkingAreas,
     createWorkingArea,
     updateWorkingArea,
+    deleteWorkingArea,
+    bulkDeleteWorkingAreas,
     syncWorkingAreaPartLinks,
     listWorkingAreaParts,
     mutateWorkingAreaPartLinks,
@@ -23,16 +25,24 @@ import {
     listNgTypes,
     createNgType,
     updateNgType,
+    deleteNgType,
+    bulkDeleteNgTypes,
     listQGates,
     createQGate,
     updateQGate,
+    deleteQGate,
+    bulkDeleteQGates,
     listSubparts,
     createSubpart,
     updateSubpart,
+    deleteSubpart,
+    bulkDeleteSubparts,
     listParts,
     getPartDetail,
     createPart,
     updatePart,
+    deletePart,
+    bulkDeleteParts,
 } from '../irq/masters';
 import {
     commitMasterImport,
@@ -86,7 +96,36 @@ router.put('/areas/:id', async (req, res) => {
         const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
             updateWorkingArea(db, actor.id, idParam, req.body)
         );
-        res.json({ success: true, item, message: 'Area kerja diperbarui.' });
+        res.json({ success: true, item, message: 'Area kerja berhasil diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.delete('/areas/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const deleted = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            deleteWorkingArea(db, actor.id, idParam)
+        );
+        res.json({ success: true, deleted, message: `Area kerja "${deleted.name}" berhasil dihapus permanen.` });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/areas/bulk-delete', async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            bulkDeleteWorkingAreas(db, actor.id, req.body?.ids)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: result.blocked_count
+                ? `${result.deleted_count} area kerja dihapus, ${result.blocked_count} dilewati karena masih dipakai.`
+                : `${result.deleted_count} area kerja berhasil dihapus permanen.`,
+        });
     } catch (e) {
         respondError(res, e);
     }
@@ -267,7 +306,36 @@ router.put('/ng-types/:id', async (req, res) => {
         const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
             updateNgType(db, actor.id, idParam, req.body)
         );
-        res.json({ success: true, item, message: 'Jenis NG diperbarui.' });
+        res.json({ success: true, item, message: 'Jenis NG berhasil diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.delete('/ng-types/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const deleted = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            deleteNgType(db, actor.id, idParam)
+        );
+        res.json({ success: true, deleted, message: `Jenis NG "${deleted.name}" berhasil dihapus permanen.` });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/ng-types/bulk-delete', async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            bulkDeleteNgTypes(db, actor.id, req.body?.ids)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: result.blocked_count
+                ? `${result.deleted_count} jenis NG dihapus, ${result.blocked_count} dilewati karena sudah tercatat di inspeksi.`
+                : `${result.deleted_count} jenis NG berhasil dihapus permanen.`,
+        });
     } catch (e) {
         respondError(res, e);
     }
@@ -299,7 +367,36 @@ router.put('/qgates/:id', async (req, res) => {
         const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
             updateQGate(db, actor.id, idParam, req.body)
         );
-        res.json({ success: true, item, message: 'QGate diperbarui.' });
+        res.json({ success: true, item, message: 'QGate berhasil diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.delete('/qgates/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const deleted = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            deleteQGate(db, actor.id, idParam)
+        );
+        res.json({ success: true, deleted, message: `QGate "${deleted.name}" berhasil dihapus permanen.` });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/qgates/bulk-delete', async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            bulkDeleteQGates(db, actor.id, req.body?.ids)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: result.blocked_count
+                ? `${result.deleted_count} QGate dihapus, ${result.blocked_count} dilewati karena sudah dipakai di riwayat inspeksi.`
+                : `${result.deleted_count} QGate berhasil dihapus permanen.`,
+        });
     } catch (e) {
         respondError(res, e);
     }
@@ -331,7 +428,36 @@ router.put('/subparts/:id', async (req, res) => {
         const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
             updateSubpart(db, actor.id, idParam, req.body)
         );
-        res.json({ success: true, item, message: 'Subpart diperbarui.' });
+        res.json({ success: true, item, message: 'Spesifik Part NG berhasil diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.delete('/subparts/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const deleted = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            deleteSubpart(db, actor.id, idParam)
+        );
+        res.json({ success: true, deleted, message: `Spesifik Part NG "${deleted.name}" berhasil dihapus permanen.` });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/subparts/bulk-delete', async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            bulkDeleteSubparts(db, actor.id, req.body?.ids)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: result.blocked_count
+                ? `${result.deleted_count} Spesifik Part NG dihapus, ${result.blocked_count} dilewati karena sudah tercatat di inspeksi.`
+                : `${result.deleted_count} Spesifik Part NG berhasil dihapus permanen.`,
+        });
     } catch (e) {
         respondError(res, e);
     }
@@ -372,7 +498,36 @@ router.put('/parts/:id', async (req, res) => {
         const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
             updatePart(db, actor.id, idParam, req.body)
         );
-        res.json({ success: true, item, message: 'Part master diperbarui.' });
+        res.json({ success: true, item, message: 'Part master berhasil diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.delete('/parts/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const deleted = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            deletePart(db, actor.id, idParam)
+        );
+        res.json({ success: true, deleted, message: `Part "${deleted.part_number}" berhasil dihapus permanen.` });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/parts/bulk-delete', async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            bulkDeleteParts(db, actor.id, req.body?.ids)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: result.blocked_count
+                ? `${result.deleted_count} part dihapus, ${result.blocked_count} dilewati karena sudah dipakai di riwayat inspeksi.`
+                : `${result.deleted_count} part berhasil dihapus permanen.`,
+        });
     } catch (e) {
         respondError(res, e);
     }

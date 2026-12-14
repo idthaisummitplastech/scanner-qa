@@ -4,12 +4,12 @@ import {
     ChevronLeft,
     ChevronRight,
     ChevronUp,
-    Loader2,
     RotateCcw,
     Search,
     SlidersHorizontal,
 } from 'lucide-react';
 import { apiRequest } from '../utils/api';
+import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
 
 interface AuditRow {
     id: number;
@@ -251,10 +251,7 @@ export const AuditLogsPage: React.FC = () => {
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
                 <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
                     {loading ? (
-                        <div className="p-8 text-center text-xs text-slate-500">
-                            <Loader2 className="w-4 h-4 animate-spin inline mr-2 text-teal-500" />
-                            Memuat audit log...
-                        </div>
+                        <DetailCardsSkeleton count={4} label="Memuat audit log..." className="p-3.5 space-y-3" />
                     ) : items.length === 0 ? (
                         <div className="p-8 text-center text-xs text-slate-500">
                             Tidak ada catatan audit pada filter ini.
@@ -336,12 +333,7 @@ export const AuditLogsPage: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {loading ? (
-                                <tr>
-                                    <td colSpan={5} className="px-4 py-10 text-center">
-                                        <Loader2 className="w-4 h-4 animate-spin inline mr-2 text-teal-500" />
-                                        Memuat audit log...
-                                    </td>
-                                </tr>
+                                <TableRowsSkeleton rows={6} columns={5} label="Memuat audit log..." />
                             ) : items.length === 0 ? (
                                 <tr>
                                     <td colSpan={5} className="px-4 py-10 text-center text-slate-500">

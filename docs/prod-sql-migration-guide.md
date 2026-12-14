@@ -1,6 +1,6 @@
 # Dokumentasi Lengkap SQL & Migrasi Database Production (`system_qgate`)
 
-Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`013`), grant, verifikasi, dan rollback** yang wajib diikuti saat menaikkan branch `development` ke `main` (Production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`) agar **tidak terjadi error** saat startup maupun operasional.
+Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`017`), grant, verifikasi, dan rollback** yang wajib diikuti saat menaikkan branch `development` ke `main` (Production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`) agar **tidak terjadi error** saat startup maupun operasional.
 
 > **Penting:**
 > - Workflow Production ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) **TIDAK** menjalankan migrasi database otomatis.
@@ -19,7 +19,7 @@ Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`013`)
 | 4 | Aplikasi gagal baca/tulis tabel baru (`42501 permission denied for table ...`) setelah migrasi | Jalankan `GRANT` tabel & sequence untuk `<DB_APP_USER_PROD>` sesudah migrasi selesai (Tahap 4). |
 | 5 | Form Input Inspeksi menolak submit karena belum ada QGate aktif | Verifikasi `inspection_qgates` di KIIC & GIIC aktif pasca migrasi `010` (Tahap 5). |
 | 6 | Folder video SOP eksisting di Prod tertimpa/duplikat saat Part Master ditambah/diimpor | `ensureBarcodeFolderForPart` memeriksa `lower(barcode)` terlebih dulu; Pre-Flight & Post-Check memverifikasi jumlah `barcode_folders` & `folder_videos` tetap utuh. |
-| 7 | Checksum mismatch di `qgate_schema_migrations` | Gunakan runner `tsx` resmi (`003`–`013`) dengan `MIGRATION_DATABASE_URL`, **bukan** copy-paste `.up.sql` mentah saja. |
+| 7 | Checksum mismatch di `qgate_schema_migrations` | Gunakan runner `tsx` resmi (`003`–`017`) dengan `MIGRATION_DATABASE_URL`, **bukan** copy-paste `.up.sql` mentah saja. |
 
 ---
 
@@ -181,14 +181,14 @@ COMMIT;
 
 ---
 
-## Tahap 3 — Eksekusi Migrasi `003` s.d. `013` (Wajib Via Runner `tsx`)
+## Tahap 3 — Eksekusi Migrasi `003` s.d. `017` (Wajib Via Runner `tsx`)
 
 Gunakan runner resmi di `server/scripts/migrations/` karena:
 - Melakukan **`dry-run` validasi** sebelum menulis ke DB.
 - Memakai **`pg_advisory_xact_lock`** + transaksi atomik (`BEGIN`/`COMMIT`/`ROLLBACK`).
 - Mencatat checksum resmi ke tabel **`qgate_schema_migrations`** dan bersifat **idempotent** (aman dijalankan ulang).
 
-### Peta Lengkap 11 Migrasi (`003` → `013`)
+### Peta Lengkap 15 Migrasi (`003` → `017`)
 
 | No | ID Migrasi | Runner Script | Perubahan Skema Utama |
 | :-: | :--- | :--- | :--- |
@@ -203,6 +203,10 @@ Gunakan runner resmi di `server/scripts/migrations/` karena:
 | 011 | `011_plant_gps_customer_placement` | `run-plant-placement.ts` | Kolom `plant` di `computers` & `scan_logs` (+ backfill), kolom `users.customer_working_area_id`, perluas `CHECK` plant ke `('KIIC','GIIC','CUSTOMER')`, subnav KIIC/GIIC untuk `videos`, `scan_logs`, `workstations`. |
 | 012 | `012_barcode_generator_menu` | `run-barcode-menu.ts` | Mendaftarkan menu `barcodes`, `barcodes.kiic`, `barcodes.giic` (**Cetak Barcode A4**) ke `menu_registry` & `role_menus`. |
 | 013 | `013_admin_qc_user_manage` | `run-admin-qc-user-manage.ts` | Memberikan izin `user.manage` & `user.import` serta menu `user.manage` ke role sistem **Admin QC**. |
+| 014 | `014_defect_photos_trouble_roles` | `run-defect-trouble-roles.ts` | Tambah `inspection_line_defects.subpart_id` & `subpart_name_snapshot`, ubah unik ke `(line_id, ng_type_id, COALESCE(subpart_id,0))`, tambah `inspection_line_photos.defect_id` (foto per Detail NG maks. 3/NG), tambah `inspection_batches.client_submitted_at` (offline sync timestamp), buat tabel `trouble_registrations`, daftarkan menu `trouble.registration`, `active.users`, `api.studio`, `sop.guide`, serta seed role sistem **Leader** & **GM** (GM hanya mendapat menu `inspection.dashboard`). |
+| 015 | `015_live_presence_api_studio` | `run-live-presence-api-studio.ts` | Buat tabel `user_live_sessions` (Monitor User Aktif Web/PWA/APK), `external_api_keys`, `external_api_endpoints` (seed 6 endpoint baca-saja siap pakai), dan `external_api_logs`. |
+| 016 | `016_operator_migrasi_inspection_access` | `run-operator-migrasi-inspection.ts` | Memastikan seluruh akun operator lama/hasil migrasi (`Operator Migrasi`) serta `Operator` mendapat izin & menu `Input Inspeksi` (`inspection.form`) dan `Riwayat Input` (`inspection.history`). |
+| 017 | `017_app_server_config` | `run-app-server-config.ts` | Buat tabel `app_runtime_config` (pengaturan URL server LAN/Internet & migrasi otomatis APK Android) + izin `server.config` & menu Super Admin `app.server_config` (`/server-config`). |
 
 ### Perintah Eksekusi di PowerShell Server Production
 
@@ -220,7 +224,7 @@ $env:MIGRATION_DATABASE_URL = "postgresql://<DB_OWNER_PROD>:<PASSWORD_OWNER>@127
 # - 003: "unknown": []
 # - 004: "ready": true
 
-# Langkah B: Apply berurutan 003 s.d. 013 (masing-masing dry-run lalu apply)
+# Langkah B: Apply berurutan 003 s.d. 017 (masing-masing dry-run lalu apply)
 $migrations = @(
   "scripts/migrations/run.ts",
   "scripts/migrations/run-administration.ts",
@@ -232,7 +236,11 @@ $migrations = @(
   "scripts/migrations/run-operator-simplification.ts",
   "scripts/migrations/run-plant-placement.ts",
   "scripts/migrations/run-barcode-menu.ts",
-  "scripts/migrations/run-admin-qc-user-manage.ts"
+  "scripts/migrations/run-admin-qc-user-manage.ts",
+  "scripts/migrations/run-defect-trouble-roles.ts",
+  "scripts/migrations/run-live-presence-api-studio.ts",
+  "scripts/migrations/run-operator-migrasi-inspection.ts",
+  "scripts/migrations/run-app-server-config.ts"
 )
 
 foreach ($mig in $migrations) {
@@ -303,7 +311,7 @@ Jalankan seluruh query berikut di **`system_qgate`** Production dan cocokkan has
 
 ```sql
 -- 5.1 Cek daftar migrasi tercatat
--- EKSPEKTASI: TEPAT 11 baris (003_access_foundation s.d. 013_admin_qc_user_manage)
+-- EKSPEKTASI: TEPAT 15 baris (003_access_foundation s.d. 017_app_server_config)
 SELECT id, applied_at
 FROM qgate_schema_migrations
 ORDER BY id;
@@ -361,9 +369,21 @@ SELECT
   (SELECT count(*) FROM users)           AS total_users_after,
   (SELECT count(*) FROM computers)       AS total_computers_after,
   (SELECT count(*) FROM scan_logs)       AS total_scan_logs_after;
+
+-- 5.8 Cek role Leader & GM (GM wajib HANYA memiliki menu inspection.dashboard) serta preset API Studio
+-- EKSPEKTASI: GM -> ARRAY['inspection.dashboard'], Leader -> mencakup 'trouble.registration', preset API >= 6
+SELECT r.name AS role_name, array_agg(m.key ORDER BY m.sort_order) AS menus
+FROM roles r
+LEFT JOIN role_menus rm ON rm.role_id = r.id
+LEFT JOIN menu_registry m ON m.id = rm.menu_id
+WHERE r.name IN ('Leader', 'GM', 'Operator')
+GROUP BY r.name
+ORDER BY r.name;
+
+SELECT slug, name, is_active FROM external_api_endpoints ORDER BY id;
 ```
 
-Jika **5.1 s.d. 5.7** semuanya cocok 100%, barulah lanjutkan merge `development` → `main` dan push ke `origin/main` sesuai [`docs/merge-to-main-checklist.md`](./merge-to-main-checklist.md) Fase 4!
+Jika **5.1 s.d. 5.8** semuanya cocok 100%, barulah lanjutkan merge `development` → `main` dan push ke `origin/main` sesuai [`docs/merge-to-main-checklist.md`](./merge-to-main-checklist.md) Fase 4!
 
 ---
 

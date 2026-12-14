@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useLocation } from 'react-router-dom';
 import { User } from '../types';
 import { getToken, setToken, removeToken, apiRequest } from '../utils/api';
+import { isConnectivityFailure } from '../utils/friendlyError';
 interface AuthContextType {
     user: User | null;
     token: string | null;
@@ -19,7 +20,24 @@ export const AuthProvider: React.FC<{
     const [user, setUser] = useState<User | null>(null), [token, setTokenState] = useState<string | null>(getToken()), [isLoading, setIsLoading] = useState(true);
     const generation = useRef(0);
     const { pathname } = useLocation();
-    const logout = useCallback(() => { generation.current++; removeToken(); setTokenState(null); setUser(null); setIsLoading(false); }, []);
+    const logout = useCallback(() => {
+        try {
+            const sessionKey = sessionStorage.getItem('qgate_live_session_key_v1');
+            if (sessionKey && getToken()) {
+                void apiRequest('/presence/offline', {
+                    method: 'POST',
+                    body: JSON.stringify({ session_key: sessionKey }),
+                }).catch(() => undefined);
+            }
+        } catch {
+            // ignore
+        }
+        generation.current++;
+        removeToken();
+        setTokenState(null);
+        setUser(null);
+        setIsLoading(false);
+    }, []);
     const refreshUser = useCallback(async () => {
         const current = getToken(), request = ++generation.current;
         if(!current) {
@@ -52,12 +70,15 @@ export const AuthProvider: React.FC<{
                     setUser(next);
             }
         }
-        catch {
+        catch (err) {
             if(request === generation.current) {
                 if(!getToken())
                     logout();
-                else
+                else if (isConnectivityFailure(err)) {
+                    // Keep active menus & permissions while offline so operator can continue working seamlessly
+                } else {
                     setUser(previous => previous ? { ...previous, permissions: [], menus: [], landing_route: '/profile' } : null);
+                }
             }
         }
         finally {

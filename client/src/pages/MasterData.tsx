@@ -16,15 +16,21 @@ import {
     Copy,
     Printer,
     QrCode,
+    Trash2,
+    CheckCircle2,
+    X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiRequest } from '../utils/api';
+import { toFriendlyErrorMessage } from '../utils/friendlyError';
+import { hapticTap } from '../utils/haptics';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { MasterImportModal } from '../components/MasterImportModal';
 import { DropdownMenu } from '../components/DropdownMenu';
 import { MasterLinkPicker, LinkOptionItem } from '../components/MasterLinkPicker';
 import { AreaPartLinkModal } from '../components/AreaPartLinkModal';
 import { QrBarcodeScannerModal } from '../components/QrBarcodeScannerModal';
+import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
 
 type TabKey = 'parts' | 'subparts' | 'ng_types' | 'qgates' | 'areas' | 'references';
 type PlantCode = 'KIIC' | 'GIIC';
@@ -151,7 +157,78 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
+    const [blockedAlerts, setBlockedAlerts] = useState<Array<{ id: number; label: string; reason: string }>>([]);
+    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+    const [deleteConfirm, setDeleteConfirm] = useState<{
+        entity: 'parts' | 'subparts' | 'ng-types' | 'qgates' | 'areas';
+        entityLabel: string;
+        ids: number[];
+        summaryLabel: string;
+    } | null>(null);
+    const [deleting, setDeleting] = useState(false);
     const [importTarget, setImportTarget] = useState<'parts' | 'ng_types' | null>(null);
+
+    const toggleSelectId = (id: number) => {
+        setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    };
+
+    const toggleSelectAll = (visibleIds: number[]) => {
+        const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+        if (allSelected) {
+            setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+        } else {
+            setSelectedIds((prev) => [...new Set([...prev, ...visibleIds])]);
+        }
+    };
+
+    const executeConfirmedDelete = async () => {
+        if (!deleteConfirm || deleting) return;
+        setDeleting(true);
+        setError('');
+        setNotice('');
+        setBlockedAlerts([]);
+        try {
+            if (deleteConfirm.ids.length === 1) {
+                const res = await apiRequest<{ message?: string }>(
+                    `/master/${deleteConfirm.entity}/${deleteConfirm.ids[0]}`,
+                    { method: 'DELETE' }
+                );
+                setNotice(res.message || `${deleteConfirm.entityLabel} berhasil dihapus permanen.`);
+            } else {
+                const res = await apiRequest<{
+                    message?: string;
+                    deleted_count: number;
+                    blocked_count: number;
+                    blocked: Array<{ id: number; label: string; reason: string }>;
+                }>(`/master/${deleteConfirm.entity}/bulk-delete`, {
+                    method: 'POST',
+                    body: JSON.stringify({ ids: deleteConfirm.ids }),
+                });
+                if (res.deleted_count > 0) {
+                    setNotice(res.message || `${res.deleted_count} data berhasil dihapus permanen.`);
+                }
+                if (res.blocked && res.blocked.length > 0) {
+                    setBlockedAlerts(res.blocked);
+                    if (res.deleted_count === 0) {
+                        setError(
+                            `${res.blocked.length} data yang dipilih tidak dapat dihapus karena masih digunakan pada riwayat inspeksi / tautan aktif.`
+                        );
+                    }
+                }
+            }
+            setSelectedIds([]);
+            setDeleteConfirm(null);
+            await refreshActive();
+            if (deleteConfirm.entity === 'areas' || deleteConfirm.entity === 'qgates' || deleteConfirm.entity === 'subparts') {
+                await loadAreasAndRefs();
+            }
+        } catch (err) {
+            setError(toFriendlyErrorMessage(err, 'Gagal menghapus data master.'));
+            setDeleteConfirm(null);
+        } finally {
+            setDeleting(false);
+        }
+    };
 
     // Reference lists
     const [areas, setAreas] = useState<WorkingArea[]>([]);
@@ -358,7 +435,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             if (tab === 'parts') await loadParts();
             if (tab === 'ng_types') await loadNgTypes();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal memuat data master.'));
         } finally {
             setLoading(false);
         }
@@ -394,7 +471,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                 is_active: p.is_active,
             });
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal memuat detail part.'));
         }
     };
 
@@ -437,7 +514,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             setPartModal(null);
             await refreshActive();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal menyimpan data part.'));
         } finally {
             setSaving(false);
         }
@@ -461,11 +538,11 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                     is_active: qgateModal.is_active,
                 }),
             });
-            setNotice(qgateModal.id ? 'QGate diperbarui.' : 'QGate ditambahkan.');
+            setNotice(qgateModal.id ? 'Location diperbarui.' : 'Location ditambahkan.');
             setQgateModal(null);
             await refreshActive();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal menyimpan data Location.'));
         } finally {
             setSaving(false);
         }
@@ -489,11 +566,11 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                     is_active: subpartModal.is_active,
                 }),
             });
-            setNotice(subpartModal.id ? 'Subpart diperbarui.' : 'Subpart ditambahkan.');
+            setNotice(subpartModal.id ? 'Spesifik Part NG berhasil diperbarui.' : 'Spesifik Part NG berhasil ditambahkan.');
             setSubpartModal(null);
             await refreshActive();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal menyimpan Spesifik Part NG.'));
         } finally {
             setSaving(false);
         }
@@ -522,7 +599,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             setNgModal(null);
             await refreshActive();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal menyimpan Jenis NG.'));
         } finally {
             setSaving(false);
         }
@@ -557,7 +634,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             setAreaModal(null);
             await refreshActive();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal menyimpan Area Kerja.'));
         } finally {
             setSaving(false);
         }
@@ -578,7 +655,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             setSyncModal(null);
             await refreshActive();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal menautkan part ke area kerja.'));
         } finally {
             setSaving(false);
         }
@@ -599,7 +676,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             setRefModal(null);
             await loadAreasAndRefs();
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFriendlyErrorMessage(e, 'Gagal menyimpan data referensi.'));
         } finally {
             setSaving(false);
         }
@@ -613,7 +690,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         Data Master Inspeksi &middot; {plant}
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                        Kelola part ({plant === 'KIIC' ? 'Karawang' : 'Cikarang'}), subpart, jenis NG, QGate, dan area kerja. Part baru otomatis membuat folder di <span className="font-mono text-teal-600 dark:text-teal-400">/videos</span>.
+                        Kelola part ({plant === 'KIIC' ? 'Karawang' : 'Cikarang'}), Spesifik Part NG, jenis NG, Location, dan area kerja. Part baru otomatis membuat folder di <span className="font-mono text-teal-600 dark:text-teal-400">/videos</span>.
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -680,13 +757,71 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             </header>
 
             {error && (
-                <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 p-3.5 text-rose-700 dark:text-rose-300 text-xs sm:text-sm">
-                    {error}
+                <div
+                    role="alert"
+                    className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/35 p-3.5 text-rose-800 dark:text-rose-200 text-xs sm:text-sm flex items-start justify-between gap-3"
+                >
+                    <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                        <div>
+                            <p className="font-semibold">Tindakan Belum Dapat Diproses</p>
+                            <p className="mt-0.5 leading-relaxed">{error}</p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setError('')}
+                        aria-label="Tutup peringatan"
+                        className="p-1 rounded-lg hover:bg-rose-200/50 dark:hover:bg-rose-900/50 shrink-0"
+                    >
+                        <X size={14} />
+                    </button>
                 </div>
             )}
             {notice && (
-                <div role="status" className="rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 p-3.5 text-teal-700 dark:text-teal-300 text-xs sm:text-sm">
-                    {notice}
+                <div
+                    role="status"
+                    className="rounded-xl border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/35 p-3.5 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm flex items-start justify-between gap-3"
+                >
+                    <div className="flex items-start gap-2.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                        <span>{notice}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setNotice('')}
+                        aria-label="Tutup informasi"
+                        className="p-1 rounded-lg hover:bg-emerald-200/50 dark:hover:bg-emerald-900/50 shrink-0"
+                    >
+                        <X size={14} />
+                    </button>
+                </div>
+            )}
+            {blockedAlerts.length > 0 && (
+                <div
+                    role="alert"
+                    className="rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/35 p-3.5 text-amber-900 dark:text-amber-200 text-xs space-y-2"
+                >
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold flex items-center gap-1.5">
+                            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            {blockedAlerts.length} Data Tidak Dihapus (Terlindungi Validasi)
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setBlockedAlerts([])}
+                            className="p-1 rounded-lg hover:bg-amber-200/60 dark:hover:bg-amber-900/50"
+                        >
+                            <X size={14} />
+                        </button>
+                    </div>
+                    <ul className="space-y-1 pl-5 list-disc">
+                        {blockedAlerts.map((b) => (
+                            <li key={b.id}>
+                                <strong>{b.label}</strong>: {b.reason}
+                            </li>
+                        ))}
+                    </ul>
                 </div>
             )}
 
@@ -697,16 +832,21 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             >
                 {([
                     ['parts', 'Part Master', Package],
-                    ['subparts', 'Subpart', Layers],
+                    ['subparts', 'Spesifik Part NG', Layers],
                     ['ng_types', 'Jenis NG', AlertTriangle],
-                    ['qgates', 'QGate', DoorOpen],
+                    ['qgates', 'Location', DoorOpen],
                     ['areas', 'Area Kerja', MapPin],
                     ['references', 'Referensi', Sliders],
                 ] as const).map(([key, label, Icon]) => (
                     <button
                         key={key}
                         type="button"
-                        onClick={() => setTab(key)}
+                        onClick={() => {
+                            hapticTap();
+                            setTab(key);
+                            setSelectedIds([]);
+                            setBlockedAlerts([]);
+                        }}
                         className={`inline-flex items-center gap-1.5 pb-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 transition-colors shrink-0 ${
                             tab === key
                                 ? 'border-teal-600 dark:border-teal-400 text-teal-700 dark:text-teal-300'
@@ -718,6 +858,46 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                     </button>
                 ))}
             </nav>
+
+            {/* Bulk Selection Action Bar */}
+            {selectedIds.length > 0 && tab !== 'references' && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-rose-800 dark:text-rose-200">
+                        {selectedIds.length} data terpilih untuk aksi massal
+                    </span>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setSelectedIds([])}
+                            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-medium"
+                        >
+                            Batal Pilih
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const map = {
+                                    parts: { entity: 'parts' as const, label: 'Part Master' },
+                                    subparts: { entity: 'subparts' as const, label: 'Spesifik Part NG' },
+                                    ng_types: { entity: 'ng-types' as const, label: 'Jenis NG' },
+                                    qgates: { entity: 'qgates' as const, label: 'Location' },
+                                    areas: { entity: 'areas' as const, label: 'Area Kerja' },
+                                }[tab];
+                                setDeleteConfirm({
+                                    entity: map.entity,
+                                    entityLabel: map.label,
+                                    ids: [...selectedIds],
+                                    summaryLabel: `${selectedIds.length} data ${map.label} terpilih`,
+                                });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold transition"
+                        >
+                            <Trash2 size={14} />
+                            Hapus Terpilih ({selectedIds.length})
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {/* Tab 1: Part Master */}
             {tab === 'parts' && (
@@ -822,7 +1002,9 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
 
                     {/* Mobile Cards for Part Master */}
                     <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800 -mx-3.5 px-3.5">
-                        {parts.map((p) => (
+                        {loading && !parts.length ? (
+                            <DetailCardsSkeleton count={4} label="Memuat data part master..." className="py-3 space-y-3" />
+                        ) : parts.map((p) => (
                             <div key={p.id} className="py-3 space-y-1.5">
                                 <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
@@ -838,14 +1020,31 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                             {p.material_description || '—'}
                                         </p>
                                     </div>
-                                    <button
-                                        type="button"
-                                        title="Edit part"
-                                        onClick={() => void openEditPart(p.id)}
-                                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0"
-                                    >
-                                        <Edit size={14} />
-                                    </button>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        <button
+                                            type="button"
+                                            title="Edit part"
+                                            onClick={() => void openEditPart(p.id)}
+                                            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0"
+                                        >
+                                            <Edit size={14} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            title="Hapus permanen part"
+                                            onClick={() =>
+                                                setDeleteConfirm({
+                                                    entity: 'parts',
+                                                    entityLabel: 'Part Master',
+                                                    ids: [p.id],
+                                                    summaryLabel: `${p.part_number} (${p.check_area_code})`,
+                                                })
+                                            }
+                                            className="p-2 rounded-lg border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 shrink-0"
+                                        >
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </div>
                                 </div>
                                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                                     <span className="truncate">
@@ -869,6 +1068,15 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         <table className="w-full text-left text-sm">
                             <thead className="text-slate-400 text-xs uppercase">
                                 <tr>
+                                    <th className="pb-3 pr-3 w-8">
+                                        <input
+                                            type="checkbox"
+                                            aria-label="Pilih semua part di halaman ini"
+                                            checked={parts.length > 0 && parts.every((p) => selectedIds.includes(p.id))}
+                                            onChange={() => toggleSelectAll(parts.map((p) => p.id))}
+                                            className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                        />
+                                    </th>
                                     <th className="pb-3 pr-4">Part Number</th>
                                     <th className="pb-3 pr-4">Check Area</th>
                                     <th className="pb-3 pr-4">Deskripsi &amp; Model</th>
@@ -879,8 +1087,19 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                 </tr>
                             </thead>
                             <tbody>
-                                {parts.map((p) => (
+                                {loading && !parts.length ? (
+                                    <TableRowsSkeleton rows={6} columns={8} label="Memuat data part master..." />
+                                ) : parts.map((p) => (
                                     <tr key={p.id} className="border-t border-slate-800">
+                                        <td className="py-3 pr-3">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={`Pilih part ${p.part_number}`}
+                                                checked={selectedIds.includes(p.id)}
+                                                onChange={() => toggleSelectId(p.id)}
+                                                className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                            />
+                                        </td>
                                         <td className="py-3 pr-4 font-mono font-semibold text-white">
                                             {p.part_number}
                                             {p.barcode_aliases && p.barcode_aliases.length > 0 && (
@@ -911,14 +1130,31 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                             </span>
                                         </td>
                                         <td className="py-3">
-                                            <button
-                                                type="button"
-                                                title="Edit part"
-                                                className={buttonClass}
-                                                onClick={() => void openEditPart(p.id)}
-                                            >
-                                                <Edit size={14} />
-                                            </button>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    title="Edit part"
+                                                    className={buttonClass}
+                                                    onClick={() => void openEditPart(p.id)}
+                                                >
+                                                    <Edit size={14} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    title="Hapus permanen part"
+                                                    className={`${buttonClass} text-rose-400 hover:border-rose-500`}
+                                                    onClick={() =>
+                                                        setDeleteConfirm({
+                                                            entity: 'parts',
+                                                            entityLabel: 'Part Master',
+                                                            ids: [p.id],
+                                                            summaryLabel: `${p.part_number} (${p.check_area_code})`,
+                                                        })
+                                                    }
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}
@@ -1016,6 +1252,15 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         <table className="w-full text-left text-sm">
                             <thead className="text-slate-400 text-xs uppercase">
                                 <tr>
+                                    <th className="pb-3 pr-3 w-8">
+                                        <input
+                                            type="checkbox"
+                                            aria-label="Pilih semua jenis NG di halaman ini"
+                                            checked={ngTypes.length > 0 && ngTypes.every((n) => selectedIds.includes(n.id))}
+                                            onChange={() => toggleSelectAll(ngTypes.map((n) => n.id))}
+                                            className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                        />
+                                    </th>
                                     <th className="pb-3 pr-4">Nama Jenis NG</th>
                                     <th className="pb-3 pr-4">Kode</th>
                                     <th className="pb-3 pr-4">Plant &amp; Grup</th>
@@ -1029,6 +1274,15 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                     const linkedNgParts = ng.parts?.length ? ng.parts : ng.part_variants || [];
                                     return (
                                     <tr key={ng.id} className="border-t border-slate-800">
+                                        <td className="py-3 pr-3">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={`Pilih jenis NG ${ng.name}`}
+                                                checked={selectedIds.includes(ng.id)}
+                                                onChange={() => toggleSelectId(ng.id)}
+                                                className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                            />
+                                        </td>
                                         <td className="py-3 pr-4 font-semibold text-white">{ng.name}</td>
                                         <td className="py-3 pr-4 font-mono text-xs">{ng.code}</td>
                                         <td className="py-3 pr-4 text-slate-300 text-xs">
@@ -1058,31 +1312,48 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                             </span>
                                         </td>
                                         <td className="py-3">
-                                            <button
-                                                type="button"
-                                                title="Edit & tautkan part untuk jenis NG"
-                                                className={buttonClass}
-                                                onClick={() =>
-                                                    setNgModal({
-                                                        id: ng.id,
-                                                        code: ng.code,
-                                                        name: ng.name,
-                                                        ng_group: ng.ng_group,
-                                                        plant: ng.plant || 'ALL',
-                                                        part_variant_ids: ng.part_variant_ids || linkedNgParts.map((p) => p.id),
-                                                        initial_parts: linkedNgParts.map((p) => ({
-                                                            id: p.id,
-                                                            code: p.part_number,
-                                                            label: p.material_description || p.part_number,
-                                                            meta: [p.check_area_code, p.model, p.plant].filter(Boolean).join(' · '),
-                                                        })),
-                                                        sort_order: ng.sort_order,
-                                                        is_active: ng.is_active,
-                                                    })
-                                                }
-                                            >
-                                                <Edit size={14} />
-                                            </button>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    title="Edit & tautkan part untuk jenis NG"
+                                                    className={buttonClass}
+                                                    onClick={() =>
+                                                        setNgModal({
+                                                            id: ng.id,
+                                                            code: ng.code,
+                                                            name: ng.name,
+                                                            ng_group: ng.ng_group,
+                                                            plant: ng.plant || 'ALL',
+                                                            part_variant_ids: ng.part_variant_ids || linkedNgParts.map((p) => p.id),
+                                                            initial_parts: linkedNgParts.map((p) => ({
+                                                                id: p.id,
+                                                                code: p.part_number,
+                                                                label: p.material_description || p.part_number,
+                                                                meta: [p.check_area_code, p.model, p.plant].filter(Boolean).join(' · '),
+                                                            })),
+                                                            sort_order: ng.sort_order,
+                                                            is_active: ng.is_active,
+                                                        })
+                                                    }
+                                                >
+                                                    <Edit size={14} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    title="Hapus permanen jenis NG"
+                                                    className={`${buttonClass} text-rose-400 hover:border-rose-500`}
+                                                    onClick={() =>
+                                                        setDeleteConfirm({
+                                                            entity: 'ng-types',
+                                                            entityLabel: 'Jenis NG',
+                                                            ids: [ng.id],
+                                                            summaryLabel: `${ng.name} (${ng.code})`,
+                                                        })
+                                                    }
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                     );
@@ -1119,13 +1390,13 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                 </section>
             )}
 
-            {/* Tab 2b: Subparts */}
+            {/* Tab 2b: Spesifik Part NG (formerly Subparts) */}
             {tab === 'subparts' && (
                 <section className="rounded-2xl bg-[#0f172a] border border-slate-800 p-4 md:p-5 space-y-4">
                     <div className="flex flex-wrap justify-between items-center gap-3">
                         <input
-                            aria-label="Cari subpart"
-                            placeholder="Cari nama atau kode subpart..."
+                            aria-label="Cari Spesifik Part NG"
+                            placeholder="Cari nama atau kode Spesifik Part NG..."
                             className={`${inputClass} max-w-xs`}
                             value={subpartSearch}
                             onChange={(e) => setSubpartSearch(e.target.value)}
@@ -1146,14 +1417,23 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                 })
                             }
                         >
-                            <Plus size={16} /> Tambah Subpart ({plant})
+                            <Plus size={16} /> Tambah Spesifik Part NG ({plant})
                         </button>
                     </div>
                     <div className="overflow-x-auto">
                         <table className="w-full text-left text-sm">
                             <thead className="text-slate-400 text-xs uppercase">
                                 <tr>
-                                    <th className="pb-3 pr-4">Nama Subpart</th>
+                                    <th className="pb-3 pr-3 w-8">
+                                        <input
+                                            type="checkbox"
+                                            aria-label="Pilih semua Spesifik Part NG"
+                                            checked={subparts.length > 0 && subparts.every((s) => selectedIds.includes(s.id))}
+                                            onChange={() => toggleSelectAll(subparts.map((s) => s.id))}
+                                            className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                        />
+                                    </th>
+                                    <th className="pb-3 pr-4">Nama Spesifik Part NG</th>
                                     <th className="pb-3 pr-4">Kode</th>
                                     <th className="pb-3 pr-4">Plant</th>
                                     <th className="pb-3 pr-4">Part Induk Terkait</th>
@@ -1172,6 +1452,15 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                         const linkedCount = linkedSpParts.length || (sp.part_variant_ids?.length ?? 0);
                                         return (
                                         <tr key={sp.id} className="border-t border-slate-800">
+                                            <td className="py-3 pr-3">
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label={`Pilih Spesifik Part NG ${sp.name}`}
+                                                    checked={selectedIds.includes(sp.id)}
+                                                    onChange={() => toggleSelectId(sp.id)}
+                                                    className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                                />
+                                            </td>
                                             <td className="py-3 pr-4 font-semibold text-white">{sp.name}</td>
                                             <td className="py-3 pr-4 font-mono text-xs">{sp.code}</td>
                                             <td className="py-3 pr-4 text-xs font-mono text-teal-300">{sp.plant}</td>
@@ -1198,30 +1487,47 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                                 </span>
                                             </td>
                                             <td className="py-3">
-                                                <button
-                                                    type="button"
-                                                    title="Edit & tautkan part ke subpart"
-                                                    className={buttonClass}
-                                                    onClick={() =>
-                                                        setSubpartModal({
-                                                            id: sp.id,
-                                                            code: sp.code,
-                                                            name: sp.name,
-                                                            plant: sp.plant,
-                                                            part_variant_ids: sp.part_variant_ids || linkedSpParts.map((p) => p.id),
-                                                            initial_parts: linkedSpParts.map((p) => ({
-                                                                id: p.id,
-                                                                code: p.part_number,
-                                                                label: p.material_description || p.part_number,
-                                                                meta: [p.check_area_code, p.model, p.plant].filter(Boolean).join(' · '),
-                                                            })),
-                                                            sort_order: sp.sort_order,
-                                                            is_active: sp.is_active,
-                                                        })
-                                                    }
-                                                >
-                                                    <Edit size={14} />
-                                                </button>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        title="Edit & tautkan part ke Spesifik Part NG"
+                                                        className={buttonClass}
+                                                        onClick={() =>
+                                                            setSubpartModal({
+                                                                id: sp.id,
+                                                                code: sp.code,
+                                                                name: sp.name,
+                                                                plant: sp.plant,
+                                                                part_variant_ids: sp.part_variant_ids || linkedSpParts.map((p) => p.id),
+                                                                initial_parts: linkedSpParts.map((p) => ({
+                                                                    id: p.id,
+                                                                    code: p.part_number,
+                                                                    label: p.material_description || p.part_number,
+                                                                    meta: [p.check_area_code, p.model, p.plant].filter(Boolean).join(' · '),
+                                                                })),
+                                                                sort_order: sp.sort_order,
+                                                                is_active: sp.is_active,
+                                                            })
+                                                        }
+                                                    >
+                                                        <Edit size={14} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        title="Hapus permanen Spesifik Part NG"
+                                                        className={`${buttonClass} text-rose-400 hover:border-rose-500`}
+                                                        onClick={() =>
+                                                            setDeleteConfirm({
+                                                                entity: 'subparts',
+                                                                entityLabel: 'Spesifik Part NG',
+                                                                ids: [sp.id],
+                                                                summaryLabel: `${sp.name} (${sp.code})`,
+                                                            })
+                                                        }
+                                                    >
+                                                        <Trash2 size={14} />
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
                                         );
@@ -1232,12 +1538,12 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                 </section>
             )}
 
-            {/* Tab 2c: QGates */}
+            {/* Tab 2c: Location (QGate) */}
             {tab === 'qgates' && (
                 <section className="rounded-2xl bg-[#0f172a] border border-slate-800 p-4 md:p-5 space-y-4">
                     <div className="flex flex-wrap justify-between items-center gap-3">
                         <p className="text-xs text-slate-400">
-                            Daftar QGate pada Plant <strong className="text-white">{plant}</strong> (mis. QGate 1..dst, QGate A..dst).
+                            Daftar Location pada Plant <strong className="text-white">{plant}</strong> (mis. QGate 1 / Line 1..dst).
                         </p>
                         <button
                             type="button"
@@ -1254,14 +1560,23 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                 })
                             }
                         >
-                            <Plus size={16} /> Tambah QGate ({plant})
+                            <Plus size={16} /> Tambah Location ({plant})
                         </button>
                     </div>
                     <div className="overflow-x-auto">
                         <table className="w-full text-left text-sm">
                             <thead className="text-slate-400 text-xs uppercase">
                                 <tr>
-                                    <th className="pb-3 pr-4">Nama QGate</th>
+                                    <th className="pb-3 pr-3 w-8">
+                                        <input
+                                            type="checkbox"
+                                            aria-label="Pilih semua Location"
+                                            checked={qgates.length > 0 && qgates.every((q) => selectedIds.includes(q.id))}
+                                            onChange={() => toggleSelectAll(qgates.map((q) => q.id))}
+                                            className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                        />
+                                    </th>
+                                    <th className="pb-3 pr-4">Nama Location</th>
                                     <th className="pb-3 pr-4">Kode</th>
                                     <th className="pb-3 pr-4">Plant</th>
                                     <th className="pb-3 pr-4">Area Kerja Khusus</th>
@@ -1272,6 +1587,15 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                             <tbody>
                                 {qgates.map((qg) => (
                                     <tr key={qg.id} className="border-t border-slate-800">
+                                        <td className="py-3 pr-3">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={`Pilih Location ${qg.name}`}
+                                                checked={selectedIds.includes(qg.id)}
+                                                onChange={() => toggleSelectId(qg.id)}
+                                                className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                            />
+                                        </td>
                                         <td className="py-3 pr-4 font-semibold text-white">{qg.name}</td>
                                         <td className="py-3 pr-4 font-mono text-xs">{qg.code}</td>
                                         <td className="py-3 pr-4 font-mono text-xs text-teal-300">{qg.plant}</td>
@@ -1284,24 +1608,41 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                             </span>
                                         </td>
                                         <td className="py-3">
-                                            <button
-                                                type="button"
-                                                title="Edit QGate"
-                                                className={buttonClass}
-                                                onClick={() =>
-                                                    setQgateModal({
-                                                        id: qg.id,
-                                                        code: qg.code,
-                                                        name: qg.name,
-                                                        plant: qg.plant,
-                                                        working_area_id: qg.working_area_id ? String(qg.working_area_id) : '',
-                                                        sort_order: qg.sort_order,
-                                                        is_active: qg.is_active,
-                                                    })
-                                                }
-                                            >
-                                                <Edit size={14} />
-                                            </button>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    title="Edit Location"
+                                                    className={buttonClass}
+                                                    onClick={() =>
+                                                        setQgateModal({
+                                                            id: qg.id,
+                                                            code: qg.code,
+                                                            name: qg.name,
+                                                            plant: qg.plant,
+                                                            working_area_id: qg.working_area_id ? String(qg.working_area_id) : '',
+                                                            sort_order: qg.sort_order,
+                                                            is_active: qg.is_active,
+                                                        })
+                                                    }
+                                                >
+                                                    <Edit size={14} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    title="Hapus permanen Location"
+                                                    className={`${buttonClass} text-rose-400 hover:border-rose-500`}
+                                                    onClick={() =>
+                                                        setDeleteConfirm({
+                                                            entity: 'qgates',
+                                                            entityLabel: 'Location',
+                                                            ids: [qg.id],
+                                                            summaryLabel: `${qg.name} (${qg.code})`,
+                                                        })
+                                                    }
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}
@@ -1343,6 +1684,15 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         <table className="w-full text-left text-sm">
                             <thead className="text-slate-400 text-xs uppercase">
                                 <tr>
+                                    <th className="pb-3 pr-3 w-8">
+                                        <input
+                                            type="checkbox"
+                                            aria-label="Pilih semua Area Kerja"
+                                            checked={areas.length > 0 && areas.every((a) => selectedIds.includes(a.id))}
+                                            onChange={() => toggleSelectAll(areas.map((a) => a.id))}
+                                            className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                        />
+                                    </th>
                                     <th className="pb-3 pr-4">Nama Area Kerja</th>
                                     <th className="pb-3 pr-4">Kode &amp; Plant</th>
                                     <th className="pb-3 pr-4">Check Area Excel</th>
@@ -1355,6 +1705,15 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                             <tbody>
                                 {areas.map((a) => (
                                     <tr key={a.id} className="border-t border-slate-800">
+                                        <td className="py-3 pr-3">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={`Pilih Area Kerja ${a.name}`}
+                                                checked={selectedIds.includes(a.id)}
+                                                onChange={() => toggleSelectId(a.id)}
+                                                className="rounded border-slate-500 text-teal-600 focus:ring-teal-500"
+                                            />
+                                        </td>
                                         <td className="py-3 pr-4 font-semibold text-white">
                                             {a.name}
                                             <span className="block text-[11px] text-slate-400 font-normal">
@@ -1433,6 +1792,21 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                                     }
                                                 >
                                                     <Link2 size={14} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    title="Hapus permanen Area Kerja"
+                                                    className={`${buttonClass} text-rose-400 hover:border-rose-500`}
+                                                    onClick={() =>
+                                                        setDeleteConfirm({
+                                                            entity: 'areas',
+                                                            entityLabel: 'Area Kerja',
+                                                            ids: [a.id],
+                                                            summaryLabel: `${a.name} (${a.code})`,
+                                                        })
+                                                    }
+                                                >
+                                                    <Trash2 size={14} />
                                                 </button>
                                             </div>
                                         </td>
@@ -1710,9 +2084,9 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                             onChange={(ids) => setPartModal({ ...partModal, working_area_ids: ids })}
                         />
                         <MasterLinkPicker
-                            title="Subpart pada Part Ini"
-                            helperText="1 subpart dapat tertaut ke beberapa part. Cari atau scan QR/Barcode subpart."
-                            placeholder="Cari nama/kode subpart atau scan barcode lalu Enter..."
+                            title="Spesifik Part NG pada Part Ini"
+                            helperText="1 Spesifik Part NG dapat tertaut ke beberapa part. Cari atau scan QR/Barcode Spesifik Part NG."
+                            placeholder="Cari nama/kode Spesifik Part NG atau scan barcode lalu Enter..."
                             mode="local"
                             lookupKind="subpart"
                             plant={partModal.plant}
@@ -1838,7 +2212,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             {qgateModal && (
                 <div ref={qgateModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center">
                     <form onSubmit={saveQGate} className="w-full max-w-md rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4">
-                        <h2 className="text-lg font-bold text-white">{qgateModal.id ? 'Edit QGate' : 'Tambah QGate'}</h2>
+                        <h2 className="text-lg font-bold text-white">{qgateModal.id ? 'Edit Location' : 'Tambah Location'}</h2>
                         {error && (
                             <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
                                 {error}
@@ -1846,8 +2220,8 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         )}
                         <div className="grid sm:grid-cols-2 gap-3">
                             <label className="block text-xs space-y-1 text-slate-300">
-                                <span>Kode QGate *</span>
-                                <input className={inputClass} required placeholder="QGATE_1" value={qgateModal.code} onChange={(e) => setQgateModal({ ...qgateModal, code: e.target.value.toUpperCase() })} />
+                                <span>Kode Location *</span>
+                                <input className={inputClass} required placeholder="LOC_1" value={qgateModal.code} onChange={(e) => setQgateModal({ ...qgateModal, code: e.target.value.toUpperCase() })} />
                             </label>
                             <label className="block text-xs space-y-1 text-slate-300">
                                 <span>Plant *</span>
@@ -1858,8 +2232,8 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                             </label>
                         </div>
                         <label className="block text-xs space-y-1 text-slate-300">
-                            <span>Nama QGate *</span>
-                            <input className={inputClass} required placeholder="QGate 1 / QGate A" value={qgateModal.name} onChange={(e) => setQgateModal({ ...qgateModal, name: e.target.value })} />
+                            <span>Nama Location *</span>
+                            <input className={inputClass} required placeholder="Location 1 / QGate 1" value={qgateModal.name} onChange={(e) => setQgateModal({ ...qgateModal, name: e.target.value })} />
                         </label>
                         <label className="block text-xs space-y-1 text-slate-300">
                             <span>Khusus Area Kerja (opsional)</span>
@@ -1872,7 +2246,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         </label>
                         <label className="flex items-center gap-2 text-xs text-slate-200">
                             <input type="checkbox" className="accent-teal-500" checked={qgateModal.is_active} onChange={(e) => setQgateModal({ ...qgateModal, is_active: e.target.checked })} />
-                            QGate aktif
+                            Location aktif
                         </label>
                         <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                             <button type="button" disabled={saving} className={buttonClass} onClick={() => setQgateModal(null)}>Batal</button>
@@ -1882,11 +2256,11 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                 </div>
             )}
 
-            {/* Modal Add/Edit Subpart */}
+            {/* Modal Add/Edit Spesifik Part NG */}
             {subpartModal && (
                 <div ref={subpartModalRef} tabIndex={-1} role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 p-4 flex items-center justify-center overflow-y-auto">
                     <form onSubmit={saveSubpart} className="w-full max-w-lg rounded-2xl bg-[#0f172a] border border-slate-700 p-6 space-y-4 my-4">
-                        <h2 className="text-lg font-bold text-white">{subpartModal.id ? 'Edit Subpart' : 'Tambah Subpart'}</h2>
+                        <h2 className="text-lg font-bold text-white">{subpartModal.id ? 'Edit Spesifik Part NG' : 'Tambah Spesifik Part NG'}</h2>
                         {error && (
                             <div role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-rose-300 text-xs">
                                 {error}
@@ -1894,7 +2268,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         )}
                         <div className="grid sm:grid-cols-2 gap-3">
                             <label className="block text-xs space-y-1 text-slate-300">
-                                <span>Kode Subpart *</span>
+                                <span>Kode Spesifik Part NG *</span>
                                 <input className={inputClass} required placeholder="SP_COVER" value={subpartModal.code} onChange={(e) => setSubpartModal({ ...subpartModal, code: e.target.value.toUpperCase() })} />
                             </label>
                             <label className="block text-xs space-y-1 text-slate-300">
@@ -1906,12 +2280,12 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                             </label>
                         </div>
                         <label className="block text-xs space-y-1 text-slate-300">
-                            <span>Nama Subpart *</span>
+                            <span>Nama Spesifik Part NG *</span>
                             <input className={inputClass} required placeholder="Cover Bracket LH" value={subpartModal.name} onChange={(e) => setSubpartModal({ ...subpartModal, name: e.target.value })} />
                         </label>
                         <MasterLinkPicker
                             title={`Tautkan ke Part Induk (${subpartModal.plant})`}
-                            helperText="1 subpart dapat muncul di banyak part. Ketik untuk mencari semua part atau scan QR/Barcode Part."
+                            helperText="1 Spesifik Part NG dapat muncul di banyak part. Ketik untuk mencari semua part atau scan QR/Barcode Part."
                             placeholder="Cari Part Number / nama / model atau scan barcode lalu Enter..."
                             mode="server_parts"
                             lookupKind="part"
@@ -1928,7 +2302,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                         />
                         <label className="flex items-center gap-2 text-xs text-slate-200">
                             <input type="checkbox" className="accent-teal-500" checked={subpartModal.is_active} onChange={(e) => setSubpartModal({ ...subpartModal, is_active: e.target.checked })} />
-                            Subpart aktif
+                            Spesifik Part NG aktif
                         </label>
                         <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                             <button type="button" disabled={saving} className={buttonClass} onClick={() => setSubpartModal(null)}>Batal</button>
@@ -2147,6 +2521,50 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                 }}
                 onClose={() => setPartScanModalOpen(false)}
             />
+
+            {/* Validated Hard Delete / Bulk Delete Confirmation Dialog */}
+            {deleteConfirm && (
+                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] p-5 shadow-2xl space-y-4"
+                    >
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                                <Trash2 size={20} />
+                            </div>
+                            <div className="space-y-1">
+                                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                                    Hapus Permanen {deleteConfirm.entityLabel}?
+                                </h3>
+                                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                                    Anda akan menghapus permanen <strong>{deleteConfirm.summaryLabel}</strong>. Sistem akan memeriksa otomatis: data yang sudah pernah dipakai di riwayat inspeksi tetap aman dan tidak akan terhapus.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <button
+                                type="button"
+                                disabled={deleting}
+                                onClick={() => setDeleteConfirm(null)}
+                                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="button"
+                                disabled={deleting}
+                                onClick={() => void executeConfirmedDelete()}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-xs font-semibold text-white"
+                            >
+                                <Trash2 size={14} />
+                                {deleting ? 'Memeriksa & Menghapus...' : 'Ya, Hapus Permanen'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {importTarget && (
                 <MasterImportModal

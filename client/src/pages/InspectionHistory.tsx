@@ -3,13 +3,17 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
     AlertCircle,
+    AlertTriangle,
     Check,
     CheckCircle2,
+    CheckSquare,
     ChevronLeft,
     ChevronRight,
     Clock,
+    CloudUpload,
     Download,
     Edit3,
+    ExternalLink,
     Eye,
     FileSpreadsheet,
     FileText,
@@ -19,6 +23,7 @@ import {
     Search,
     ShieldAlert,
     SlidersHorizontal,
+    Square,
     Trash2,
     X,
     XCircle,
@@ -26,7 +31,9 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { DropdownMenu } from '../components/DropdownMenu';
+import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
 import { ApiError, apiRequest, downloadAuthenticatedFile, saveOrDownloadBlob } from '../utils/api';
+import { toFriendlyErrorMessage } from '../utils/friendlyError';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import type { IrqOptionsPayload } from './InspectionForm';
 import {
@@ -55,6 +62,7 @@ interface InspectionListItem {
     delete_reason: string | null;
     deleted_at: string | null;
     created_at: string;
+    client_submitted_at?: string | null;
     line_count: number;
     total_ok: number;
     total_ng: number;
@@ -62,10 +70,14 @@ interface InspectionListItem {
     total_checked: number;
     part_summary: string;
     pending_edit_request_id: number | null;
+    trouble_registration_id?: number | null;
+    trouble_status?: string | null;
+    trouble_severity?: string | null;
     can_request_edit: boolean;
     can_edit_direct: boolean;
     can_delete: boolean;
     can_restore: boolean;
+    can_register_trouble?: boolean;
 }
 
 interface ActorCapabilities {
@@ -75,6 +87,7 @@ interface ActorCapabilities {
     can_delete: boolean;
     can_edit_all: boolean;
     can_edit_own: boolean;
+    can_register_trouble?: boolean;
 }
 
 function formatDateTime(iso?: string | null): string {
@@ -153,9 +166,11 @@ export const InspectionHistory: React.FC = () => {
     const [filterPartQ, setFilterPartQ] = useState('');
     const [filterInspectorQ, setFilterInspectorQ] = useState('');
     const [filterHasNg, setFilterHasNg] = useState('');
+    const [filterTrouble, setFilterTrouble] = useState<'' | 'registered' | 'unregistered'>('');
     const [filterPendingOnly, setFilterPendingOnly] = useState(false);
     const [filterStatus, setFilterStatus] = useState<'active' | 'deleted' | 'all'>('active');
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+    const [troubleBusyId, setTroubleBusyId] = useState<number | null>(null);
 
     // Approval queue tab state
     const [editRequests, setEditRequests] = useState<InspectionEditRequestRecord[]>([]);
@@ -167,7 +182,12 @@ export const InspectionHistory: React.FC = () => {
     const [reqTotalRows, setReqTotalRows] = useState(0);
     const [loadingReqs, setLoadingReqs] = useState(false);
 
-    const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+    const [banner, setBanner] = useState<{
+        type: 'success' | 'error';
+        text: string;
+        actionLabel?: string;
+        actionPath?: string;
+    } | null>(null);
 
     // Modals
     const [detailModal, setDetailModal] = useState<InspectionBatchDetail | null>(null);
@@ -308,10 +328,10 @@ export const InspectionHistory: React.FC = () => {
                         'Plant',
                         'Shift',
                         'Area Kerja',
-                        'QGate',
+                        'Location',
                         'Inspector',
                         'Part Number',
-                        'Subpart',
+                        'Spesifik Part NG',
                         'Cara Cek',
                         'OK',
                         'NG',
@@ -347,7 +367,7 @@ export const InspectionHistory: React.FC = () => {
         } catch (err) {
             setBanner({
                 type: 'error',
-                text: err instanceof Error ? err.message : 'Gagal mengekspor riwayat inspeksi.',
+                text: toFriendlyErrorMessage(err, 'Gagal mengekspor riwayat inspeksi.'),
             });
         } finally {
             setExportBusy(null);
@@ -366,6 +386,7 @@ export const InspectionHistory: React.FC = () => {
             if (filterPartQ.trim()) params.set('part_q', filterPartQ.trim());
             if (filterInspectorQ.trim()) params.set('inspector_q', filterInspectorQ.trim());
             if (filterHasNg) params.set('has_ng', filterHasNg);
+            if (filterTrouble) params.set('trouble_filter', filterTrouble);
             if (filterPendingOnly) params.set('pending_approval', 'true');
             if (filterStatus !== 'active') params.set('status', filterStatus);
 
@@ -382,7 +403,7 @@ export const InspectionHistory: React.FC = () => {
         } catch (err) {
             setBanner({
                 type: 'error',
-                text: err instanceof Error ? err.message : 'Gagal memuat riwayat inspeksi.',
+                text: toFriendlyErrorMessage(err, 'Gagal memuat riwayat inspeksi.'),
             });
         } finally {
             setLoadingList(false);
@@ -397,6 +418,7 @@ export const InspectionHistory: React.FC = () => {
         filterPartQ,
         filterInspectorQ,
         filterHasNg,
+        filterTrouble,
         filterPendingOnly,
         filterStatus,
     ]);
@@ -473,6 +495,64 @@ export const InspectionHistory: React.FC = () => {
             });
         } finally {
             setLoadingDetail(false);
+        }
+    };
+
+    const handleToggleTrouble = async (
+        batchId: number,
+        receiptCode: string,
+        currentlyRegistered: boolean
+    ) => {
+        if (troubleBusyId !== null) return;
+        setTroubleBusyId(batchId);
+        setBanner(null);
+        try {
+            const res = await apiRequest<{
+                registered: boolean;
+                item?: { id: number; status: string; severity: string; title: string; pic_name: string; registered_at: string } | null;
+                message?: string;
+            }>('/trouble/toggle', {
+                method: 'POST',
+                body: JSON.stringify({ batch_id: batchId, register: !currentlyRegistered }),
+            });
+            setItems((prev) =>
+                prev.map((it) =>
+                    it.id === batchId
+                        ? {
+                              ...it,
+                              trouble_registration_id: res.registered ? res.item?.id ?? 1 : null,
+                              trouble_status: res.registered ? res.item?.status ?? 'open' : null,
+                              trouble_severity: res.registered ? res.item?.severity ?? 'medium' : null,
+                          }
+                        : it
+                )
+            );
+            setDetailModal((prev) =>
+                prev && prev.id === batchId
+                    ? {
+                          ...prev,
+                          trouble_registration: res.registered && res.item ? res.item : null,
+                      }
+                    : prev
+            );
+            setBanner({
+                type: 'success',
+                text:
+                    res.message ||
+                    (res.registered
+                        ? `Batch ${receiptCode} berhasil ditandai masuk ke Trouble Registration.`
+                        : `Batch ${receiptCode} dilepas dari daftar Trouble Registration.`),
+                ...(res.registered
+                    ? { actionLabel: 'Buka Trouble Registration', actionPath: '/trouble-registration' }
+                    : {}),
+            });
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: toFriendlyErrorMessage(err, 'Gagal memperbarui tanda Trouble Registration.'),
+            });
+        } finally {
+            setTroubleBusyId(null);
         }
     };
 
@@ -606,6 +686,7 @@ export const InspectionHistory: React.FC = () => {
         setFilterPartQ('');
         setFilterInspectorQ('');
         setFilterHasNg('');
+        setFilterTrouble('');
         setFilterPendingOnly(false);
         setFilterStatus('active');
         setPage(1);
@@ -667,7 +748,17 @@ export const InspectionHistory: React.FC = () => {
                             : 'Lihat riwayat inspeksi Anda sendiri dan ajukan koreksi dalam batas waktu 24 jam.'}
                     </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {(capabilities.can_register_trouble || can('trouble.view')) && (
+                        <button
+                            type="button"
+                            onClick={() => navigate('/trouble-registration')}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200 transition"
+                        >
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>Trouble Registration</span>
+                        </button>
+                    )}
                     <DropdownMenu
                         label={exportBusy ? 'Mengekspor...' : 'Ekspor'}
                         icon={
@@ -703,13 +794,23 @@ export const InspectionHistory: React.FC = () => {
                             : 'border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200'
                     }`}
                 >
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         {banner.type === 'success' ? (
                             <CheckCircle2 className="w-4 h-4 shrink-0" />
                         ) : (
                             <AlertCircle className="w-4 h-4 shrink-0" />
                         )}
                         <span>{banner.text}</span>
+                        {banner.actionLabel && banner.actionPath && (
+                            <button
+                                type="button"
+                                onClick={() => navigate(banner.actionPath!)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white"
+                            >
+                                <span>{banner.actionLabel}</span>
+                                <ExternalLink className="w-3 h-3" />
+                            </button>
+                        )}
                     </div>
                     <button
                         type="button"
@@ -793,6 +894,24 @@ export const InspectionHistory: React.FC = () => {
                                     <option value="CUSTOMER">Customer</option>
                                 </select>
 
+                                {capabilities.can_register_trouble && (
+                                    <select
+                                        aria-label="Filter Status Trouble"
+                                        value={filterTrouble}
+                                        onChange={(e) => {
+                                            setFilterTrouble(
+                                                e.target.value as '' | 'registered' | 'unregistered'
+                                            );
+                                            setPage(1);
+                                        }}
+                                        className="flex-1 sm:flex-none rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-700 dark:text-slate-200"
+                                    >
+                                        <option value="">Semua Trouble</option>
+                                        <option value="registered">Terdaftar Trouble</option>
+                                        <option value="unregistered">Belum Ditandai Trouble</option>
+                                    </select>
+                                )}
+
                                 <button
                                     type="button"
                                     onClick={() => setShowAdvancedFilters((v) => !v)}
@@ -812,7 +931,7 @@ export const InspectionHistory: React.FC = () => {
                                     )}
                                 </button>
 
-                                {(activeAdvancedFilterCount > 0 || filterPlant || filterPartQ) && (
+                                {(activeAdvancedFilterCount > 0 || filterPlant || filterPartQ || filterTrouble) && (
                                     <button
                                         type="button"
                                         onClick={resetListFilters}
@@ -968,10 +1087,7 @@ export const InspectionHistory: React.FC = () => {
                         {/* Mobile Card List (Honeywell EDA52 / Phone) */}
                         <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
                             {loadingList ? (
-                                <div className="p-8 text-center text-xs text-slate-500">
-                                    <Loader2 className="w-4 h-4 animate-spin text-teal-500 inline mr-2" />
-                                    Memuat riwayat inspeksi...
-                                </div>
+                                <DetailCardsSkeleton count={4} label="Memuat riwayat inspeksi..." className="p-3.5 space-y-3" />
                             ) : items.length === 0 ? (
                                 <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
                                     Belum ada data inspeksi yang cocok dengan filter ini.
@@ -1051,6 +1167,37 @@ export const InspectionHistory: React.FC = () => {
                                         </div>
 
                                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                            {row.can_register_trouble && (
+                                                <button
+                                                    type="button"
+                                                    disabled={troubleBusyId === row.id}
+                                                    onClick={() =>
+                                                        void handleToggleTrouble(
+                                                            row.id,
+                                                            row.receipt_code,
+                                                            Boolean(row.trouble_registration_id)
+                                                        )
+                                                    }
+                                                    className={`w-full inline-flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-semibold transition ${
+                                                        row.trouble_registration_id
+                                                            ? 'border-amber-500 bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200'
+                                                            : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200'
+                                                    }`}
+                                                >
+                                                    {troubleBusyId === row.id ? (
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                    ) : row.trouble_registration_id ? (
+                                                        <CheckSquare className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                                                    ) : (
+                                                        <Square className="w-3.5 h-3.5 text-slate-400" />
+                                                    )}
+                                                    <span>
+                                                        {row.trouble_registration_id
+                                                            ? `Terdaftar Trouble (${row.trouble_status || 'open'})`
+                                                            : 'Tandai Masuk Trouble Registration'}
+                                                    </span>
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
                                                 onClick={() => void openDetail(row.id)}
@@ -1128,12 +1275,7 @@ export const InspectionHistory: React.FC = () => {
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                     {loadingList ? (
-                                        <tr>
-                                            <td colSpan={7} className="px-4 py-10 text-center">
-                                                <Loader2 className="w-5 h-5 animate-spin text-teal-500 inline-block mr-2" />
-                                                Memuat riwayat inspeksi...
-                                            </td>
-                                        </tr>
+                                        <TableRowsSkeleton rows={6} columns={7} label="Memuat riwayat inspeksi..." />
                                     ) : items.length === 0 ? (
                                         <tr>
                                             <td
@@ -1220,10 +1362,55 @@ export const InspectionHistory: React.FC = () => {
                                                                 <Clock className="w-3 h-3" /> Menunggu Approval
                                                             </span>
                                                         )}
+                                                        {row.trouble_registration_id && (
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                                                                <AlertTriangle className="w-3 h-3" /> Trouble ({row.trouble_status || 'open'})
+                                                            </span>
+                                                        )}
+                                                        {row.client_submitted_at && (
+                                                            <span
+                                                                title={`Waktu input asli di perangkat: ${formatDateTime(row.client_submitted_at)}`}
+                                                                className="inline-flex items-center gap-1 rounded-full bg-indigo-100 dark:bg-indigo-950/60 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300"
+                                                            >
+                                                                <CloudUpload className="w-2.5 h-2.5" /> Jam Input Asli
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </td>
                                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                                     <div className="inline-flex items-center gap-1">
+                                                        {row.can_register_trouble && (
+                                                            <button
+                                                                type="button"
+                                                                disabled={troubleBusyId === row.id}
+                                                                onClick={() =>
+                                                                    void handleToggleTrouble(
+                                                                        row.id,
+                                                                        row.receipt_code,
+                                                                        Boolean(row.trouble_registration_id)
+                                                                    )
+                                                                }
+                                                                title={
+                                                                    row.trouble_registration_id
+                                                                        ? 'Sudah terdaftar di Trouble Registration (klik untuk melepas)'
+                                                                        : 'Tandai riwayat ini masuk ke Trouble Registration'
+                                                                }
+                                                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                                                                    row.trouble_registration_id
+                                                                        ? 'border-amber-500 bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-200/80'
+                                                                        : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-amber-500 hover:text-amber-700 dark:hover:text-amber-300'
+                                                                }`}
+                                                            >
+                                                                {troubleBusyId === row.id ? (
+                                                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                                                ) : row.trouble_registration_id ? (
+                                                                    <CheckSquare className="w-3 h-3" />
+                                                                ) : (
+                                                                    <Square className="w-3 h-3" />
+                                                                )}
+                                                                <span>{row.trouble_registration_id ? 'Trouble' : 'Tandai Trouble'}</span>
+                                                            </button>
+                                                        )}
                                                         <button
                                                             type="button"
                                                             onClick={() => void openDetail(row.id)}
@@ -1349,10 +1536,7 @@ export const InspectionHistory: React.FC = () => {
                     </div>
 
                     {loadingReqs ? (
-                        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-10 text-center text-sm text-slate-500">
-                            <Loader2 className="w-5 h-5 animate-spin inline-block mr-2 text-teal-500" />
-                            Memuat antrean pengajuan perubahan...
-                        </div>
+                        <DetailCardsSkeleton count={3} label="Memuat antrean pengajuan perubahan..." />
                     ) : editRequests.length === 0 ? (
                         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-10 text-center text-sm text-slate-500">
                             Tidak ada pengajuan perubahan pada status ini.
@@ -1611,7 +1795,7 @@ export const InspectionHistory: React.FC = () => {
                                     </p>
                                 </div>
                                 <div>
-                                    <span className="text-slate-500">QGate / Plant</span>
+                                    <span className="text-slate-500">Location / Plant</span>
                                     <p className="font-semibold text-slate-900 dark:text-white">
                                         {detailModal.plant || 'KIIC'} {detailModal.qgate_name ? `· ${detailModal.qgate_name}` : ''}
                                     </p>
@@ -1629,6 +1813,62 @@ export const InspectionHistory: React.FC = () => {
                                     </p>
                                 </div>
                             </div>
+
+                            {detailModal.client_submitted_at && (
+                                <div className="rounded-xl border border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 px-3.5 py-2.5 text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+                                    <CloudUpload className="w-4 h-4 shrink-0" />
+                                    <span>
+                                        <strong>Waktu Input Asli Operator:</strong>{' '}
+                                        {formatDateTime(detailModal.client_submitted_at)} (tersimpan sesuai jam input perangkat).
+                                    </span>
+                                </div>
+                            )}
+
+                            {capabilities.can_register_trouble && detailModal.status === 'active' && (
+                                <div className="rounded-xl border border-amber-500/35 bg-amber-50/70 dark:bg-amber-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                                        <span>
+                                            {detailModal.trouble_registration ? (
+                                                <>
+                                                    Terdaftar di <strong>Trouble Registration</strong> (Status:{' '}
+                                                    <strong className="uppercase">{detailModal.trouble_registration.status}</strong>)
+                                                </>
+                                            ) : (
+                                                'Belum ditandai ke Trouble Registration.'
+                                            )}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={troubleBusyId === detailModal.id}
+                                            onClick={() =>
+                                                void handleToggleTrouble(
+                                                    detailModal.id,
+                                                    detailModal.receipt_code,
+                                                    Boolean(detailModal.trouble_registration)
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white"
+                                        >
+                                            {detailModal.trouble_registration ? 'Lepas Trouble' : 'Tandai Trouble'}
+                                        </button>
+                                        {detailModal.trouble_registration && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setDetailModal(null);
+                                                    navigate('/trouble-registration');
+                                                }}
+                                                className="inline-flex items-center gap-1 rounded-lg border border-amber-600/40 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-200"
+                                            >
+                                                Buka Menu <ExternalLink className="w-3 h-3" />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
 
                             {detailModal.status === 'deleted' && (
                                 <div className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 p-3 text-rose-800 dark:text-rose-200">
@@ -1668,48 +1908,82 @@ export const InspectionHistory: React.FC = () => {
                                         </div>
                                         <div className="text-slate-500">
                                             Model: {line.model || '-'} · Customer: {line.customer || '-'}
-                                            {line.subpart_name ? ` · Subpart: ${line.subpart_name}` : ''}
+                                            {line.subpart_name ? ` · Spesifik Part NG: ${line.subpart_name}` : ''}
                                         </div>
                                         <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                                             OK: {line.total_ok} · NG: {line.total_ng} · Repair OK:{' '}
                                             {line.total_instant_repair}
                                         </div>
                                         {line.photos && line.photos.length > 0 && (
-                                            <div className="flex flex-wrap gap-2 pt-1">
-                                                {line.photos.map((ph) => (
-                                                    <a
-                                                        key={ph.id}
-                                                        href={ph.view_url}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        title={ph.original_name}
-                                                        className="block rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden hover:border-teal-500"
-                                                    >
-                                                        <img
-                                                            src={ph.view_url}
-                                                            alt={ph.original_name}
-                                                            className="w-20 h-16 object-cover"
-                                                        />
-                                                    </a>
-                                                ))}
+                                            <div className="space-y-1 pt-1">
+                                                <div className="text-[11px] font-semibold text-slate-500">
+                                                    {line.is_sme_check ? 'Foto SME Check' : 'Foto Pemeriksaan Part'}
+                                                </div>
+                                                <div className="flex flex-wrap gap-2">
+                                                    {line.photos.map((ph) => (
+                                                        <a
+                                                            key={ph.id}
+                                                            href={ph.view_url}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            title={ph.original_name}
+                                                            className="block rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden hover:border-teal-500"
+                                                        >
+                                                            <img
+                                                                src={ph.view_url}
+                                                                alt={ph.original_name}
+                                                                className="w-20 h-16 object-cover"
+                                                            />
+                                                        </a>
+                                                    ))}
+                                                </div>
                                             </div>
                                         )}
                                         {line.defects.length > 0 && (
-                                            <div className="border-t border-slate-100 dark:border-slate-800 pt-2 space-y-1">
+                                            <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 space-y-2">
                                                 {line.defects.map((d) => (
                                                     <div
                                                         key={d.id}
-                                                        className="flex items-center justify-between text-slate-700 dark:text-slate-300"
+                                                        className="rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-2.5 space-y-1.5"
                                                     >
-                                                        <span>
-                                                            • {d.ng_type_name}
-                                                            {d.specified_ng_part
-                                                                ? ` (${d.specified_ng_part})`
-                                                                : ''}
-                                                        </span>
-                                                        <span className="font-mono">
-                                                            NG {d.ng_qty} · Repair {d.repair_ok_qty}
-                                                        </span>
+                                                        <div className="flex flex-wrap items-center justify-between gap-2 text-slate-800 dark:text-slate-200">
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <span className="font-semibold">• {d.ng_type_name}</span>
+                                                                {d.subpart_name && (
+                                                                    <span className="rounded-md bg-indigo-100 dark:bg-indigo-950/60 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                                                        Spesifik Part NG: {d.subpart_name}
+                                                                    </span>
+                                                                )}
+                                                                {d.specified_ng_part && (
+                                                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                                        ({d.specified_ng_part})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <span className="font-mono font-semibold text-rose-600 dark:text-rose-400">
+                                                                NG {d.ng_qty} · Repair {d.repair_ok_qty}
+                                                            </span>
+                                                        </div>
+                                                        {d.photos && d.photos.length > 0 && (
+                                                            <div className="flex flex-wrap gap-2 pt-1">
+                                                                {d.photos.map((ph) => (
+                                                                    <a
+                                                                        key={ph.id}
+                                                                        href={ph.view_url}
+                                                                        target="_blank"
+                                                                        rel="noreferrer"
+                                                                        title={ph.original_name}
+                                                                        className="block rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden hover:border-teal-500"
+                                                                    >
+                                                                        <img
+                                                                            src={ph.view_url}
+                                                                            alt={ph.original_name}
+                                                                            className="w-20 h-16 object-cover"
+                                                                        />
+                                                                    </a>
+                                                                ))}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 ))}
                                             </div>

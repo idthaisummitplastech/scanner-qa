@@ -13,6 +13,7 @@ import { computeJakartaShiftAndWorkingDate } from './shiftSchedule';
 
 export const MAX_INSPECTION_PHOTO_BYTES = 1_048_576; // 1 MB per photo
 export const MAX_INSPECTION_PHOTOS_PER_LINE = 3;
+export const MAX_INSPECTION_PHOTOS_PER_DEFECT = 3;
 
 export interface StagedPhotoMeta {
     staged_rel_path: string;
@@ -43,7 +44,11 @@ export interface ValidatedDefect {
     ng_type_name_snapshot: string;
     ng_qty: number;
     repair_ok_qty: number;
+    subpart_id: number | null;
+    subpart_name_snapshot: string;
     specified_ng_part: string;
+    keep_photo_ids: number[];
+    staged_photos: StagedPhotoMeta[];
 }
 
 export interface ValidatedLine {
@@ -80,6 +85,7 @@ export interface ValidatedInspectionPayload {
     working_area_name_snapshot: string;
     qgate_id: number | null;
     qgate_name_snapshot: string;
+    client_submitted_at: string | null;
     notes: string;
     lines: ValidatedLine[];
 }
@@ -252,11 +258,12 @@ export function canonicalInspectionHash(validated: ValidatedInspectionPayload): 
             total_instant_repair: line.total_instant_repair,
             remarks: line.remarks,
             defects: [...line.defects]
-                .sort((a, b) => a.ng_type_id - b.ng_type_id)
+                .sort((a, b) => a.ng_type_id - b.ng_type_id || (a.subpart_id || 0) - (b.subpart_id || 0))
                 .map((d) => ({
                     ng_type_id: d.ng_type_id,
                     ng_qty: d.ng_qty,
                     repair_ok_qty: d.repair_ok_qty,
+                    subpart_id: d.subpart_id,
                     specified_ng_part: d.specified_ng_part,
                 })),
         })),
@@ -292,6 +299,7 @@ export async function validateAndResolveInspectionPayload(
     options: {
         enforceAreaScope?: boolean;
         uploadedPhotoCountsByLine?: Map<number, number>;
+        uploadedPhotoCountsByDefect?: Map<string, number>;
         skipSmePhotoCheck?: boolean;
     } = {}
 ): Promise<ValidatedInspectionPayload> {
@@ -305,10 +313,24 @@ export async function validateAndResolveInspectionPayload(
     const hasExt = await hasSimplificationSchema(db);
     const useAutoSchedule = body.auto_schedule === true;
 
+    // Optional offline original capture timestamp (within 30 days past .. 10 minutes future)
+    let clientSubmittedAt: string | null = null;
+    let scheduleReferenceDate = new Date();
+    if (typeof body.client_submitted_at === 'string' && body.client_submitted_at.trim()) {
+        const parsedTs = new Date(body.client_submitted_at.trim());
+        const nowMs = Date.now();
+        const maxPastMs = 30 * 24 * 60 * 60 * 1000;
+        const maxFutureMs = 10 * 60 * 1000;
+        if (!Number.isNaN(parsedTs.getTime()) && parsedTs.getTime() >= nowMs - maxPastMs && parsedTs.getTime() <= nowMs + maxFutureMs) {
+            clientSubmittedAt = parsedTs.toISOString();
+            scheduleReferenceDate = parsedTs;
+        }
+    }
+
     let workingDate: string | null;
     let shiftId: number | null;
     if (useAutoSchedule) {
-        const sched = computeJakartaShiftAndWorkingDate();
+        const sched = computeJakartaShiftAndWorkingDate(scheduleReferenceDate);
         workingDate = sched.working_date;
         const autoShiftRes = await db.query(
             'SELECT id FROM inspection_shifts WHERE is_active AND upper(code) = $1 ORDER BY sort_order ASC, id ASC LIMIT 1',
@@ -503,8 +525,11 @@ export async function validateAndResolveInspectionPayload(
         if (Array.isArray(l.defects)) {
             for (const rawDef of l.defects.slice(0, MAX_DEFECTS_PER_LINE)) {
                 if (!rawDef || typeof rawDef !== 'object') continue;
-                const ngId = parseStrictPositiveInt((rawDef as Record<string, unknown>).ng_type_id);
+                const dObj = rawDef as Record<string, unknown>;
+                const ngId = parseStrictPositiveInt(dObj.ng_type_id);
+                const defSpId = parseStrictPositiveInt(dObj.subpart_id);
                 if (ngId) requestedNgTypeIds.add(ngId);
+                if (defSpId) requestedSubpartIds.add(defSpId);
             }
         }
     }
@@ -720,7 +745,7 @@ export async function validateAndResolveInspectionPayload(
         }
 
         const validatedDefects: ValidatedDefect[] = [];
-        const seenNgIds = new Set<number>();
+        const seenDefectKeys = new Set<string>();
         let sumNgQty = 0;
         let sumRepairQty = 0;
 
@@ -738,6 +763,33 @@ export async function validateAndResolveInspectionPayload(
             const d = rawDef as Record<string, unknown>;
             const ngTypeId = parseStrictPositiveInt(d.ng_type_id);
             const ngType = ngTypeId ? ngTypeMap.get(ngTypeId) : undefined;
+
+            const hasDefSpVal =
+                d.subpart_id !== undefined && d.subpart_id !== null && d.subpart_id !== '';
+            const defSubpartId = hasDefSpVal ? parseStrictPositiveInt(d.subpart_id) : null;
+            let defSubpartRow: { id: number; name: string; plant: string; is_active: boolean } | null = null;
+            if (hasExt && hasDefSpVal) {
+                if (!defSubpartId) {
+                    fieldErrors.push({
+                        field: 'subpart_id',
+                        lineIndex: i,
+                        defectIndex: dIdx,
+                        message: 'Spesifik Part NG tidak valid.',
+                    });
+                } else {
+                    defSubpartRow = subpartMap.get(defSubpartId) || null;
+                    if (!defSubpartRow || !defSubpartRow.is_active) {
+                        fieldErrors.push({
+                            field: 'subpart_id',
+                            lineIndex: i,
+                            defectIndex: dIdx,
+                            message: 'Spesifik Part NG tidak ditemukan atau sudah tidak aktif.',
+                        });
+                    }
+                }
+            }
+
+            const dedupKey = `${ngTypeId || 0}:${defSubpartRow?.id || 0}`;
             if (!ngTypeId || !ngType || !ngType.is_active) {
                 fieldErrors.push({
                     field: 'ng_type_id',
@@ -745,15 +797,17 @@ export async function validateAndResolveInspectionPayload(
                     defectIndex: dIdx,
                     message: 'Jenis NG wajib dipilih dan aktif.',
                 });
-            } else if (seenNgIds.has(ngTypeId)) {
+            } else if (seenDefectKeys.has(dedupKey)) {
                 fieldErrors.push({
                     field: 'ng_type_id',
                     lineIndex: i,
                     defectIndex: dIdx,
-                    message: `Jenis NG "${ngType.name}" tidak boleh duplikat pada part yang sama.`,
+                    message: defSubpartRow
+                        ? `Kombinasi Jenis NG "${ngType.name}" pada Spesifik Part NG "${defSubpartRow.name}" sudah ada di baris ini.`
+                        : `Jenis NG "${ngType.name}" tidak boleh duplikat pada part yang sama (atau pilih Spesifik Part NG yang berbeda).`,
                 });
             } else {
-                seenNgIds.add(ngTypeId);
+                seenDefectKeys.add(dedupKey);
             }
 
             const ngQty = parseStrictNonNegInt(d.ng_qty);
@@ -786,8 +840,31 @@ export async function validateAndResolveInspectionPayload(
                 });
             }
 
+            const defKeepPhotoIds = Array.isArray(d.keep_photo_ids)
+                ? [...new Set(d.keep_photo_ids.map(parseStrictPositiveInt).filter((n): n is number => n !== null))]
+                : [];
+            const defStagedPhotos: StagedPhotoMeta[] = Array.isArray(d.staged_photos)
+                ? d.staged_photos.filter(
+                      (s): s is StagedPhotoMeta =>
+                          Boolean(s && typeof s === 'object' && typeof (s as StagedPhotoMeta).staged_rel_path === 'string')
+                  )
+                : [];
+            const defUploadedCount = options.uploadedPhotoCountsByDefect?.get(`${i}:${dIdx}`) || 0;
+            const defTotalPhotoCount = defUploadedCount + defKeepPhotoIds.length + defStagedPhotos.length;
+            if (defTotalPhotoCount > MAX_INSPECTION_PHOTOS_PER_DEFECT) {
+                fieldErrors.push({
+                    field: 'photos',
+                    lineIndex: i,
+                    defectIndex: dIdx,
+                    message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_DEFECT} foto untuk setiap detail NG.`,
+                });
+            }
+
             if (ngQty !== null) sumNgQty += ngQty;
             if (repairOkQty !== null) sumRepairQty += repairOkQty;
+
+            const specifiedText =
+                cleanText(d.specified_ng_part, 200) || (defSubpartRow ? defSubpartRow.name : '');
 
             if (ngType && ngQty !== null && repairOkQty !== null) {
                 validatedDefects.push({
@@ -795,7 +872,11 @@ export async function validateAndResolveInspectionPayload(
                     ng_type_name_snapshot: ngType.name,
                     ng_qty: ngQty,
                     repair_ok_qty: repairOkQty,
-                    specified_ng_part: cleanText(d.specified_ng_part, 200),
+                    subpart_id: defSubpartRow ? defSubpartRow.id : null,
+                    subpart_name_snapshot: defSubpartRow ? defSubpartRow.name : '',
+                    specified_ng_part: specifiedText,
+                    keep_photo_ids: defKeepPhotoIds,
+                    staged_photos: defStagedPhotos,
                 });
             }
         }
@@ -872,6 +953,7 @@ export async function validateAndResolveInspectionPayload(
         working_area_name_snapshot: areaRow.name,
         qgate_id: qgateRow ? qgateRow.id : null,
         qgate_name_snapshot: qgateRow ? qgateRow.name : '',
+        client_submitted_at: clientSubmittedAt,
         notes,
         lines: validatedLines,
     };

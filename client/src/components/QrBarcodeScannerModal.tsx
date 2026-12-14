@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import { Camera, CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
+import { Barcode, Camera, CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
 
 interface QrBarcodeScannerModalProps {
     isOpen: boolean;
@@ -29,30 +29,59 @@ export const QrBarcodeScannerModal: React.FC<QrBarcodeScannerModalProps> = ({
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
     const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+    const hasNativeHoneywell =
+        typeof window !== 'undefined' &&
+        Boolean(
+            (window as unknown as { QGateHoneywell?: { isAvailable?: () => boolean } })
+                .QGateHoneywell?.isAvailable?.()
+        );
+    const [useCameraOnHoneywell, setUseCameraOnHoneywell] = useState(false);
     const [starting, setStarting] = useState(false);
     const [cameraError, setCameraError] = useState('');
 
     useEffect(() => {
-        if (!isOpen) return;
+        if (isOpen) {
+            setUseCameraOnHoneywell(false);
+        }
+    }, [isOpen]);
+
+    const shouldRunPhoneCamera = isOpen && (!hasNativeHoneywell || useCameraOnHoneywell);
+
+    useEffect(() => {
+        const forceReleaseModalTracks = () => {
+            try {
+                const root = document.getElementById(containerId);
+                if (!root) return;
+                root.querySelectorAll('video').forEach((video) => {
+                    const stream = video.srcObject as MediaStream | null;
+                    if (stream) {
+                        stream.getTracks().forEach((track) => {
+                            try {
+                                track.stop();
+                            } catch {
+                                /* ignore */
+                            }
+                        });
+                        video.srcObject = null;
+                    }
+                });
+            } catch {
+                /* ignore */
+            }
+        };
+
+        if (!shouldRunPhoneCamera) {
+            setStarting(false);
+            setCameraError('');
+            forceReleaseModalTracks();
+            return;
+        }
         let active = true;
         setStarting(true);
         setCameraError('');
 
         const start = async () => {
             try {
-                const cameras = await Html5Qrcode.getCameras();
-                if (!active) return;
-                if (!cameras || cameras.length === 0) {
-                    setCameraError(
-                        'Kamera tidak terdeteksi pada perangkat ini. Anda tetap bisa scan langsung memakai Honeywell / USB scanner di kolom pencarian.'
-                    );
-                    setStarting(false);
-                    return;
-                }
-                const backCam =
-                    cameras.find((c) => /back|rear|environment/i.test(c.label)) ||
-                    cameras[cameras.length - 1];
-
                 const qr = new Html5Qrcode(containerId, {
                     formatsToSupport: [
                         Html5QrcodeSupportedFormats.QR_CODE,
@@ -64,44 +93,77 @@ export const QrBarcodeScannerModal: React.FC<QrBarcodeScannerModalProps> = ({
                         Html5QrcodeSupportedFormats.DATA_MATRIX,
                         Html5QrcodeSupportedFormats.ITF,
                     ],
+                    experimentalFeatures: {
+                        useBarCodeDetectorIfSupported: true,
+                    },
                     verbose: false,
                 });
                 scannerRef.current = qr;
 
-                await qr.start(
-                    backCam.id,
-                    {
-                        fps: 10,
-                        qrbox: { width: 240, height: 180 },
-                    },
-                    (decodedText) => {
-                        const clean = decodedText.trim();
-                        if (!clean) return;
-                        const now = Date.now();
-                        if (
-                            lastScanRef.current.code === clean &&
-                            now - lastScanRef.current.at < 1500
-                        ) {
-                            return;
-                        }
-                        lastScanRef.current = { code: clean, at: now };
-                        void Promise.resolve(onScanRef.current(clean)).then(() => {
-                            if (!continuous && active) {
-                                onCloseRef.current();
-                            }
-                        });
-                    },
-                    () => {
-                        // Ignore per-frame decode misses
+                const scanConfig = {
+                    fps: 12,
+                    qrbox: { width: 250, height: 170 },
+                };
+
+                const onDecode = (decodedText: string) => {
+                    const clean = decodedText.trim();
+                    if (!clean) return;
+                    const now = Date.now();
+                    if (
+                        lastScanRef.current.code === clean &&
+                        now - lastScanRef.current.at < 1500
+                    ) {
+                        return;
                     }
-                );
-                if (active) setStarting(false);
+                    lastScanRef.current = { code: clean, at: now };
+                    void Promise.resolve(onScanRef.current(clean)).then(() => {
+                        if (!continuous && active) {
+                            onCloseRef.current();
+                        }
+                    });
+                };
+
+                // Prefer facingMode: 'environment' first (avoids picking Honeywell's non-video 2D imager device by ID)
+                try {
+                    await qr.start({ facingMode: 'environment' }, scanConfig, onDecode, () => {});
+                } catch {
+                    if (!active) return;
+                    const cameras = await Html5Qrcode.getCameras();
+                    if (!active) return;
+                    if (!cameras || cameras.length === 0) {
+                        setCameraError(
+                            'Kamera tidak terdeteksi atau izin kamera belum diberikan. Buka Pengaturan Android -> Aplikasi -> System-QGate -> Izin Kamera, atau langsung tembak laser Honeywell EDA52.'
+                        );
+                        setStarting(false);
+                        return;
+                    }
+                    const backCam =
+                        cameras.find((c) => /back|rear|environment/i.test(c.label)) ||
+                        cameras[cameras.length - 1];
+                    await qr.start(backCam.id, scanConfig, onDecode, () => {});
+                }
+                if (!active) {
+                    try {
+                        await qr.stop();
+                    } catch {
+                        /* ignore */
+                    }
+                    try {
+                        qr.clear();
+                    } catch {
+                        /* ignore */
+                    }
+                    forceReleaseModalTracks();
+                    return;
+                }
+                setStarting(false);
             } catch (err) {
+                forceReleaseModalTracks();
                 if (!active) return;
                 setCameraError(
                     err instanceof Error
-                        ? `Gagal membuka kamera: ${err.message}. Pastikan izin kamera aktif atau gunakan scanner Honeywell / USB.`
-                        : 'Gagal membuka kamera perangkat.'
+                        ? `Gagal membuka kamera: ${err.message}. Pastikan izin kamera aktif di Pengaturan Android atau gunakan tombol laser Honeywell EDA52.`
+                        : 'Gagal membuka kamera perangkat. Pastikan izin kamera aktif atau gunakan tombol laser Honeywell.'
                 );
                 setStarting(false);
             }
@@ -126,10 +188,35 @@ export const QrBarcodeScannerModal: React.FC<QrBarcodeScannerModalProps> = ({
                         } catch {
                             /* ignore */
                         }
+                        forceReleaseModalTracks();
                     });
+            } else {
+                forceReleaseModalTracks();
             }
         };
-    }, [isOpen, containerId, continuous]);
+    }, [shouldRunPhoneCamera, containerId, continuous]);
+
+    // Also accept Honeywell EDA52 native hardware 2D laser scan while modal is open
+    useEffect(() => {
+        if (!isOpen) return;
+        const onHardwareScan = (ev: Event) => {
+            const clean = (ev as CustomEvent<{ code?: string }>).detail?.code?.trim() || '';
+            if (!clean) return;
+            ev.preventDefault();
+            const now = Date.now();
+            if (lastScanRef.current.code === clean && now - lastScanRef.current.at < 1000) {
+                return;
+            }
+            lastScanRef.current = { code: clean, at: now };
+            void Promise.resolve(onScanRef.current(clean)).then(() => {
+                if (!continuous) {
+                    onCloseRef.current();
+                }
+            });
+        };
+        window.addEventListener('qgate:hardware-scan', onHardwareScan);
+        return () => window.removeEventListener('qgate:hardware-scan', onHardwareScan);
+    }, [isOpen, continuous]);
 
     if (!isOpen) return null;
 
@@ -167,20 +254,67 @@ export const QrBarcodeScannerModal: React.FC<QrBarcodeScannerModalProps> = ({
                 </div>
 
                 <div className="p-4 space-y-3">
-                    {cameraError ? (
+                    {hasNativeHoneywell && !useCameraOnHoneywell ? (
+                        <div className="rounded-xl border border-teal-500/40 bg-slate-900/95 p-5 text-center space-y-3">
+                            <div className="w-12 h-12 mx-auto rounded-2xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-400 animate-pulse">
+                                <Barcode className="w-6 h-6" />
+                            </div>
+                            <div className="space-y-1">
+                                <p className="text-xs font-bold text-white">
+                                    Mode Laser Honeywell EDA52 Aktif
+                                </p>
+                                <p className="text-[11px] text-slate-300 leading-relaxed">
+                                    Kamera HP dinonaktifkan agar sensor laser bawaan bebas digunakan tanpa bentrok hardware. Tekan tombol scan fisik di samping unit atau tombol di bawah.
+                                </p>
+                            </div>
+                            <div className="flex flex-col gap-2 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        (window as unknown as { QGateHoneywell?: { triggerScan?: () => void } })
+                                            .QGateHoneywell?.triggerScan?.();
+                                    }}
+                                    className="neu-btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white"
+                                >
+                                    <Barcode className="w-4 h-4" />
+                                    Tembak Laser Honeywell 2D
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setUseCameraOnHoneywell(true)}
+                                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-800 px-3 py-2 text-[11px] font-semibold text-slate-200 transition"
+                                >
+                                    <Camera className="w-3.5 h-3.5" />
+                                    Beralih ke Kamera HP (Nonaktifkan Laser)
+                                </button>
+                            </div>
+                        </div>
+                    ) : cameraError ? (
                         <div className="rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
                             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                             <span>{cameraError}</span>
                         </div>
                     ) : (
-                        <div className="relative rounded-xl overflow-hidden bg-black min-h-[250px] flex items-center justify-center">
-                            {starting && (
-                                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-slate-950/80 text-white text-xs">
-                                    <Loader2 className="w-5 h-5 animate-spin text-teal-400" />
-                                    <span>Menyalakan kamera...</span>
-                                </div>
+                        <div className="space-y-2">
+                            <div className="relative rounded-xl overflow-hidden bg-black min-h-[250px] flex items-center justify-center">
+                                {starting && (
+                                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-slate-950/80 text-white text-xs">
+                                        <Loader2 className="w-5 h-5 animate-spin text-teal-400" />
+                                        <span>Menyalakan kamera...</span>
+                                    </div>
+                                )}
+                                <div id={containerId} className="w-full" />
+                            </div>
+                            {hasNativeHoneywell && useCameraOnHoneywell && (
+                                <button
+                                    type="button"
+                                    onClick={() => setUseCameraOnHoneywell(false)}
+                                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-500/40 bg-teal-950/50 hover:bg-teal-950 px-3 py-2 text-[11px] font-semibold text-teal-200 transition"
+                                >
+                                    <Barcode className="w-3.5 h-3.5" />
+                                    Matikan Kamera &amp; Kembali ke Laser Honeywell
+                                </button>
                             )}
-                            <div id={containerId} className="w-full" />
                         </div>
                     )}
 

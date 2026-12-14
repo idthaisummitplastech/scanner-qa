@@ -1580,13 +1580,51 @@ export async function resolveWorkingAreaBarcodeForActor(
     db: Pick<PoolClient, 'query'> = pool
 ) {
     const rawBarcode = typeof query.barcode === 'string' ? query.barcode.trim().slice(0, 150) : '';
-    if (!rawBarcode) fail(400, 'Kode barcode area kerja wajib diisi.');
+    if (!rawBarcode) fail(400, 'Kode barcode QGate atau Area Kerja wajib diisi.');
     const plant = normalizePlacementPlantFilter(query.plant);
     const hasExt = await hasSimplificationSchema(db);
     const selectCols = hasExt
         ? 'id, code, name, area_type, plant, site_plant, source_check_areas, part_scope_mode'
         : 'id, code, name, area_type, plant, source_check_areas, part_scope_mode';
+    const allowedAreas = await getActorAllowedAreas(actor, {}, db);
 
+    // 1. Check QGate barcode FIRST: if matched, auto-resolve its linked Working Area
+    if (hasExt) {
+        const qgRes = await db.query(
+            `SELECT id, code, name, plant, working_area_id
+             FROM inspection_qgates
+             WHERE is_active AND (lower(code) = lower($1) OR lower(name) = lower($1))
+             ORDER BY ${plant && plant !== 'CUSTOMER' ? '(plant = $2) DESC,' : ''} id ASC
+             LIMIT 1`,
+            plant && plant !== 'CUSTOMER' ? [rawBarcode, plant] : [rawBarcode]
+        );
+        if (qgRes.rowCount) {
+            const qgate = qgRes.rows[0] as {
+                id: number;
+                code: string;
+                name: string;
+                plant: string;
+                working_area_id: number | null;
+            };
+            let linkedArea: Record<string, unknown> | null = null;
+            if (qgate.working_area_id) {
+                const aRes = await db.query(
+                    `SELECT ${selectCols} FROM inspection_working_areas WHERE id = $1 AND is_active LIMIT 1`,
+                    [qgate.working_area_id]
+                );
+                if (aRes.rowCount) {
+                    const candidate = aRes.rows[0];
+                    if (!allowedAreas.some((a: { id: number }) => a.id === candidate.id)) {
+                        fail(403, `Anda belum memiliki izin akses untuk Area Kerja "${candidate.name}" yang terhubung ke ${qgate.name}.`);
+                    }
+                    linkedArea = candidate;
+                }
+            }
+            return { kind: 'qgate' as const, qgate, area: linkedArea };
+        }
+    }
+
+    // 2. Otherwise check Area Kerja barcode
     const foundRes = await db.query(
         `SELECT ${selectCols}
          FROM inspection_working_areas
@@ -1596,14 +1634,24 @@ export async function resolveWorkingAreaBarcodeForActor(
         plant && hasExt ? [rawBarcode, plant] : [rawBarcode]
     );
     if (!foundRes.rowCount) {
-        fail(404, `Barcode area kerja "${rawBarcode}" tidak ditemukan di Data Master aktif.`);
+        fail(404, `Barcode "${rawBarcode}" tidak dikenali sebagai QGate maupun Area Kerja aktif di Data Master.`);
     }
     const area = foundRes.rows[0];
-    const allowedAreas = await getActorAllowedAreas(actor, {}, db);
     if (!allowedAreas.some((a: { id: number }) => a.id === area.id)) {
-        fail(403, `Anda tidak memiliki izin akses untuk area kerja "${area.name}".`);
+        fail(403, `Anda belum memiliki izin akses untuk Area Kerja "${area.name}".`);
     }
-    return { area };
+    const linkedQgates = hasExt
+        ? (
+              await db.query(
+                  `SELECT id, code, name, plant, working_area_id
+                   FROM inspection_qgates
+                   WHERE is_active AND working_area_id = $1
+                   ORDER BY sort_order ASC, id ASC`,
+                  [area.id]
+              )
+          ).rows
+        : [];
+    return { kind: 'area' as const, area, linked_qgates: linkedQgates };
 }
 
 function buildAreaFilterSql(
@@ -1759,4 +1807,315 @@ export async function resolveBarcodeForActor(
     const items = res.rows;
     const match_type = items.length === 0 ? 'none' : items.length === 1 ? 'exact' : 'multiple';
     return { barcode: rawBarcode, match_type, items };
+}
+
+/* ─── Validated Hard Delete & Bulk Delete for Data Master ─── */
+
+export interface BulkDeleteResult {
+    deleted_count: number;
+    blocked_count: number;
+    deleted_ids: number[];
+    blocked: Array<{ id: number; label: string; reason: string }>;
+}
+
+function parseIdList(rawIds: unknown): number[] {
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+        fail(400, 'Pilih minimal 1 data yang ingin dihapus.');
+    }
+    const list = rawIds as unknown[];
+    if (list.length > 200) {
+        fail(400, 'Maksimal 200 data dapat dihapus sekaligus dalam satu proses.');
+    }
+    const ids = [...new Set(list.map((v) => positiveId(v)))];
+    if (!ids.length) fail(400, 'Daftar ID yang dipilih tidak valid.');
+    return ids;
+}
+
+export async function deletePart(db: PoolClient, actorId: number, idValue: unknown) {
+    const id = positiveId(idValue);
+    const cur = await db.query('SELECT id, part_number, check_area_code, plant FROM part_variants WHERE id = $1', [id]);
+    if (!cur.rowCount) fail(404, 'Data part tidak ditemukan atau sudah dihapus sebelumnya.');
+    const row = cur.rows[0];
+    const used = await db.query('SELECT COUNT(*)::int AS cnt FROM inspection_lines WHERE part_variant_id = $1', [id]);
+    const usedCnt = Number(used.rows[0]?.cnt || 0);
+    if (usedCnt > 0) {
+        fail(
+            409,
+            `Part "${row.part_number}" tidak bisa dihapus karena sudah dipakai pada ${usedCnt} catatan riwayat inspeksi. Silakan ubah statusnya menjadi Nonaktif agar tidak muncul di form input.`
+        );
+    }
+    await db.query('DELETE FROM part_variants WHERE id = $1', [id]);
+    await audit(db, actorId, 'master.part.delete', 'part_variant', id, row, null, row.plant || 'KIIC');
+    return { id, part_number: row.part_number };
+}
+
+export async function bulkDeleteParts(db: PoolClient, actorId: number, rawIds: unknown): Promise<BulkDeleteResult> {
+    const ids = parseIdList(rawIds);
+    const rows = (
+        await db.query('SELECT id, part_number, check_area_code, plant FROM part_variants WHERE id = ANY($1::int[])', [ids])
+    ).rows as Array<{ id: number; part_number: string; check_area_code: string; plant: string }>;
+    const usedMap = new Map<number, number>(
+        (
+            await db.query(
+                'SELECT part_variant_id, COUNT(*)::int AS cnt FROM inspection_lines WHERE part_variant_id = ANY($1::int[]) GROUP BY part_variant_id',
+                [ids]
+            )
+        ).rows.map((r: { part_variant_id: number; cnt: number }) => [r.part_variant_id, Number(r.cnt)])
+    );
+    const deleted_ids: number[] = [];
+    const blocked: Array<{ id: number; label: string; reason: string }> = [];
+    for (const row of rows) {
+        const cnt = usedMap.get(row.id) || 0;
+        if (cnt > 0) {
+            blocked.push({
+                id: row.id,
+                label: `${row.part_number} (${row.check_area_code})`,
+                reason: `Sudah dipakai di ${cnt} catatan riwayat inspeksi — ubah ke Nonaktif bila tidak dipakai lagi.`,
+            });
+        } else {
+            deleted_ids.push(row.id);
+        }
+    }
+    if (deleted_ids.length) {
+        await db.query('DELETE FROM part_variants WHERE id = ANY($1::int[])', [deleted_ids]);
+        await audit(db, actorId, 'master.part.bulk_delete', 'part_variant', deleted_ids.join(','), { ids: deleted_ids }, null);
+    }
+    return { deleted_count: deleted_ids.length, blocked_count: blocked.length, deleted_ids, blocked };
+}
+
+export async function deleteSubpart(db: PoolClient, actorId: number, idValue: unknown) {
+    const id = positiveId(idValue);
+    const cur = await db.query('SELECT id, code, name, plant FROM subparts WHERE id = $1', [id]);
+    if (!cur.rowCount) fail(404, 'Data Spesifik Part NG tidak ditemukan atau sudah dihapus.');
+    const row = cur.rows[0];
+    const hasDefSp = (
+        await db.query(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'inspection_line_defects' AND column_name = 'subpart_id'"
+        )
+    ).rowCount;
+    const lineCnt = Number((await db.query('SELECT COUNT(*)::int AS cnt FROM inspection_lines WHERE subpart_id = $1', [id])).rows[0]?.cnt || 0);
+    const defCnt = hasDefSp
+        ? Number((await db.query('SELECT COUNT(*)::int AS cnt FROM inspection_line_defects WHERE subpart_id = $1', [id])).rows[0]?.cnt || 0)
+        : 0;
+    const totalUsed = lineCnt + defCnt;
+    if (totalUsed > 0) {
+        fail(
+            409,
+            `Spesifik Part NG "${row.name}" tidak bisa dihapus karena sudah tercatat pada ${totalUsed} data inspeksi. Ubah statusnya menjadi Nonaktif jika sudah tidak dipakai.`
+        );
+    }
+    await db.query('DELETE FROM subparts WHERE id = $1', [id]);
+    await audit(db, actorId, 'master.subpart.delete', 'subpart', id, row, null, row.plant || 'KIIC');
+    return { id, name: row.name };
+}
+
+export async function bulkDeleteSubparts(db: PoolClient, actorId: number, rawIds: unknown): Promise<BulkDeleteResult> {
+    const ids = parseIdList(rawIds);
+    const rows = (
+        await db.query('SELECT id, code, name, plant FROM subparts WHERE id = ANY($1::int[])', [ids])
+    ).rows as Array<{ id: number; code: string; name: string; plant: string }>;
+    const hasDefSp = (
+        await db.query(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'inspection_line_defects' AND column_name = 'subpart_id'"
+        )
+    ).rowCount;
+    const lineUsed = new Map<number, number>(
+        (
+            await db.query('SELECT subpart_id, COUNT(*)::int AS cnt FROM inspection_lines WHERE subpart_id = ANY($1::int[]) GROUP BY subpart_id', [ids])
+        ).rows.map((r: { subpart_id: number; cnt: number }) => [r.subpart_id, Number(r.cnt)])
+    );
+    const defUsed = hasDefSp
+        ? new Map<number, number>(
+              (
+                  await db.query('SELECT subpart_id, COUNT(*)::int AS cnt FROM inspection_line_defects WHERE subpart_id = ANY($1::int[]) GROUP BY subpart_id', [ids])
+              ).rows.map((r: { subpart_id: number; cnt: number }) => [r.subpart_id, Number(r.cnt)])
+          )
+        : new Map<number, number>();
+    const deleted_ids: number[] = [];
+    const blocked: Array<{ id: number; label: string; reason: string }> = [];
+    for (const row of rows) {
+        const cnt = (lineUsed.get(row.id) || 0) + (defUsed.get(row.id) || 0);
+        if (cnt > 0) {
+            blocked.push({
+                id: row.id,
+                label: `${row.name} (${row.code})`,
+                reason: `Sudah tercatat pada ${cnt} data inspeksi — ubah ke Nonaktif saja.`,
+            });
+        } else {
+            deleted_ids.push(row.id);
+        }
+    }
+    if (deleted_ids.length) {
+        await db.query('DELETE FROM subparts WHERE id = ANY($1::int[])', [deleted_ids]);
+        await audit(db, actorId, 'master.subpart.bulk_delete', 'subpart', deleted_ids.join(','), { ids: deleted_ids }, null);
+    }
+    return { deleted_count: deleted_ids.length, blocked_count: blocked.length, deleted_ids, blocked };
+}
+
+export async function deleteNgType(db: PoolClient, actorId: number, idValue: unknown) {
+    const id = positiveId(idValue);
+    const cur = await db.query('SELECT id, code, name, plant FROM ng_types WHERE id = $1', [id]);
+    if (!cur.rowCount) fail(404, 'Jenis NG tidak ditemukan atau sudah dihapus.');
+    const row = cur.rows[0];
+    const usedCnt = Number(
+        (await db.query('SELECT COUNT(*)::int AS cnt FROM inspection_line_defects WHERE ng_type_id = $1', [id])).rows[0]?.cnt || 0
+    );
+    if (usedCnt > 0) {
+        fail(
+            409,
+            `Jenis NG "${row.name}" tidak bisa dihapus karena sudah dipakai pada ${usedCnt} rincian NG di riwayat inspeksi. Silakan nonaktifkan saja agar tidak muncul di daftar pilihan.`
+        );
+    }
+    await db.query('DELETE FROM ng_types WHERE id = $1', [id]);
+    await audit(db, actorId, 'master.ng_type.delete', 'ng_type', id, row, null);
+    return { id, name: row.name };
+}
+
+export async function bulkDeleteNgTypes(db: PoolClient, actorId: number, rawIds: unknown): Promise<BulkDeleteResult> {
+    const ids = parseIdList(rawIds);
+    const rows = (
+        await db.query('SELECT id, code, name FROM ng_types WHERE id = ANY($1::int[])', [ids])
+    ).rows as Array<{ id: number; code: string; name: string }>;
+    const usedMap = new Map<number, number>(
+        (
+            await db.query(
+                'SELECT ng_type_id, COUNT(*)::int AS cnt FROM inspection_line_defects WHERE ng_type_id = ANY($1::int[]) GROUP BY ng_type_id',
+                [ids]
+            )
+        ).rows.map((r: { ng_type_id: number; cnt: number }) => [r.ng_type_id, Number(r.cnt)])
+    );
+    const deleted_ids: number[] = [];
+    const blocked: Array<{ id: number; label: string; reason: string }> = [];
+    for (const row of rows) {
+        const cnt = usedMap.get(row.id) || 0;
+        if (cnt > 0) {
+            blocked.push({
+                id: row.id,
+                label: `${row.name} (${row.code})`,
+                reason: `Sudah dipakai pada ${cnt} data temuan NG — ubah ke Nonaktif saja.`,
+            });
+        } else {
+            deleted_ids.push(row.id);
+        }
+    }
+    if (deleted_ids.length) {
+        await db.query('DELETE FROM ng_types WHERE id = ANY($1::int[])', [deleted_ids]);
+        await audit(db, actorId, 'master.ng_type.bulk_delete', 'ng_type', deleted_ids.join(','), { ids: deleted_ids }, null);
+    }
+    return { deleted_count: deleted_ids.length, blocked_count: blocked.length, deleted_ids, blocked };
+}
+
+export async function deleteWorkingArea(db: PoolClient, actorId: number, idValue: unknown) {
+    const id = positiveId(idValue);
+    const cur = await db.query('SELECT id, code, name, site_plant FROM inspection_working_areas WHERE id = $1', [id]);
+    if (!cur.rowCount) fail(404, 'Area Kerja tidak ditemukan atau sudah dihapus.');
+    const row = cur.rows[0];
+    const batchCnt = Number(
+        (await db.query('SELECT COUNT(*)::int AS cnt FROM inspection_batches WHERE working_area_id = $1', [id])).rows[0]?.cnt || 0
+    );
+    if (batchCnt > 0) {
+        fail(
+            409,
+            `Area Kerja "${row.name}" tidak bisa dihapus karena sudah memiliki ${batchCnt} riwayat inspeksi. Silakan nonaktifkan saja agar riwayat tetap aman.`
+        );
+    }
+    const qgCnt = Number(
+        (await db.query('SELECT COUNT(*)::int AS cnt FROM inspection_qgates WHERE working_area_id = $1', [id])).rows[0]?.cnt || 0
+    );
+    if (qgCnt > 0) {
+        fail(
+            409,
+            `Area Kerja "${row.name}" masih terhubung dengan ${qgCnt} QGate. Pindahkan atau hapus QGate terkait terlebih dahulu sebelum menghapus Area Kerja ini.`
+        );
+    }
+    await db.query('DELETE FROM role_area_scopes WHERE working_area_id = $1', [id]);
+    await db.query('DELETE FROM inspection_working_areas WHERE id = $1', [id]);
+    await audit(db, actorId, 'master.area.delete', 'working_area', id, row, null, row.site_plant || 'KIIC');
+    return { id, name: row.name };
+}
+
+export async function bulkDeleteWorkingAreas(db: PoolClient, actorId: number, rawIds: unknown): Promise<BulkDeleteResult> {
+    const ids = parseIdList(rawIds);
+    const rows = (
+        await db.query('SELECT id, code, name, site_plant FROM inspection_working_areas WHERE id = ANY($1::int[])', [ids])
+    ).rows as Array<{ id: number; code: string; name: string; site_plant: string }>;
+    const batchUsed = new Map<number, number>(
+        (
+            await db.query('SELECT working_area_id, COUNT(*)::int AS cnt FROM inspection_batches WHERE working_area_id = ANY($1::int[]) GROUP BY working_area_id', [ids])
+        ).rows.map((r: { working_area_id: number; cnt: number }) => [r.working_area_id, Number(r.cnt)])
+    );
+    const qgUsed = new Map<number, number>(
+        (
+            await db.query('SELECT working_area_id, COUNT(*)::int AS cnt FROM inspection_qgates WHERE working_area_id = ANY($1::int[]) GROUP BY working_area_id', [ids])
+        ).rows.map((r: { working_area_id: number; cnt: number }) => [r.working_area_id, Number(r.cnt)])
+    );
+    const deleted_ids: number[] = [];
+    const blocked: Array<{ id: number; label: string; reason: string }> = [];
+    for (const row of rows) {
+        const bCnt = batchUsed.get(row.id) || 0;
+        const qCnt = qgUsed.get(row.id) || 0;
+        if (bCnt > 0) {
+            blocked.push({ id: row.id, label: `${row.name} (${row.code})`, reason: `Memiliki ${bCnt} riwayat inspeksi.` });
+        } else if (qCnt > 0) {
+            blocked.push({ id: row.id, label: `${row.name} (${row.code})`, reason: `Masih terhubung ke ${qCnt} QGate.` });
+        } else {
+            deleted_ids.push(row.id);
+        }
+    }
+    if (deleted_ids.length) {
+        await db.query('DELETE FROM role_area_scopes WHERE working_area_id = ANY($1::int[])', [deleted_ids]);
+        await db.query('DELETE FROM inspection_working_areas WHERE id = ANY($1::int[])', [deleted_ids]);
+        await audit(db, actorId, 'master.area.bulk_delete', 'working_area', deleted_ids.join(','), { ids: deleted_ids }, null);
+    }
+    return { deleted_count: deleted_ids.length, blocked_count: blocked.length, deleted_ids, blocked };
+}
+
+export async function deleteQGate(db: PoolClient, actorId: number, idValue: unknown) {
+    const id = positiveId(idValue);
+    const cur = await db.query('SELECT id, code, name, plant FROM inspection_qgates WHERE id = $1', [id]);
+    if (!cur.rowCount) fail(404, 'QGate tidak ditemukan atau sudah dihapus.');
+    const row = cur.rows[0];
+    const usedCnt = Number(
+        (await db.query('SELECT COUNT(*)::int AS cnt FROM inspection_batches WHERE qgate_id = $1', [id])).rows[0]?.cnt || 0
+    );
+    if (usedCnt > 0) {
+        fail(
+            409,
+            `QGate "${row.name}" tidak bisa dihapus karena sudah digunakan pada ${usedCnt} riwayat inspeksi. Silakan nonaktifkan saja agar tidak muncul di form input.`
+        );
+    }
+    await db.query('DELETE FROM inspection_qgates WHERE id = $1', [id]);
+    await audit(db, actorId, 'master.qgate.delete', 'qgate', id, row, null, row.plant || 'KIIC');
+    return { id, name: row.name };
+}
+
+export async function bulkDeleteQGates(db: PoolClient, actorId: number, rawIds: unknown): Promise<BulkDeleteResult> {
+    const ids = parseIdList(rawIds);
+    const rows = (
+        await db.query('SELECT id, code, name, plant FROM inspection_qgates WHERE id = ANY($1::int[])', [ids])
+    ).rows as Array<{ id: number; code: string; name: string; plant: string }>;
+    const usedMap = new Map<number, number>(
+        (
+            await db.query('SELECT qgate_id, COUNT(*)::int AS cnt FROM inspection_batches WHERE qgate_id = ANY($1::int[]) GROUP BY qgate_id', [ids])
+        ).rows.map((r: { qgate_id: number; cnt: number }) => [r.qgate_id, Number(r.cnt)])
+    );
+    const deleted_ids: number[] = [];
+    const blocked: Array<{ id: number; label: string; reason: string }> = [];
+    for (const row of rows) {
+        const cnt = usedMap.get(row.id) || 0;
+        if (cnt > 0) {
+            blocked.push({
+                id: row.id,
+                label: `${row.name} (${row.code})`,
+                reason: `Sudah digunakan pada ${cnt} riwayat inspeksi.`,
+            });
+        } else {
+            deleted_ids.push(row.id);
+        }
+    }
+    if (deleted_ids.length) {
+        await db.query('DELETE FROM inspection_qgates WHERE id = ANY($1::int[])', [deleted_ids]);
+        await audit(db, actorId, 'master.qgate.bulk_delete', 'qgate', deleted_ids.join(','), { ids: deleted_ids }, null);
+    }
+    return { deleted_count: deleted_ids.length, blocked_count: blocked.length, deleted_ids, blocked };
 }

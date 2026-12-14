@@ -210,36 +210,40 @@ html:not(.dark) body {
   color: #0f172a !important;
 }
 
-/* Navbar & Header */
-html:not(.dark) header {
-  background-color: rgba(255, 255, 255, 0.96) !important;
-  border-bottom-color: #e2e8f0 !important;
-  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05) !important;
+/* Top Navbar ONLY — Frosted Porcelain Glass in Light Mode (never leaks to page <header> tags) */
+html:not(.dark) header.glass-navbar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(248, 250, 252, 0.8)) !important;
+  backdrop-filter: blur(20px) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(165%) !important;
+  border-bottom-color: rgba(203, 213, 225, 0.75) !important;
+  box-shadow: 0 4px 20px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
 }
 
-/* Sidebar */
-html:not(.dark) aside {
-  background-color: #ffffff !important;
-  border-right-color: #e2e8f0 !important;
+/* App Sidebar ONLY — Frosted Two-Level Glass in Light Mode (never leaks to page <aside> columns) */
+html:not(.dark) aside.app-sidenav {
+  background-color: transparent !important;
+  border-right-color: rgba(203, 213, 225, 0.7) !important;
 }
 
-html:not(.dark) aside nav a:not(.bg-teal-600):not([aria-current="page"]) {
+html:not(.dark) aside.app-sidenav nav a:not(.bg-teal-600):not([aria-current="page"]) {
   color: #334155 !important;
 }
 
-html:not(.dark) aside nav a:not(.bg-teal-600):not([aria-current="page"]):hover {
-  background-color: #f1f5f9 !important;
+html:not(.dark) aside.app-sidenav nav a:not(.bg-teal-600):not([aria-current="page"]):hover {
+  background-color: rgba(241, 245, 249, 0.85) !important;
   color: #0f172a !important;
 }
 
-html:not(.dark) aside nav a[aria-current="page"] {
-  background-color: #f0fdfa !important;
+html:not(.dark) aside.app-sidenav nav a[aria-current="page"] {
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.14), rgba(13, 148, 136, 0.08)) !important;
   color: #0f766e !important;
 }
 
-/* Main content & base backgrounds */
+/* Main content & base backgrounds — subtle cool architectural surface for glass refraction */
 html:not(.dark) main {
-  background-color: #f8fafc !important;
+  background: radial-gradient(circle at 12% 0%, rgba(20, 184, 166, 0.06), transparent 42%),
+              radial-gradient(circle at 92% 18%, rgba(14, 165, 233, 0.05), transparent 38%),
+              #eef2f6 !important;
 }
 
 html:not(.dark) .bg-\[\#090d16\],
@@ -504,7 +508,8 @@ input:focus::-moz-placeholder {
 
 /* Modals */
 html:not(.dark) .fixed.inset-0.bg-black\/70,
-html:not(.dark) .fixed.inset-0.bg-black\/80 {
+html:not(.dark) .fixed.inset-0.bg-black\/80,
+html:not(.dark) .fixed.inset-0.bg-slate-950\/70 {
   background-color: rgba(15, 23, 42, 0.45) !important;
   backdrop-filter: blur(4px);
 }
@@ -624,6 +629,291 @@ html:not(.dark) .barcode-badge-ink,
 }
 
 /* ============================================================
+   PRECISION GLASSMORPHISM & TACTILE NEUMORPHISM SYSTEM
+   High-contrast WCAG AA in both Dark (Obsidian) & Light (Porcelain)
+   ============================================================ */
+html.dark main {
+  background: radial-gradient(circle at 10% 0%, rgba(20, 184, 166, 0.09), transparent 38%),
+              radial-gradient(circle at 92% 14%, rgba(14, 116, 144, 0.08), transparent 36%),
+              #090d16;
+}
+
+/* Frosted Glass Chrome: Navbar, Two-Level Sidenav, Floating APK Bottom Dock, Modals */
+.glass-navbar {
+  background: linear-gradient(180deg, rgba(13, 19, 33, 0.82), rgba(11, 17, 30, 0.74));
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  box-shadow: 0 8px 28px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.glass-rail {
+  background: linear-gradient(180deg, rgba(12, 18, 32, 0.88), rgba(9, 14, 26, 0.84));
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border-right: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04);
+}
+html:not(.dark) .glass-rail {
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.86), rgba(241, 245, 249, 0.82)) !important;
+  border-right: 1px solid rgba(203, 213, 225, 0.8) !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.85) !important;
+}
+
+.glass-subpanel {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.76), rgba(11, 18, 34, 0.8));
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border-right: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: 12px 0 32px -18px rgba(0, 0, 0, 0.5), inset 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+html:not(.dark) .glass-subpanel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(248, 250, 252, 0.78)) !important;
+  border-right: 1px solid rgba(203, 213, 225, 0.8) !important;
+  box-shadow: 10px 0 28px -16px rgba(15, 23, 42, 0.12), inset 1px 0 0 rgba(255, 255, 255, 0.9) !important;
+}
+
+.glass-bottom-dock {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.84), rgba(10, 16, 30, 0.9));
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+html:not(.dark) .glass-bottom-dock {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(241, 245, 249, 0.84)) !important;
+  border: 1px solid rgba(203, 213, 225, 0.9) !important;
+  box-shadow: 0 12px 30px -8px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+
+.glass-modal {
+  background: linear-gradient(160deg, rgba(17, 25, 44, 0.92), rgba(11, 17, 32, 0.94));
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html:not(.dark) .glass-modal {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.94), rgba(248, 250, 252, 0.92)) !important;
+  border: 1px solid rgba(203, 213, 225, 0.95) !important;
+  box-shadow: 0 24px 55px -16px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 1) !important;
+}
+
+/* Tactile Animated Neumorphism Buttons & Controls */
+.neu-btn {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, #162238, #0f172a);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 4px 4px 10px rgba(2, 6, 23, 0.65), -3px -3px 8px rgba(51, 65, 85, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, border-color 180ms ease, background 180ms ease;
+}
+.neu-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(20, 184, 166, 0.45);
+  box-shadow: 6px 6px 14px rgba(2, 6, 23, 0.75), -4px -4px 10px rgba(51, 65, 85, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.neu-btn:active:not(:disabled) {
+  transform: scale(0.97) translateY(0);
+  box-shadow: inset 3px 3px 7px rgba(2, 6, 23, 0.75), inset -2px -2px 6px rgba(51, 65, 85, 0.25);
+}
+html:not(.dark) .neu-btn {
+  background: linear-gradient(145deg, #ffffff, #e9eff5) !important;
+  border: 1px solid rgba(203, 213, 225, 0.85) !important;
+  box-shadow: 4px 4px 10px rgba(15, 23, 42, 0.1), -3px -3px 8px rgba(255, 255, 255, 0.95), inset 0 1px 0 rgba(255, 255, 255, 1) !important;
+}
+html:not(.dark) .neu-btn:hover:not(:disabled) {
+  border-color: rgba(13, 148, 136, 0.45) !important;
+  box-shadow: 5px 5px 14px rgba(15, 23, 42, 0.13), -4px -4px 10px rgba(255, 255, 255, 1) !important;
+}
+html:not(.dark) .neu-btn:active:not(:disabled) {
+  box-shadow: inset 3px 3px 7px rgba(15, 23, 42, 0.12), inset -2px -2px 6px rgba(255, 255, 255, 0.9) !important;
+}
+
+.neu-btn-primary {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, #0f766e, #115e59);
+  color: #ffffff;
+  border: 1px solid rgba(45, 212, 191, 0.45);
+  box-shadow: 4px 6px 16px -4px rgba(15, 118, 110, 0.58), -2px -2px 8px rgba(45, 212, 191, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, filter 180ms ease;
+}
+.neu-btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.24) 50%, transparent 70%);
+  transform: translateX(-130%);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.neu-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow: 6px 8px 20px -4px rgba(15, 118, 110, 0.68), -2px -2px 10px rgba(45, 212, 191, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+.neu-btn-primary:hover:not(:disabled)::after {
+  transform: translateX(130%);
+}
+.neu-btn-primary:active:not(:disabled) {
+  transform: scale(0.965) translateY(0);
+  box-shadow: inset 3px 3px 8px rgba(4, 47, 46, 0.65), inset -2px -2px 6px rgba(94, 234, 212, 0.22);
+}
+html:not(.dark) .neu-btn-primary {
+  background: linear-gradient(145deg, #0f766e, #115e59) !important;
+  color: #ffffff !important;
+  box-shadow: 4px 6px 14px -4px rgba(15, 118, 110, 0.48), -2px -2px 8px rgba(255, 255, 255, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.26) !important;
+}
+html:not(.dark) .neu-btn-primary *,
+.neu-btn-primary * {
+  color: #ffffff !important;
+}
+
+.neu-pill {
+  background: linear-gradient(145deg, #162238, #0f172a);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 2px 2px 6px rgba(2, 6, 23, 0.55), -2px -2px 5px rgba(51, 65, 85, 0.2);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease, border-color 150ms ease;
+}
+.neu-pill:hover:not(:disabled) {
+  border-color: rgba(20, 184, 166, 0.4);
+  transform: translateY(-0.5px);
+}
+.neu-pill:active:not(:disabled) {
+  transform: scale(0.96);
+  box-shadow: inset 2px 2px 5px rgba(2, 6, 23, 0.65), inset -1px -1px 4px rgba(51, 65, 85, 0.22);
+}
+html:not(.dark) .neu-pill {
+  background: linear-gradient(145deg, #ffffff, #edf2f7) !important;
+  border: 1px solid rgba(203, 213, 225, 0.85) !important;
+  box-shadow: 2px 3px 6px rgba(15, 23, 42, 0.08), -2px -2px 6px rgba(255, 255, 255, 0.95) !important;
+}
+html:not(.dark) .neu-pill:active:not(:disabled) {
+  box-shadow: inset 2px 2px 5px rgba(15, 23, 42, 0.1), inset -1px -1px 4px rgba(255, 255, 255, 0.9) !important;
+}
+
+.neu-icon-badge {
+  background: linear-gradient(145deg, #182640, #0f172a);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 3px 3px 8px rgba(2, 6, 23, 0.6), -2px -2px 6px rgba(51, 65, 85, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html:not(.dark) .neu-icon-badge {
+  background: linear-gradient(145deg, #ffffff, #e8eef5) !important;
+  border: 1px solid rgba(203, 213, 225, 0.85) !important;
+  box-shadow: 3px 4px 8px rgba(15, 23, 42, 0.09), -2px -2px 6px rgba(255, 255, 255, 0.98) !important;
+}
+
+.neu-rail-btn {
+  background: transparent;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease, box-shadow 180ms ease, color 180ms ease;
+}
+.neu-rail-btn:hover {
+  background: rgba(148, 163, 184, 0.12);
+  transform: translateY(-1px);
+}
+.neu-rail-btn:active {
+  transform: scale(0.93);
+}
+.neu-rail-btn-active {
+  background: linear-gradient(145deg, #0f766e, #115e59) !important;
+  color: #ffffff !important;
+  box-shadow: 4px 6px 14px -3px rgba(15, 118, 110, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.26) !important;
+}
+html:not(.dark) .neu-rail-btn-active *,
+.neu-rail-btn-active * {
+  color: #ffffff !important;
+}
+
+/* Smooth staggered entrance for Two-Level Sidenav & Modals */
+@keyframes sidenav-item-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-sidenav-item {
+  animation: sidenav-item-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-panel-enter {
+  animation: panel-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ============================================================
+   SHIMMER SKELETON LOADING SYSTEM (GPU-composited, Light & Dark)
+   ============================================================ */
+@keyframes skeleton-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(30, 41, 59, 0.72);
+}
+
+.skeleton-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(148, 163, 184, 0.16) 45%,
+    rgba(45, 212, 191, 0.1) 55%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: skeleton-sweep 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+html:not(.dark) .skeleton-shimmer {
+  background-color: #e2e8f0 !important;
+}
+
+html:not(.dark) .skeleton-shimmer::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.75) 50%,
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sidenav-item,
+  .animate-panel-enter,
+  .animate-tab-pop,
+  .neu-btn-primary::after,
+  .skeleton-shimmer::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ============================================================
    A4 DIRECT PRINT STYLESHEET (Cetak Barcode & QR Code)
    ============================================================ */
 @page {
@@ -641,9 +931,9 @@ html:not(.dark) .barcode-badge-ink,
     padding: 0 !important;
   }
 
-  header,
-  aside,
-  nav,
+  header.glass-navbar,
+  aside.app-sidenav,
+  .app-bottom-nav,
   .no-print {
     display: none !important;
   }

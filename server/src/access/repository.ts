@@ -50,6 +50,7 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
             perms.includes('master.manage') ||
             perms.includes('inspection.approve') ||
             perms.includes('inspection.view_all') ||
+            perms.includes('inspection_dashboard.view') ||
             perms.includes('dashboard.view'));
     const userPlant = typeof user.plant === 'string' && user.plant.trim() ? user.plant.trim().toUpperCase() : 'KIIC';
     const rawMenus = Array.isArray(user.menus) ? user.menus : [];

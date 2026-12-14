@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { App as CapApp } from '@capacitor/app';
+import { MotionConfig } from 'motion/react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { PlantProvider, usePlant } from './context/PlantContext';
 import { StationProvider } from './context/StationContext';
@@ -8,7 +9,11 @@ import { ThemeProvider } from './context/ThemeContext';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { PresenceHeartbeat } from './components/PresenceHeartbeat';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { AppShellSkeleton } from './components/Skeleton';
+import { CommandPalette } from './components/CommandPalette';
+import { AnimatedRouteStage, SmoothScrollProvider } from './components/MotionPrimitives';
 import { isNativeAndroid } from './utils/api';
 
 import { PublicScanner } from './pages/PublicScanner';
@@ -26,6 +31,11 @@ import { InspectionForm } from './pages/InspectionForm';
 import { InspectionHistory } from './pages/InspectionHistory';
 import { ExcelImportPage } from './pages/ExcelImportPage';
 import { InspectionDashboard } from './pages/InspectionDashboard';
+import { TroubleRegistrationPage } from './pages/TroubleRegistrationPage';
+import { ActiveUsersPage } from './pages/ActiveUsersPage';
+import { ApiStudioPage } from './pages/ApiStudioPage';
+import { ServerConfigPage } from './pages/ServerConfigPage';
+import { SopPortalPage } from './pages/SopPortalPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { AccessDenied } from './pages/AccessDenied';
 import { DownloadApp } from './pages/DownloadApp';
@@ -79,13 +89,10 @@ const ProtectedLayout: React.FC<{
   onCloseMobileMenu: () => void;
 }> = ({ children, menuKey, mobileMenuOpen, onOpenMobileMenu, onCloseMobileMenu }) => {
   const { user, isAuthenticated, isLoading, refreshUser, logout } = useAuth();
+  const routeLocation = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh] bg-slate-50 dark:bg-[#090d16]">
-        <div className="w-7 h-7 rounded-full border-2 border-teal-500 border-t-transparent animate-spin" />
-      </div>
-    );
+    return <AppShellSkeleton />;
   }
 
   if (!isAuthenticated) {
@@ -115,8 +122,10 @@ const ProtectedLayout: React.FC<{
   return (
     <div className="flex flex-1 min-h-[calc(100vh-3.5rem)]">
       <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={onCloseMobileMenu} />
-      <main className="min-w-0 flex-1 bg-slate-100 dark:bg-[#090d16] pb-20 md:pb-6 transition-colors duration-200">
-        {children}
+      <main className="min-w-0 flex-1 bg-slate-100 dark:bg-[#090d16] pb-28 md:pb-8 transition-colors duration-200">
+        <AnimatedRouteStage routeKey={routeLocation.pathname}>
+          {children}
+        </AnimatedRouteStage>
       </main>
       <MobileBottomNav onOpenMenu={onOpenMobileMenu} />
     </div>
@@ -149,16 +158,29 @@ const PlantScopedRoute: React.FC<{
 
 const AppShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [serverSwitchedNotice, setServerSwitchedNotice] = useState<string | null>(null);
   const location = useLocation();
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated } = useAuth();
 
   // Close mobile drawer on route change
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
+  // Show sleek frosted notice whenever APK auto-switches server endpoint
+  useEffect(() => {
+    const onSwitched = (ev: Event) => {
+      const origin = (ev as CustomEvent<{ origin?: string }>).detail?.origin;
+      if (origin) {
+        setServerSwitchedNotice(`Server APK terhubung otomatis ke ${origin}`);
+        window.setTimeout(() => setServerSwitchedNotice(null), 5000);
+      }
+    };
+    window.addEventListener('qgate:server-switched', onSwitched);
+    return () => window.removeEventListener('qgate:server-switched', onSwitched);
+  }, []);
+
   const isAuthPage = location.pathname === '/login';
-  const isPublicScannerRoute = location.pathname === '/' || location.pathname === '/scan';
   const showMobileMenuButton = isAuthenticated && !isAuthPage;
 
   const wrapProtected = (node: React.ReactNode, menuKey?: string) => (
@@ -172,8 +194,27 @@ const AppShell: React.FC = () => {
     </ProtectedLayout>
   );
 
+  // Logged-in users visiting / or /scan still see the full Sidebar & MobileBottomNav
+  // so Operators/Leaders are never trapped on Scanner Mode without access to Input Inspeksi.
+  const renderScannerRoute = () => {
+    if (isAuthenticated && user && !user.must_change_password) {
+      return (
+        <div className="flex flex-1 min-h-[calc(100vh-3.5rem)]">
+          <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
+          <main className="min-w-0 flex-1 bg-slate-100 dark:bg-[#090d16] pb-24 md:pb-6 transition-colors duration-200">
+            <PublicScanner />
+          </main>
+          <MobileBottomNav onOpenMenu={() => setMobileMenuOpen(true)} />
+        </div>
+      );
+    }
+    return <PublicScanner />;
+  };
+
   return (
     <>
+      <PresenceHeartbeat />
+      <CommandPalette />
       <AndroidBackButtonHandler
         mobileMenuOpen={mobileMenuOpen}
         closeMobileMenu={() => setMobileMenuOpen(false)}
@@ -183,14 +224,16 @@ const AppShell: React.FC = () => {
           showMenuButton={showMobileMenuButton}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
-        {isAuthenticated && isPublicScannerRoute && mobileMenuOpen && (
-          <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
+        {serverSwitchedNotice && (
+          <div className="fixed top-16 right-4 z-[60] max-w-sm rounded-2xl glass-modal px-4 py-2.5 text-xs font-semibold text-teal-700 dark:text-teal-200 shadow-xl animate-panel-enter">
+            {serverSwitchedNotice}
+          </div>
         )}
         <div className="flex-1 flex flex-col min-w-0">
           <Routes>
-            {/* 1. Public Scanner Routes */}
-            <Route path="/" element={<PublicScanner />} />
-            <Route path="/scan" element={<PublicScanner />} />
+            {/* 1. Public Scanner Routes (shows full navigation shell when logged in) */}
+            <Route path="/" element={renderScannerRoute()} />
+            <Route path="/scan" element={renderScannerRoute()} />
 
             {/* 2. Authentication & Download Routes */}
             <Route path="/login" element={<Login />} />
@@ -308,6 +351,10 @@ const AppShell: React.FC = () => {
             <Route path="/inspections/new" element={wrapProtected(<InspectionForm />, 'inspection.form')} />
             <Route path="/inspections" element={wrapProtected(<InspectionHistory />, 'inspection.history')} />
             <Route
+              path="/trouble-registration"
+              element={wrapProtected(<TroubleRegistrationPage />, 'trouble.registration')}
+            />
+            <Route
               path="/imports"
               element={wrapProtected(
                 <PlantScopedRoute basePath="/imports" render={(p) => <ExcelImportPage forcedPlant={p} />} />,
@@ -332,6 +379,19 @@ const AppShell: React.FC = () => {
               path="/inspection-dashboard"
               element={wrapProtected(<InspectionDashboard />, 'inspection.dashboard')}
             />
+            <Route
+              path="/active-users"
+              element={wrapProtected(<ActiveUsersPage />, 'active.users')}
+            />
+            <Route
+              path="/api-studio"
+              element={wrapProtected(<ApiStudioPage />, 'api.studio')}
+            />
+            <Route
+              path="/server-config"
+              element={wrapProtected(<ServerConfigPage />, 'app.server_config')}
+            />
+            <Route path="/sop" element={wrapProtected(<SopPortalPage />, 'sop.guide')} />
             <Route path="/audit" element={wrapProtected(<AuditLogsPage />, 'audit.log')} />
             <Route path="/access-denied" element={wrapProtected(<AccessDenied />)} />
             <Route path="/profile" element={wrapProtected(<Profile />)} />
@@ -346,17 +406,21 @@ const AppShell: React.FC = () => {
 
 export function App() {
   return (
-    <BrowserRouter>
-      <ThemeProvider>
-        <AuthProvider>
-          <PlantProvider>
-            <StationProvider>
-              <AppShell />
-            </StationProvider>
-          </PlantProvider>
-        </AuthProvider>
-      </ThemeProvider>
-    </BrowserRouter>
+    <MotionConfig reducedMotion="user">
+      <BrowserRouter>
+        <SmoothScrollProvider>
+          <ThemeProvider>
+            <AuthProvider>
+              <PlantProvider>
+                <StationProvider>
+                  <AppShell />
+                </StationProvider>
+              </PlantProvider>
+            </AuthProvider>
+          </ThemeProvider>
+        </SmoothScrollProvider>
+      </BrowserRouter>
+    </MotionConfig>
   );
 }
 

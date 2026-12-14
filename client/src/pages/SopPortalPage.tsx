@@ -1,0 +1,335 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+    AlertCircle,
+    BookOpen,
+    Download,
+    FileDown,
+    FileText,
+    Loader2,
+    Search,
+} from 'lucide-react';
+import { apiRequest, downloadAuthenticatedFile } from '../utils/api';
+import { toFriendlyErrorMessage } from '../utils/friendlyError';
+import { DetailCardsSkeleton, Skeleton } from '../components/Skeleton';
+
+interface SopDocSummary {
+    id: string;
+    title: string;
+    subtitle: string;
+    audience: string;
+    category: 'pengguna' | 'operasional' | 'teknis';
+    has_markdown: boolean;
+    has_pdf: boolean;
+    md_size_bytes: number;
+    pdf_size_bytes: number;
+    updated_at: string;
+}
+
+function formatSize(bytes: number): string {
+    if (!bytes) return '-';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export const SopPortalPage: React.FC = () => {
+    const [docs, setDocs] = useState<SopDocSummary[]>([]);
+    const [selectedId, setSelectedId] = useState<string>('');
+    const [content, setContent] = useState<string>('');
+    const [loadingList, setLoadingList] = useState(true);
+    const [loadingDoc, setLoadingDoc] = useState(false);
+    const [downloading, setDownloading] = useState<string | null>(null);
+    const [searchQ, setSearchQ] = useState('');
+    const [error, setError] = useState<string | null>(null);
+
+    const loadList = useCallback(async () => {
+        setLoadingList(true);
+        setError(null);
+        try {
+            const res = await apiRequest<{ items: SopDocSummary[] }>('/sop/list');
+            const list = res.items || [];
+            setDocs(list);
+            if (list.length > 0) {
+                setSelectedId((prev) => prev || list[0].id);
+            }
+        } catch (err) {
+            setError(toFriendlyErrorMessage(err, 'Gagal memuat daftar dokumen SOP.'));
+        } finally {
+            setLoadingList(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        void loadList();
+    }, [loadList]);
+
+    useEffect(() => {
+        if (!selectedId) return;
+        let cancelled = false;
+        const loadContent = async () => {
+            setLoadingDoc(true);
+            try {
+                const res = await apiRequest<{ content: string }>(`/sop/content/${selectedId}`);
+                if (!cancelled) setContent(res.content || '');
+            } catch (err) {
+                if (!cancelled) {
+                    setContent('');
+                    setError(toFriendlyErrorMessage(err, 'Gagal membuka isi dokumen SOP.'));
+                }
+            } finally {
+                if (!cancelled) setLoadingDoc(false);
+            }
+        };
+        void loadContent();
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedId]);
+
+    const selectedDoc = useMemo(
+        () => docs.find((d) => d.id === selectedId) || null,
+        [docs, selectedId]
+    );
+
+    const handleDownload = async (doc: SopDocSummary, format: 'pdf' | 'md') => {
+        const busyKey = `${doc.id}:${format}`;
+        setDownloading(busyKey);
+        setError(null);
+        try {
+            const ext = format === 'pdf' ? 'pdf' : 'md';
+            await downloadAuthenticatedFile(
+                `/sop/download/${doc.id}?format=${format}`,
+                `${doc.id}.${ext}`
+            );
+        } catch (err) {
+            setError(toFriendlyErrorMessage(err, `Gagal mengunduh file SOP (${format.toUpperCase()}).`));
+        } finally {
+            setDownloading(null);
+        }
+    };
+
+    const renderedLines = useMemo(() => {
+        const lines = content.split(/\r?\n/);
+        const q = searchQ.trim().toLowerCase();
+        if (!q) return lines;
+        return lines.filter((ln) => ln.toLowerCase().includes(q) || ln.startsWith('#'));
+    }, [content, searchQ]);
+
+    return (
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5">
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+                        <BookOpen className="w-6 h-6 text-teal-600 dark:text-teal-400 shrink-0" />
+                        <span>Panduan Pengguna &amp; SOP System-QGate</span>
+                    </h1>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+                        Baca panduan langsung di aplikasi atau unduh versi PDF resmi untuk dicetak dan dibagikan ke Operator, Leader, Supervisor, Admin QC, dan GM.
+                    </p>
+                </div>
+            </header>
+
+            {error && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 px-4 py-3 text-xs sm:text-sm text-rose-800 dark:text-rose-200 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{error}</span>
+                </div>
+            )}
+
+            {loadingList ? (
+                <div role="status" aria-busy="true" className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <span className="sr-only">Memuat daftar dokumen SOP...</span>
+                    <div className="lg:col-span-4">
+                        <DetailCardsSkeleton count={2} label="Memuat daftar dokumen SOP..." />
+                    </div>
+                    <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 space-y-4">
+                        <Skeleton className="h-6 w-2/3 rounded-lg" />
+                        <Skeleton className="h-4 w-full rounded" />
+                        <Skeleton className="h-4 w-11/12 rounded" />
+                        <Skeleton className="h-4 w-4/5 rounded" />
+                        <div className="pt-3 space-y-2.5">
+                            <Skeleton className="h-5 w-1/3 rounded-lg" />
+                            <Skeleton className="h-3.5 w-full rounded" />
+                            <Skeleton className="h-3.5 w-5/6 rounded" />
+                            <Skeleton className="h-3.5 w-3/4 rounded" />
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    {/* Left: SOP Document Selector + Download Cards */}
+                    <div className="lg:col-span-4 space-y-3">
+                        {docs.map((doc) => {
+                            const active = doc.id === selectedId;
+                            return (
+                                <div
+                                    key={doc.id}
+                                    onClick={() => setSelectedId(doc.id)}
+                                    className={`rounded-xl border p-4 cursor-pointer transition space-y-2.5 ${
+                                        active
+                                            ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/25 shadow-sm'
+                                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] hover:border-slate-300 dark:hover:border-slate-700'
+                                    }`}
+                                >
+                                    <div className="flex items-start justify-between gap-2">
+                                        <span className="rounded-md bg-slate-200/80 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700 dark:text-slate-300">
+                                            {doc.category === 'pengguna' ? 'SOP Pengguna' : 'SOP Operasional'}
+                                        </span>
+                                        <span className="text-[10px] text-slate-500">
+                                            Update {new Date(doc.updated_at).toLocaleDateString('id-ID')}
+                                        </span>
+                                    </div>
+                                    <h2 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                                        {doc.title}
+                                    </h2>
+                                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                                        {doc.subtitle}
+                                    </p>
+                                    <div className="text-[11px] text-slate-500">
+                                        <strong>Untuk:</strong> {doc.audience}
+                                    </div>
+                                    <div className="flex flex-wrap gap-2 pt-1">
+                                        {doc.has_pdf && (
+                                            <button
+                                                type="button"
+                                                disabled={downloading === `${doc.id}:pdf`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    void handleDownload(doc, 'pdf');
+                                                }}
+                                                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-white"
+                                            >
+                                                {downloading === `${doc.id}:pdf` ? (
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                ) : (
+                                                    <FileDown className="w-3.5 h-3.5" />
+                                                )}
+                                                Unduh PDF ({formatSize(doc.pdf_size_bytes)})
+                                            </button>
+                                        )}
+                                        {doc.has_markdown && (
+                                            <button
+                                                type="button"
+                                                disabled={downloading === `${doc.id}:md`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    void handleDownload(doc, 'md');
+                                                }}
+                                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                                            >
+                                                <Download className="w-3.5 h-3.5" />
+                                                Versi Teks (.md)
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    {/* Right: Interactive Reader */}
+                    <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden flex flex-col">
+                        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-50/80 dark:bg-slate-900/50">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <FileText className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                                <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                    {selectedDoc?.title || 'Pilih dokumen SOP'}
+                                </span>
+                            </div>
+                            <div className="relative w-full sm:w-64">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="text"
+                                    value={searchQ}
+                                    onChange={(e) => setSearchQ(e.target.value)}
+                                    placeholder="Cari topik di dalam SOP..."
+                                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="p-5 sm:p-6 overflow-y-auto max-h-[72vh] space-y-2 text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200">
+                            {loadingDoc ? (
+                                <div role="status" aria-busy="true" className="space-y-4 py-2">
+                                    <span className="sr-only">Membuka dokumen SOP...</span>
+                                    <Skeleton className="h-6 w-3/5 rounded-lg" />
+                                    <div className="space-y-2">
+                                        <Skeleton className="h-3.5 w-full rounded" />
+                                        <Skeleton className="h-3.5 w-11/12 rounded" />
+                                        <Skeleton className="h-3.5 w-4/5 rounded" />
+                                    </div>
+                                    <Skeleton className="h-5 w-2/5 rounded-lg mt-4" />
+                                    <div className="space-y-2">
+                                        <Skeleton className="h-3.5 w-full rounded" />
+                                        <Skeleton className="h-3.5 w-5/6 rounded" />
+                                        <Skeleton className="h-3.5 w-2/3 rounded" />
+                                    </div>
+                                </div>
+                            ) : (
+                                renderedLines.map((line, i) => {
+                                    if (line.startsWith('# ')) {
+                                        return (
+                                            <h1 key={i} className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white pt-2 pb-1 border-b border-slate-200 dark:border-slate-800">
+                                                {line.slice(2)}
+                                            </h1>
+                                        );
+                                    }
+                                    if (line.startsWith('## ')) {
+                                        return (
+                                            <h2 key={i} className="text-base font-bold text-teal-700 dark:text-teal-300 pt-4">
+                                                {line.slice(3)}
+                                            </h2>
+                                        );
+                                    }
+                                    if (line.startsWith('### ')) {
+                                        return (
+                                            <h3 key={i} className="text-sm font-bold text-slate-900 dark:text-white pt-2.5">
+                                                {line.slice(4)}
+                                            </h3>
+                                        );
+                                    }
+                                    if (line.startsWith('> ')) {
+                                        return (
+                                            <div key={i} className="rounded-lg border-l-4 border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 px-3 py-2 text-slate-800 dark:text-slate-200">
+                                                {line.slice(2)}
+                                            </div>
+                                        );
+                                    }
+                                    if (line.startsWith('- ') || line.startsWith('* ')) {
+                                        return (
+                                            <div key={i} className="pl-4 relative">
+                                                <span className="absolute left-1 text-teal-600 dark:text-teal-400">•</span>
+                                                <span>{line.slice(2)}</span>
+                                            </div>
+                                        );
+                                    }
+                                    if (/^\d+\.\s/.test(line)) {
+                                        return (
+                                            <div key={i} className="pl-2 font-medium">
+                                                {line}
+                                            </div>
+                                        );
+                                    }
+                                    if (line.startsWith('|')) {
+                                        return (
+                                            <div key={i} className="font-mono text-[11px] bg-slate-50 dark:bg-slate-900 px-2 py-1 rounded overflow-x-auto">
+                                                {line}
+                                            </div>
+                                        );
+                                    }
+                                    if (line.trim() === '---') {
+                                        return <hr key={i} className="border-slate-200 dark:border-slate-800 my-3" />;
+                                    }
+                                    if (!line.trim()) {
+                                        return <div key={i} className="h-1" />;
+                                    }
+                                    return <p key={i}>{line}</p>;
+                                })
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};

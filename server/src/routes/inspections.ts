@@ -4,6 +4,7 @@ import { requireAuth, requirePermission } from '../middleware/auth';
 import { errorResponse } from '../access/administration';
 import {
     InspectionValidationError,
+    MAX_INSPECTION_PHOTOS_PER_DEFECT,
     MAX_INSPECTION_PHOTOS_PER_LINE,
     MAX_INSPECTION_PHOTO_BYTES,
 } from '../irq/validation';
@@ -29,13 +30,14 @@ import {
 
 interface InspectionMultipartRequest extends Request {
     inspectionPhotosByLine?: Map<number, UploadedPhotoInput[]>;
+    inspectionPhotosByDefect?: Map<string, UploadedPhotoInput[]>;
 }
 
 const photoUpload = multer({
     storage: multer.memoryStorage(),
     limits: {
         fileSize: MAX_INSPECTION_PHOTO_BYTES,
-        files: 150,
+        files: 300,
     },
 });
 
@@ -77,32 +79,52 @@ function parseInspectionMultipart(req: InspectionMultipartRequest, res: Response
         }
 
         const photoMap = new Map<number, UploadedPhotoInput[]>();
+        const defectPhotoMap = new Map<string, UploadedPhotoInput[]>();
         const files = (req.files as Express.Multer.File[]) || [];
         for (const f of files) {
-            const match = /^line_photos_(\d+)$/.exec(f.fieldname || '');
-            if (!match) {
+            const lineMatch = /^line_photos_(\d+)$/.exec(f.fieldname || '');
+            const defMatch = /^defect_photos_(\d+)_(\d+)$/.exec(f.fieldname || '');
+            if (lineMatch) {
+                const lineIndex = Number(lineMatch[1]);
+                const list = photoMap.get(lineIndex) || [];
+                list.push({
+                    buffer: f.buffer,
+                    originalname: f.originalname,
+                    mimetype: f.mimetype,
+                    size: f.size,
+                });
+                if (list.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`,
+                    });
+                }
+                photoMap.set(lineIndex, list);
+            } else if (defMatch) {
+                const key = `${Number(defMatch[1])}:${Number(defMatch[2])}`;
+                const list = defectPhotoMap.get(key) || [];
+                list.push({
+                    buffer: f.buffer,
+                    originalname: f.originalname,
+                    mimetype: f.mimetype,
+                    size: f.size,
+                });
+                if (list.length > MAX_INSPECTION_PHOTOS_PER_DEFECT) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_DEFECT} foto untuk setiap detail NG.`,
+                    });
+                }
+                defectPhotoMap.set(key, list);
+            } else {
                 return res.status(400).json({
                     success: false,
                     message: `Field lampiran "${f.fieldname}" tidak dikenali.`,
                 });
             }
-            const lineIndex = Number(match[1]);
-            const list = photoMap.get(lineIndex) || [];
-            list.push({
-                buffer: f.buffer,
-                originalname: f.originalname,
-                mimetype: f.mimetype,
-                size: f.size,
-            });
-            if (list.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
-                return res.status(400).json({
-                    success: false,
-                    message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`,
-                });
-            }
-            photoMap.set(lineIndex, list);
         }
         req.inspectionPhotosByLine = photoMap;
+        req.inspectionPhotosByDefect = defectPhotoMap;
         return next();
     });
 }
@@ -181,7 +203,8 @@ router.post(
                 req.user!,
                 req.body,
                 undefined,
-                req.inspectionPhotosByLine
+                req.inspectionPhotosByLine,
+                req.inspectionPhotosByDefect
             );
             return res.status(result.idempotent_replay ? 200 : 201).json({
                 success: true,
@@ -327,7 +350,8 @@ router.post(
                 req.params.id,
                 req.body,
                 undefined,
-                req.inspectionPhotosByLine
+                req.inspectionPhotosByLine,
+                req.inspectionPhotosByDefect
             );
             return res.status(result.idempotent_replay ? 200 : 201).json({
                 success: true,
@@ -350,7 +374,8 @@ router.put(
                 req.params.id,
                 req.body,
                 undefined,
-                req.inspectionPhotosByLine
+                req.inspectionPhotosByLine,
+                req.inspectionPhotosByDefect
             );
             return res.json({ success: true, ...result });
         } catch (error) {

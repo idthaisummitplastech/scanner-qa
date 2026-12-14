@@ -16,6 +16,7 @@ interface LocalScanItem {
 }
 import { VideoModal } from '../components/VideoModal';
 import { FullscreenLoopPlayer } from '../components/FullscreenLoopPlayer';
+import { Skeleton } from '../components/Skeleton';
 import confetti from 'canvas-confetti';
 import { 
   Camera, 
@@ -53,8 +54,25 @@ export const PublicScanner: React.FC = () => {
     };
   }, [user?.plant]);
 
-  // Scan modes: 'camera' | 'gun' | 'manual'
-  const [scanMode, setScanMode] = useState<'camera' | 'gun' | 'manual'>('camera');
+  const hasNativeHoneywell =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { QGateHoneywell?: { isAvailable?: () => boolean } })
+        .QGateHoneywell?.isAvailable?.()
+    );
+  const isHoneywellPdt =
+    hasNativeHoneywell ||
+    (typeof navigator !== 'undefined' && /EDA5|Honeywell/i.test(navigator.userAgent || ''));
+
+  // Scan modes: 'camera' | 'gun' | 'manual' (default to 'gun' on Honeywell EDA52 APK & PWA so Camera 0 never blocks 2D laser)
+  const [scanMode, setScanMode] = useState<'camera' | 'gun' | 'manual'>(() =>
+    isHoneywellPdt ? 'gun' : 'camera'
+  );
+  const scanModeRef = useRef(scanMode);
+  scanModeRef.current = scanMode;
+  const gunWedgeInputRef = useRef<HTMLInputElement | null>(null);
+  const [gunWedgeBuffer, setGunWedgeBuffer] = useState('');
+  const gunWedgeDebounceRef = useRef<number | null>(null);
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
   const [manualInput, setManualInput] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -169,32 +187,111 @@ export const PublicScanner: React.FC = () => {
 
   // 1. Camera scanner using html5-qrcode
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const cameraGenRef = useRef<number>(0);
   const isScanningRef = useRef<boolean>(false);
 
-  // Fetch available camera devices on mount
+  const forceReleaseQrVideoTracks = () => {
+    try {
+      const root = document.getElementById('qr-reader');
+      if (!root) return;
+      const videos = root.querySelectorAll('video');
+      videos.forEach((video) => {
+        const stream = video.srcObject as MediaStream | null;
+        if (stream) {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // ignore
+            }
+          });
+          video.srcObject = null;
+        }
+      });
+    } catch {
+      // ignore DOM cleanup failure
+    }
+  };
+
+  // Enumerate cameras ONLY when user enters Camera mode (prevents Honeywell CameraHAL lock when using 2D laser)
   useEffect(() => {
+    if (scanMode !== 'camera' || availableCameras.length > 0) return;
+    let active = true;
     Html5Qrcode.getCameras()
       .then((devices) => {
+        if (!active) return;
         if (devices && devices.length > 0) {
           setAvailableCameras(devices);
           if (!selectedCameraId) {
-            setSelectedCameraId(devices[0].id);
+            const rear =
+              devices.find((d) => /back|rear|environment/i.test(d.label)) ||
+              devices[devices.length - 1];
+            setSelectedCameraId(rear.id);
           }
         }
       })
       .catch((err) => console.warn('Could not enumerate cameras:', err));
+    return () => {
+      active = false;
+    };
+  }, [scanMode, availableCameras.length, selectedCameraId]);
+
+  // Native Android Honeywell EDA52 hardware scanner bridge
+  const handleProcessBarcodeRef = useRef(handleProcessBarcode);
+  handleProcessBarcodeRef.current = handleProcessBarcode;
+  useEffect(() => {
+    const onNativeScan = (ev: Event) => {
+      const code = (ev as CustomEvent<{ code?: string }>).detail?.code?.trim() || '';
+      if (!code || isScanningRef.current) return;
+      ev.preventDefault();
+      if (isFullscreenLoopOpenRef.current && currentPlayingBarcodeRef.current === code) {
+        return;
+      }
+      isScanningRef.current = true;
+      void handleProcessBarcodeRef.current(code);
+      window.setTimeout(() => {
+        isScanningRef.current = false;
+      }, 1500);
+    };
+    window.addEventListener('qgate:hardware-scan', onNativeScan);
+    return () => window.removeEventListener('qgate:hardware-scan', onNativeScan);
   }, []);
 
+  const stopCamera = async () => {
+    cameraGenRef.current += 1;
+    const current = scannerRef.current;
+    scannerRef.current = null;
+    if (current) {
+      try {
+        await current.stop();
+      } catch {
+        // ignore if mid-start
+      }
+      try {
+        current.clear();
+      } catch {
+        // ignore
+      }
+    }
+    forceReleaseQrVideoTracks();
+    setIsCameraActive(false);
+  };
+
   const startCamera = async (cameraIdOverride?: string, formatOverride?: 'auto' | '1d' | '2d') => {
+    const myGen = ++cameraGenRef.current;
     try {
-      if (scannerRef.current) {
+      const prev = scannerRef.current;
+      scannerRef.current = null;
+      if (prev) {
         try {
-          await scannerRef.current.stop();
-          scannerRef.current.clear();
+          await prev.stop();
+          prev.clear();
         } catch {
           // ignore
         }
       }
+      forceReleaseQrVideoTracks();
+      if (myGen !== cameraGenRef.current || scanModeRef.current !== 'camera') return;
 
       const html5QrCode = new Html5Qrcode('qr-reader');
       scannerRef.current = html5QrCode;
@@ -246,60 +343,72 @@ export const PublicScanner: React.FC = () => {
       const activeCamId = cameraIdOverride !== undefined ? cameraIdOverride : selectedCameraId;
       const cameraSource = activeCamId
         ? { deviceId: { exact: activeCamId } }
-        : { facingMode: 'user' };
+        : { facingMode: 'environment' };
 
-      await html5QrCode.start(
-        cameraSource,
-        config,
-        (decodedText) => {
-          if (decodedText && !isScanningRef.current) {
-            const cleanCode = decodedText.trim();
-            // If currently playing fullscreen video for this exact barcode, do NOT interrupt playback
-            if (isFullscreenLoopOpenRef.current && currentPlayingBarcodeRef.current === cleanCode) {
-              return;
-            }
-
-            isScanningRef.current = true;
-            handleProcessBarcode(cleanCode);
-            setTimeout(() => {
-              isScanningRef.current = false;
-            }, 2000);
+      const onDecoded = (decodedText: string) => {
+        if (decodedText && !isScanningRef.current) {
+          const cleanCode = decodedText.trim();
+          // If currently playing fullscreen video for this exact barcode, do NOT interrupt playback
+          if (isFullscreenLoopOpenRef.current && currentPlayingBarcodeRef.current === cleanCode) {
+            return;
           }
-        },
-        () => {
-          // Ignore frame decode misses
+
+          isScanningRef.current = true;
+          handleProcessBarcode(cleanCode);
+          setTimeout(() => {
+            isScanningRef.current = false;
+          }, 2000);
         }
-      );
+      };
+
+      try {
+        await html5QrCode.start(cameraSource, config, onDecoded, () => {});
+      } catch {
+        if (myGen !== cameraGenRef.current || scanModeRef.current !== 'camera') {
+          forceReleaseQrVideoTracks();
+          return;
+        }
+        // Fallback cleanly to rear environment camera if specific deviceId failed (e.g. Honeywell EDA52)
+        await html5QrCode.start({ facingMode: 'environment' }, config, onDecoded, () => {});
+      }
+
+      // If caller navigated away or switched back to Honeywell Laser while camera.start() was connecting, release immediately!
+      if (myGen !== cameraGenRef.current || scanModeRef.current !== 'camera') {
+        try {
+          await html5QrCode.stop();
+        } catch {
+          // ignore
+        }
+        try {
+          html5QrCode.clear();
+        } catch {
+          // ignore
+        }
+        forceReleaseQrVideoTracks();
+        if (scannerRef.current === html5QrCode) {
+          scannerRef.current = null;
+        }
+        setIsCameraActive(false);
+        return;
+      }
 
       setIsCameraActive(true);
     } catch (err) {
+      forceReleaseQrVideoTracks();
       console.warn('Failed to start camera:', err);
       setIsCameraActive(false);
     }
   };
 
-  const stopCamera = async () => {
-    if (scannerRef.current) {
-      try {
-        await scannerRef.current.stop();
-        scannerRef.current.clear();
-      } catch (err) {
-        console.warn('Camera stop err:', err);
-      }
-      scannerRef.current = null;
-    }
-    setIsCameraActive(false);
-  };
-
   useEffect(() => {
     if (scanMode === 'camera') {
-      startCamera();
+      void startCamera();
     } else {
-      stopCamera();
+      void stopCamera();
     }
 
     return () => {
-      stopCamera();
+      void stopCamera();
     };
   }, [scanMode, selectedCameraId, targetFormat]);
 
@@ -586,21 +695,81 @@ export const PublicScanner: React.FC = () => {
               </div>
             )}
 
-            {/* Mode Content: Barcode Gun */}
+            {/* Mode Content: Barcode Gun / Native Honeywell 2D Laser */}
             {scanMode === 'gun' && (
-              <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 text-center space-y-4">
-                <div className="w-16 h-16 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-teal-400 flex items-center justify-center mx-auto animate-pulse">
+              <div className="p-5 sm:p-6 rounded-2xl bg-slate-900/90 border border-slate-700/80 text-center space-y-4">
+                <div className="w-16 h-16 rounded-2xl bg-teal-500/15 border border-teal-500/30 text-teal-400 flex items-center justify-center mx-auto animate-pulse">
                   <Barcode className="w-8 h-8" />
                 </div>
                 <div>
-                  <h4 className="font-bold text-white text-sm">Barcode Gun Standby</h4>
-                  <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-                    Point handheld scanner (USB / Wireless) at the barcode label and pull trigger.
+                  <h4 className="font-bold text-white text-sm">
+                    {isHoneywellPdt ? 'Laser 2D Honeywell EDA52 Siap' : 'Scanner Barcode / Laser Siap'}
+                  </h4>
+                  <p className="text-xs text-slate-300 mt-1.5 max-w-xs mx-auto leading-relaxed">
+                    {hasNativeHoneywell
+                      ? 'Kamera HP dimatikan otomatis agar sensor laser Honeywell bebas digunakan tanpa bentrok hardware. Tekan tombol scan fisik di samping unit atau tombol di bawah.'
+                      : 'Kamera HP dimatikan agar laser Honeywell bebas konflik hardware. Fokuskan kotak di bawah lalu tekan pelatuk laser (pastikan Settings > Honeywell Settings > Scanning > Internal Scanner > Default profile > Data Processing Settings > Wedge aktif jika memakai Chrome/PWA).'}
                   </p>
                 </div>
-                <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 text-[11px] font-mono text-teal-400">
-                  Status: Ready for scan input...
-                </div>
+
+                {hasNativeHoneywell && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      (window as unknown as { QGateHoneywell?: { triggerScan?: () => void } })
+                        .QGateHoneywell?.triggerScan?.();
+                    }}
+                    className="neu-btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-bold text-white"
+                  >
+                    <Barcode className="w-4 h-4" />
+                    Tembak Laser Honeywell 2D
+                  </button>
+                )}
+
+                <input
+                  ref={gunWedgeInputRef}
+                  type="text"
+                  inputMode="none"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={gunWedgeBuffer}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setGunWedgeBuffer(val);
+                    if (gunWedgeDebounceRef.current !== null) {
+                      window.clearTimeout(gunWedgeDebounceRef.current);
+                    }
+                    const cleaned = val.replace(/[\r\n\t]+/g, '').trim();
+                    if (val.includes('\n') || val.includes('\r')) {
+                      setGunWedgeBuffer('');
+                      if (cleaned.length >= 2) void handleProcessBarcode(cleaned);
+                      return;
+                    }
+                    if (cleaned.length >= 2) {
+                      gunWedgeDebounceRef.current = window.setTimeout(() => {
+                        gunWedgeDebounceRef.current = null;
+                        setGunWedgeBuffer('');
+                        void handleProcessBarcode(cleaned);
+                      }, 180);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault();
+                      if (gunWedgeDebounceRef.current !== null) {
+                        window.clearTimeout(gunWedgeDebounceRef.current);
+                        gunWedgeDebounceRef.current = null;
+                      }
+                      const code = gunWedgeBuffer.trim();
+                      setGunWedgeBuffer('');
+                      if (code.length >= 2) void handleProcessBarcode(code);
+                    }
+                  }}
+                  placeholder="Klik di sini jika memakai PWA + Keyboard Wedge..."
+                  aria-label="Penerima Scanner Wedge Honeywell"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3 py-2 text-center text-[11px] font-mono text-teal-300 placeholder:text-slate-400 focus:border-teal-400 focus:outline-none"
+                />
               </div>
             )}
 
@@ -643,9 +812,26 @@ export const PublicScanner: React.FC = () => {
         {/* Right Column: Scan Result & Inspection Videos (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
           {isLoading && (
-            <div className="p-12 rounded-2xl bg-[#0f172a] border border-slate-800 flex flex-col items-center justify-center text-center space-y-3 shadow-xl">
-              <RefreshCw className="w-8 h-8 text-teal-400 animate-spin" />
-              <p className="text-sm font-semibold text-slate-300">Querying Video Folders Database...</p>
+            <div
+              role="status"
+              aria-busy="true"
+              className="p-6 rounded-2xl bg-[#0f172a] border border-slate-800 space-y-5 shadow-xl"
+            >
+              <span className="sr-only">Mencari folder video SOP...</span>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 flex-1">
+                  <Skeleton className="w-11 h-11 rounded-xl shrink-0" />
+                  <div className="space-y-2 flex-1">
+                    <Skeleton className="h-4 w-44 rounded-lg" />
+                    <Skeleton className="h-3 w-64 max-w-full rounded" />
+                  </div>
+                </div>
+                <Skeleton className="h-6 w-20 rounded-full shrink-0" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <Skeleton className="h-28 w-full rounded-xl" />
+                <Skeleton className="h-28 w-full rounded-xl" />
+              </div>
             </div>
           )}
 

@@ -1,9 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { motion, useReducedMotion } from 'motion/react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import { apiRequest, formatBytes } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { usePlant } from '../context/PlantContext';
 import { DashboardStats, PlantDashboardSummary } from '../types';
+import { DashboardSkeleton } from '../components/Skeleton';
+import { RollingNumber } from '../components/RollingNumber';
 import {
   Scan,
   Folder,
@@ -45,6 +50,23 @@ export const Dashboard: React.FC = () => {
   const [scope, setScope] = useState<DashboardScope>(() => (canSwitchPlants ? 'ALL' : activePlant));
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const prefersReduced = useReducedMotion();
+  const dashboardScopeRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (prefersReduced || !stats) return;
+      gsap.from('.dash-stagger-card', {
+        y: 14,
+        opacity: 0,
+        duration: 0.42,
+        stagger: 0.055,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity',
+      });
+    },
+    { scope: dashboardScopeRef, dependencies: [Boolean(stats)] }
+  );
 
   useEffect(() => {
     if (!canSwitchPlants) {
@@ -85,15 +107,11 @@ export const Dashboard: React.FC = () => {
   const targetPlantSlug = (scope === 'ALL' ? activePlant : scope).toLowerCase();
 
   if (isLoading && !stats) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <RefreshCw className="w-7 h-7 text-teal-600 dark:text-teal-400 animate-spin" />
-      </div>
-    );
+    return <DashboardSkeleton label="Memuat Dashboard Quality Gate..." />;
   }
 
   return (
-    <div className="p-5 sm:p-6 space-y-6 max-w-7xl mx-auto">
+    <div ref={dashboardScopeRef} className="p-5 sm:p-6 space-y-6 max-w-7xl mx-auto">
       {/* Page Header & Area Filter */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -125,20 +143,31 @@ export const Dashboard: React.FC = () => {
                     type="button"
                     onClick={() => handleSelectScope(tab.id)}
                     aria-pressed={selected}
-                    className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 ${
+                    className={`relative px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
                       selected
-                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                        ? 'text-slate-900 dark:text-white'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                   >
+                    {selected && (
+                      <motion.span
+                        layoutId="dashboard-scope-pill"
+                        transition={
+                          prefersReduced
+                            ? { duration: 0.01 }
+                            : { type: 'spring', stiffness: 450, damping: 32 }
+                        }
+                        className="absolute inset-0 rounded-lg bg-white dark:bg-slate-800 shadow-sm border border-slate-200/80 dark:border-slate-700"
+                      />
+                    )}
                     {tab.id !== 'ALL' && (
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
+                        className={`relative z-10 w-1.5 h-1.5 rounded-full ${
                           tab.id === 'KIIC' ? 'bg-teal-500' : 'bg-indigo-500'
                         }`}
                       />
                     )}
-                    <span>{tab.label}</span>
+                    <span className="relative z-10">{tab.label}</span>
                   </button>
                 );
               })}
@@ -214,31 +243,31 @@ export const Dashboard: React.FC = () => {
                 </div>
 
                 {/* Plant Key Figures */}
-                <div className="grid grid-cols-3 gap-3 mt-4">
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                <div className="grid grid-cols-3 gap-2 sm:gap-3 mt-4">
+                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80">
+                    <span className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-normal sm:tracking-wider text-slate-500 dark:text-slate-400 block truncate">
                       Scan Hari Ini
                     </span>
-                    <span className="text-lg font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5 block">
-                      {pStats.today_scans.toLocaleString('id-ID')}
+                    <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5 block">
+                      <RollingNumber value={pStats.today_scans} />
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80">
+                    <span className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-normal sm:tracking-wider text-slate-500 dark:text-slate-400 block truncate">
                       Folder / Video
                     </span>
-                    <span className="text-lg font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5 block">
-                      {pStats.total_folders.toLocaleString('id-ID')}
-                      <span className="text-xs font-medium text-slate-400 ml-1">/ {pStats.total_videos}</span>
+                    <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5 block">
+                      <RollingNumber value={pStats.total_folders} />
+                      <span className="text-[11px] sm:text-xs font-medium text-slate-400 ml-0.5 sm:ml-1">/ {pStats.total_videos}</span>
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80">
+                    <span className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-normal sm:tracking-wider text-slate-500 dark:text-slate-400 block truncate">
                       Workstation
                     </span>
-                    <span className="text-lg font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5 block">
-                      {pStats.active_computers}
-                      <span className="text-xs font-medium text-slate-400 ml-1">/ {pStats.total_computers}</span>
+                    <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5 block">
+                      <RollingNumber value={pStats.active_computers} />
+                      <span className="text-[11px] sm:text-xs font-medium text-slate-400 ml-0.5 sm:ml-1">/ {pStats.total_computers}</span>
                     </span>
                   </div>
                 </div>
@@ -290,7 +319,7 @@ export const Dashboard: React.FC = () => {
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
+        <div className="dash-stagger-card p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Scan Hari Ini
@@ -300,9 +329,10 @@ export const Dashboard: React.FC = () => {
             </div>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
-              {stats?.scans.today_scans ?? 0}
-            </span>
+            <RollingNumber
+              value={stats?.scans.today_scans ?? 0}
+              className="text-3xl font-bold text-slate-900 dark:text-white font-mono"
+            />
             <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold">
               ({stats?.scans.today_match_scans ?? 0} Match)
             </span>
@@ -312,7 +342,7 @@ export const Dashboard: React.FC = () => {
           </p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
+        <div className="dash-stagger-card p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Tingkat Match SOP
@@ -322,9 +352,12 @@ export const Dashboard: React.FC = () => {
             </div>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
-              {stats?.scans.match_rate ?? '100.0'}%
-            </span>
+            <RollingNumber
+              value={Number(stats?.scans.match_rate ?? 100)}
+              decimals={1}
+              suffix="%"
+              className="text-3xl font-bold text-emerald-600 dark:text-emerald-400 font-mono"
+            />
             <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
               {stats?.scans.match_scans ?? 0} / {stats?.scans.total_scans ?? 0}
             </span>
@@ -334,7 +367,7 @@ export const Dashboard: React.FC = () => {
           </p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
+        <div className="dash-stagger-card p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Folder &amp; Video SOP
@@ -344,9 +377,10 @@ export const Dashboard: React.FC = () => {
             </div>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
-              {stats?.inventory.total_folders ?? 0}
-            </span>
+            <RollingNumber
+              value={stats?.inventory.total_folders ?? 0}
+              className="text-3xl font-bold text-slate-900 dark:text-white font-mono"
+            />
             <span className="text-xs text-sky-600 dark:text-sky-400 font-semibold">
               ({stats?.inventory.total_videos ?? 0} Video)
             </span>
@@ -357,7 +391,7 @@ export const Dashboard: React.FC = () => {
           </p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
+        <div className="dash-stagger-card p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Workstation Aktif
@@ -367,9 +401,10 @@ export const Dashboard: React.FC = () => {
             </div>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
-              {stats?.stations.active_computers ?? 0}
-            </span>
+            <RollingNumber
+              value={stats?.stations.active_computers ?? 0}
+              className="text-3xl font-bold text-slate-900 dark:text-white font-mono"
+            />
             <span className="text-xs text-slate-500 dark:text-slate-400">
               dari {stats?.stations.total_computers ?? 0} Unit
             </span>

@@ -20,6 +20,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
 import { DropdownMenu } from '../components/DropdownMenu';
+import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
 import { detectAutoPlantFromGps, PlantCode } from '../utils/plantLocation';
 
 interface LogsPageProps {
@@ -580,10 +581,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ forcedPlant }) => {
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800 -mx-2 px-2">
           {isLoading ? (
-            <div className="py-10 text-center text-xs text-slate-400">
-              <Loader2 className="w-5 h-5 text-teal-400 animate-spin mx-auto mb-2" />
-              Memuat log scan...
-            </div>
+            <DetailCardsSkeleton count={4} label="Memuat log scan..." className="py-3 space-y-3" />
           ) : logs.length > 0 ? (
             logs.map((log) => (
               <div key={log.id} className="py-3 space-y-1.5 text-xs">
@@ -636,12 +634,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ forcedPlant }) => {
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
               {isLoading ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
-                    <Loader2 className="w-6 h-6 text-teal-400 animate-spin mx-auto mb-2" />
-                    Loading inspection logs...
-                  </td>
-                </tr>
+                <TableRowsSkeleton rows={6} columns={8} label="Memuat log scan..." />
               ) : logs.length > 0 ? (
                 logs.map((log, index) => (
                   <tr key={log.id} className="hover:bg-slate-800/30 transition">

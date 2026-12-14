@@ -18,6 +18,7 @@ import { hasPermission } from '../access/catalog';
 import {
     InspectionFieldError,
     InspectionValidationError,
+    MAX_INSPECTION_PHOTOS_PER_DEFECT,
     MAX_INSPECTION_PHOTOS_PER_LINE,
     MAX_INSPECTION_PHOTO_BYTES,
     StagedPhotoMeta,
@@ -34,6 +35,18 @@ import {
     validateReason,
     validateUuid,
 } from './validation';
+
+async function hasDefectPhotoTroubleSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const res = await db.query(
+        `SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'inspection_line_photos'
+              AND column_name = 'defect_id'
+         ) AND to_regclass(quote_ident(current_schema()) || '.trouble_registrations') IS NOT NULL AS ok`
+    );
+    return Boolean(res.rows[0]?.ok);
+}
 
 const OPERATOR_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const PHOTO_MIME_TO_EXT: Record<string, string> = {
@@ -115,6 +128,75 @@ async function prepareValidatedPhotos(
     return out;
 }
 
+async function prepareValidatedDefectPhotos(
+    rawMap?: Map<string, UploadedPhotoInput[]>
+): Promise<Map<string, ValidatedPhotoInput[]>> {
+    const out = new Map<string, ValidatedPhotoInput[]>();
+    if (!rawMap || rawMap.size === 0) return out;
+    const errors: InspectionFieldError[] = [];
+
+    for (const [key, files] of rawMap.entries()) {
+        const [lStr, dStr] = key.split(':');
+        const lineIndex = Number(lStr);
+        const defectIndex = Number(dStr);
+        if (files.length > MAX_INSPECTION_PHOTOS_PER_DEFECT) {
+            errors.push({
+                field: 'photos',
+                lineIndex,
+                defectIndex,
+                message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_DEFECT} foto untuk setiap detail NG.`,
+            });
+            continue;
+        }
+        const validatedList: ValidatedPhotoInput[] = [];
+        for (const file of files) {
+            if (!file.buffer || file.buffer.length === 0) {
+                errors.push({ field: 'photos', lineIndex, defectIndex, message: 'File foto kosong tidak valid.' });
+                continue;
+            }
+            if (file.buffer.length > MAX_INSPECTION_PHOTO_BYTES) {
+                errors.push({
+                    field: 'photos',
+                    lineIndex,
+                    defectIndex,
+                    message: `Ukuran foto "${file.originalname || 'lampiran'}" melebihi batas 1 MB.`,
+                });
+                continue;
+            }
+            const detected = await FileType.fromBuffer(file.buffer);
+            const ext = detected ? PHOTO_MIME_TO_EXT[detected.mime] : undefined;
+            if (!detected || !ext) {
+                errors.push({
+                    field: 'photos',
+                    lineIndex,
+                    defectIndex,
+                    message: `File "${file.originalname || 'lampiran'}" bukan gambar JPG, PNG, atau WebP yang valid.`,
+                });
+                continue;
+            }
+            validatedList.push({
+                buffer: file.buffer,
+                original_name: cleanText(file.originalname || `photo.${ext}`, 255) || `photo.${ext}`,
+                mime_type: detected.mime,
+                ext,
+                file_size: file.buffer.length,
+            });
+        }
+        if (validatedList.length) out.set(key, validatedList);
+    }
+
+    if (errors.length) {
+        throw new InspectionValidationError(errors[0].message, errors);
+    }
+    return out;
+}
+
+function countMapFromDefectPhotos(map: Map<string, ValidatedPhotoInput[]>): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const [key, list] of map.entries()) counts.set(key, list.length);
+    return counts;
+}
+
 function resolveUploadSubpath(relOrAbsPath: string): string | null {
     if (!relOrAbsPath) return null;
     const root = path.resolve(UPLOAD_DIR);
@@ -143,10 +225,25 @@ function collectStagedPhotoPaths(proposedPayload: unknown): string[] {
     for (const line of lines) {
         if (!line || typeof line !== 'object') continue;
         const staged = (line as { staged_photos?: unknown }).staged_photos;
-        if (!Array.isArray(staged)) continue;
-        for (const item of staged) {
-            if (item && typeof item === 'object' && typeof (item as StagedPhotoMeta).staged_rel_path === 'string') {
-                paths.push((item as StagedPhotoMeta).staged_rel_path);
+        if (Array.isArray(staged)) {
+            for (const item of staged) {
+                if (item && typeof item === 'object' && typeof (item as StagedPhotoMeta).staged_rel_path === 'string') {
+                    paths.push((item as StagedPhotoMeta).staged_rel_path);
+                }
+            }
+        }
+        const defects = (line as { defects?: unknown }).defects;
+        if (Array.isArray(defects)) {
+            for (const def of defects) {
+                if (!def || typeof def !== 'object') continue;
+                const dStaged = (def as { staged_photos?: unknown }).staged_photos;
+                if (Array.isArray(dStaged)) {
+                    for (const item of dStaged) {
+                        if (item && typeof item === 'object' && typeof (item as StagedPhotoMeta).staged_rel_path === 'string') {
+                            paths.push((item as StagedPhotoMeta).staged_rel_path);
+                        }
+                    }
+                }
             }
         }
     }
@@ -165,7 +262,10 @@ export interface InspectionDefectRecord {
     ng_type_name: string;
     ng_qty: number;
     repair_ok_qty: number;
+    subpart_id: number | null;
+    subpart_name: string;
     specified_ng_part: string;
+    photos: InspectionPhotoRecord[];
 }
 
 export interface InspectionPhotoRecord {
@@ -246,6 +346,15 @@ export interface InspectionBatchDetail {
     deleted_by_name: string | null;
     created_at: string;
     updated_at: string;
+    client_submitted_at?: string | null;
+    trouble_registration?: {
+        id: number;
+        status: string;
+        severity: string;
+        title: string;
+        pic_name: string;
+        registered_at: string;
+    } | null;
     totals: {
         line_count: number;
         total_ok: number;
@@ -261,6 +370,7 @@ export interface InspectionBatchDetail {
         can_edit_direct: boolean;
         can_delete: boolean;
         can_restore: boolean;
+        can_register_trouble?: boolean;
         edit_window_expires_at: string;
         edit_block_reason: string | null;
     };
@@ -274,6 +384,7 @@ function toNormalizedInputPayload(validated: ValidatedInspectionPayload) {
         inspection_type_id: validated.inspection_type_id,
         working_area_id: validated.working_area_id,
         qgate_id: validated.qgate_id,
+        client_submitted_at: validated.client_submitted_at,
         notes: validated.notes,
         lines: validated.lines.map((line) => ({
             method_id: line.method_id,
@@ -289,7 +400,10 @@ function toNormalizedInputPayload(validated: ValidatedInspectionPayload) {
                 ng_type_id: d.ng_type_id,
                 ng_qty: d.ng_qty,
                 repair_ok_qty: d.repair_ok_qty,
+                subpart_id: d.subpart_id,
                 specified_ng_part: d.specified_ng_part,
+                keep_photo_ids: d.keep_photo_ids,
+                staged_photos: d.staged_photos,
             })),
         })),
         resolved_preview: {
@@ -414,6 +528,8 @@ async function persistLinePhotos(
     opts: {
         batchId: number;
         lineId: number;
+        defectId?: number | null;
+        hasDefectCol?: boolean;
         lineIndex: number;
         plant: PlacementPlant;
         actorId: number;
@@ -425,8 +541,10 @@ async function persistLinePhotos(
         filesToDeleteAfterCommit: string[];
     }
 ) {
-    const destDir = path.join(UPLOAD_DIR, 'inspection-photos', opts.plant, String(opts.batchId), String(opts.lineId));
+    const subDir = opts.defectId ? `${opts.lineId}_def_${opts.defectId}` : String(opts.lineId);
+    const destDir = path.join(UPLOAD_DIR, 'inspection-photos', opts.plant, String(opts.batchId), subDir);
     let photoOrder = 0;
+    const maxAllowed = opts.defectId ? MAX_INSPECTION_PHOTOS_PER_DEFECT : MAX_INSPECTION_PHOTOS_PER_LINE;
 
     const addRow = async (
         filename: string,
@@ -437,16 +555,41 @@ async function persistLinePhotos(
         uploadedBy: number | null
     ) => {
         photoOrder += 1;
-        if (photoOrder > MAX_INSPECTION_PHOTOS_PER_LINE) {
-            throw new InspectionValidationError(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`);
+        if (photoOrder > maxAllowed) {
+            throw new InspectionValidationError(
+                opts.defectId
+                    ? `Maksimal ${MAX_INSPECTION_PHOTOS_PER_DEFECT} foto untuk setiap detail NG.`
+                    : `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`
+            );
         }
-        await db.query(
-            `INSERT INTO inspection_line_photos (
-                batch_id, line_id, photo_order, filename, original_name,
-                file_size, mime_type, storage_path, uploaded_by
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-            [opts.batchId, opts.lineId, photoOrder, filename, originalName, fileSize, mimeType, storagePath, uploadedBy]
-        );
+        if (opts.hasDefectCol) {
+            await db.query(
+                `INSERT INTO inspection_line_photos (
+                    batch_id, line_id, defect_id, photo_order, filename, original_name,
+                    file_size, mime_type, storage_path, uploaded_by
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+                [
+                    opts.batchId,
+                    opts.lineId,
+                    opts.defectId ?? null,
+                    photoOrder,
+                    filename,
+                    originalName,
+                    fileSize,
+                    mimeType,
+                    storagePath,
+                    uploadedBy,
+                ]
+            );
+        } else {
+            await db.query(
+                `INSERT INTO inspection_line_photos (
+                    batch_id, line_id, photo_order, filename, original_name,
+                    file_size, mime_type, storage_path, uploaded_by
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                [opts.batchId, opts.lineId, photoOrder, filename, originalName, fileSize, mimeType, storagePath, uploadedBy]
+            );
+        }
     };
 
     for (const keepId of opts.keepPhotoIds) {
@@ -493,8 +636,10 @@ async function insertValidatedLines(
     db: Pick<PoolClient, 'query'>,
     options: {
         hasExt: boolean;
+        hasDefectExt: boolean;
         actorId: number;
         newPhotosByLine?: Map<number, ValidatedPhotoInput[]>;
+        newPhotosByDefect?: Map<string, ValidatedPhotoInput[]>;
         keepPhotoMap?: Map<number, ExistingPhotoRow>;
         writtenPaths: string[];
         filesToDeleteAfterCommit: string[];
@@ -559,26 +704,70 @@ async function insertValidatedLines(
                   ]
               );
         const lineId = lineRes.rows[0].id as number;
-        for (const defect of line.defects) {
-            await db.query(
-                `INSERT INTO inspection_line_defects (
-                    line_id, ng_type_id, ng_type_name_snapshot,
-                    ng_qty, repair_ok_qty, specified_ng_part
-                 ) VALUES ($1,$2,$3,$4,$5,$6)`,
-                [
-                    lineId,
-                    defect.ng_type_id,
-                    defect.ng_type_name_snapshot,
-                    defect.ng_qty,
-                    defect.repair_ok_qty,
-                    defect.specified_ng_part,
-                ]
-            );
+        for (let dIdx = 0; dIdx < line.defects.length; dIdx++) {
+            const defect = line.defects[dIdx];
+            const defRes = options.hasDefectExt
+                ? await db.query(
+                      `INSERT INTO inspection_line_defects (
+                          line_id, ng_type_id, ng_type_name_snapshot,
+                          ng_qty, repair_ok_qty, subpart_id, subpart_name_snapshot, specified_ng_part
+                       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                       RETURNING id`,
+                      [
+                          lineId,
+                          defect.ng_type_id,
+                          defect.ng_type_name_snapshot,
+                          defect.ng_qty,
+                          defect.repair_ok_qty,
+                          defect.subpart_id,
+                          defect.subpart_name_snapshot,
+                          defect.specified_ng_part,
+                      ]
+                  )
+                : await db.query(
+                      `INSERT INTO inspection_line_defects (
+                          line_id, ng_type_id, ng_type_name_snapshot,
+                          ng_qty, repair_ok_qty, specified_ng_part
+                       ) VALUES ($1,$2,$3,$4,$5,$6)
+                       RETURNING id`,
+                      [
+                          lineId,
+                          defect.ng_type_id,
+                          defect.ng_type_name_snapshot,
+                          defect.ng_qty,
+                          defect.repair_ok_qty,
+                          defect.specified_ng_part,
+                      ]
+                  );
+            const defectId = defRes.rows[0].id as number;
+            if (options.hasExt && options.hasDefectExt) {
+                const defKey = `${idx}:${dIdx}`;
+                const defFiles = options.newPhotosByDefect?.get(defKey) || [];
+                if (defect.keep_photo_ids.length || defect.staged_photos.length || defFiles.length) {
+                    await persistLinePhotos(db, {
+                        batchId,
+                        lineId,
+                        defectId,
+                        hasDefectCol: true,
+                        lineIndex: idx,
+                        plant: validated.plant,
+                        actorId: options.actorId,
+                        keepPhotoIds: defect.keep_photo_ids,
+                        keepPhotoMap: options.keepPhotoMap || new Map(),
+                        stagedPhotos: defect.staged_photos,
+                        newFiles: defFiles,
+                        writtenPaths: options.writtenPaths,
+                        filesToDeleteAfterCommit: options.filesToDeleteAfterCommit,
+                    });
+                }
+            }
         }
         if (options.hasExt) {
             await persistLinePhotos(db, {
                 batchId,
                 lineId,
+                defectId: null,
+                hasDefectCol: options.hasDefectExt,
                 lineIndex: idx,
                 plant: validated.plant,
                 actorId: options.actorId,
@@ -600,13 +789,18 @@ async function applyValidatedPayloadToBatch(
     options: {
         actorId: number;
         newPhotosByLine?: Map<number, ValidatedPhotoInput[]>;
+        newPhotosByDefect?: Map<string, ValidatedPhotoInput[]>;
         writtenPaths: string[];
         filesToDeleteAfterCommit: string[];
     }
 ) {
     const hasExt = await hasSimplificationSchema(db);
+    const hasDefectExt = await hasDefectPhotoTroubleSchema(db);
     const keepPhotoMap = new Map<number, ExistingPhotoRow>();
-    const keptIdsAll = new Set<number>(validated.lines.flatMap((l) => l.keep_photo_ids));
+    const keptIdsAll = new Set<number>([
+        ...validated.lines.flatMap((l) => l.keep_photo_ids),
+        ...validated.lines.flatMap((l) => l.defects.flatMap((d) => d.keep_photo_ids)),
+    ]);
 
     if (hasExt) {
         const oldPhotosRes = await db.query(
@@ -683,8 +877,10 @@ async function applyValidatedPayloadToBatch(
     await db.query('DELETE FROM inspection_lines WHERE batch_id = $1', [batchId]);
     await insertValidatedLines(batchId, validated, db, {
         hasExt,
+        hasDefectExt,
         actorId: options.actorId,
         newPhotosByLine: options.newPhotosByLine,
+        newPhotosByDefect: options.newPhotosByDefect,
         keepPhotoMap,
         writtenPaths: options.writtenPaths,
         filesToDeleteAfterCommit: options.filesToDeleteAfterCommit,
@@ -698,9 +894,11 @@ async function loadBatchDetailInternal(
     isSuper: boolean
 ): Promise<InspectionBatchDetail | null> {
     const hasExt = await hasSimplificationSchema(db);
+    const hasDefectExt = await hasDefectPhotoTroubleSchema(db);
     const batchRes = await db.query(
         `SELECT b.id, b.receipt_code, b.operation_id::text AS operation_id,
                 ${hasExt ? 'b.plant, b.qgate_id, b.qgate_name_snapshot AS qgate_name,' : ''}
+                ${hasDefectExt ? 'b.client_submitted_at,' : ''}
                 to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
                 b.shift_id, b.shift_name_snapshot AS shift_name,
                 b.inspector_user_id, b.inspector_name_snapshot AS inspector_name,
@@ -739,10 +937,43 @@ async function loadBatchDetailInternal(
     const lineIds = linesRes.rows.map((l: { id: number }) => l.id);
     const defectsByLine = new Map<number, InspectionDefectRecord[]>();
     const photosByLine = new Map<number, InspectionPhotoRecord[]>();
+    const photosByDefect = new Map<number, InspectionPhotoRecord[]>();
     if (lineIds.length) {
+        if (hasExt) {
+            const photoRes = await db.query(
+                `SELECT id, line_id, ${hasDefectExt ? 'defect_id,' : 'NULL::int AS defect_id,'} photo_order, filename, original_name, file_size, mime_type, created_at
+                 FROM inspection_line_photos
+                 WHERE line_id = ANY($1::int[])
+                 ORDER BY photo_order ASC, id ASC`,
+                [lineIds]
+            );
+            for (const p of photoRes.rows) {
+                const photoObj: InspectionPhotoRecord = {
+                    id: p.id,
+                    photo_order: p.photo_order,
+                    filename: p.filename,
+                    original_name: p.original_name,
+                    file_size: p.file_size,
+                    mime_type: p.mime_type,
+                    view_url: generateSignedPhotoUrl(p.id),
+                    created_at: p.created_at,
+                };
+                if (p.defect_id) {
+                    const dArr = photosByDefect.get(p.defect_id) || [];
+                    dArr.push(photoObj);
+                    photosByDefect.set(p.defect_id, dArr);
+                } else {
+                    const arr = photosByLine.get(p.line_id) || [];
+                    arr.push(photoObj);
+                    photosByLine.set(p.line_id, arr);
+                }
+            }
+        }
         const defRes = await db.query(
             `SELECT d.id, d.line_id, d.ng_type_id, d.ng_type_name_snapshot AS ng_type_name,
-                    d.ng_qty, d.repair_ok_qty, d.specified_ng_part
+                    d.ng_qty, d.repair_ok_qty,
+                    ${hasDefectExt ? "d.subpart_id, d.subpart_name_snapshot AS subpart_name," : "NULL::int AS subpart_id, ''::text AS subpart_name,"}
+                    d.specified_ng_part
              FROM inspection_line_defects d
              WHERE d.line_id = ANY($1::int[])
              ORDER BY d.id ASC`,
@@ -756,32 +987,12 @@ async function loadBatchDetailInternal(
                 ng_type_name: d.ng_type_name,
                 ng_qty: d.ng_qty,
                 repair_ok_qty: d.repair_ok_qty,
+                subpart_id: d.subpart_id ?? null,
+                subpart_name: d.subpart_name || '',
                 specified_ng_part: d.specified_ng_part,
+                photos: photosByDefect.get(d.id) || [],
             });
             defectsByLine.set(d.line_id, arr);
-        }
-        if (hasExt) {
-            const photoRes = await db.query(
-                `SELECT id, line_id, photo_order, filename, original_name, file_size, mime_type, created_at
-                 FROM inspection_line_photos
-                 WHERE line_id = ANY($1::int[])
-                 ORDER BY photo_order ASC, id ASC`,
-                [lineIds]
-            );
-            for (const p of photoRes.rows) {
-                const arr = photosByLine.get(p.line_id) || [];
-                arr.push({
-                    id: p.id,
-                    photo_order: p.photo_order,
-                    filename: p.filename,
-                    original_name: p.original_name,
-                    file_size: p.file_size,
-                    mime_type: p.mime_type,
-                    view_url: generateSignedPhotoUrl(p.id),
-                    created_at: p.created_at,
-                });
-                photosByLine.set(p.line_id, arr);
-            }
         }
     }
 
@@ -850,6 +1061,15 @@ async function loadBatchDetailInternal(
         }
     }
 
+    const troubleRes = hasDefectExt
+        ? await db.query(
+              `SELECT id, status, severity, title, pic_name, registered_at
+               FROM trouble_registrations WHERE batch_id = $1 LIMIT 1`,
+              [batchId]
+          )
+        : { rows: [] };
+    const troubleReg = troubleRes.rows[0] || null;
+
     return {
         id: b.id,
         receipt_code: b.receipt_code,
@@ -876,6 +1096,8 @@ async function loadBatchDetailInternal(
         deleted_by_name: b.deleted_by_name,
         created_at: b.created_at,
         updated_at: b.updated_at,
+        client_submitted_at: b.client_submitted_at || null,
+        trouble_registration: troubleReg,
         totals: summarizeLines(lines),
         lines,
         pending_edit_request: pendingReq,
@@ -885,6 +1107,7 @@ async function loadBatchDetailInternal(
             can_edit_direct: b.status === 'active' && canDirect,
             can_delete: b.status === 'active' && hasPermission(actor.permissions, 'inspection.delete'),
             can_restore: b.status === 'deleted' && isSuper,
+            can_register_trouble: b.status === 'active' && (isSuper || hasPermission(actor.permissions, 'trouble.manage')),
             edit_window_expires_at: expiresAt,
             edit_block_reason: editBlockReason,
         },
@@ -895,7 +1118,8 @@ export async function createInspectionBatch(
     actor: AccessUser,
     rawBody: unknown,
     pool: Pool = defaultPool,
-    photosByLine?: Map<number, UploadedPhotoInput[]>
+    photosByLine?: Map<number, UploadedPhotoInput[]>,
+    photosByDefect?: Map<string, UploadedPhotoInput[]>
 ) {
     if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
         throw new InspectionValidationError('Payload inspeksi harus berupa objek JSON.');
@@ -903,6 +1127,7 @@ export async function createInspectionBatch(
     const body = rawBody as Record<string, unknown>;
     const operationId = validateUuid(body.operation_id, 'operation_id');
     const validatedPhotos = await prepareValidatedPhotos(photosByLine);
+    const validatedDefectPhotos = await prepareValidatedDefectPhotos(photosByDefect);
     const writtenPaths: string[] = [];
     const filesToDeleteAfterCommit: string[] = [];
 
@@ -910,9 +1135,11 @@ export async function createInspectionBatch(
     try {
         await db.query('BEGIN');
         const hasExt = await hasSimplificationSchema(db);
+        const hasDefectExt = await hasDefectPhotoTroubleSchema(db);
         const validated = await validateAndResolveInspectionPayload(actor, body, db, {
             enforceAreaScope: true,
             uploadedPhotoCountsByLine: countMapFromValidatedPhotos(validatedPhotos),
+            uploadedPhotoCountsByDefect: countMapFromDefectPhotos(validatedDefectPhotos),
         });
         const requestHash = canonicalInspectionHash(validated);
         const isSuper = await isSystemSuperAdmin(actor.role_id, db);
@@ -920,7 +1147,52 @@ export async function createInspectionBatch(
         const datePrefix = validated.working_date.replace(/-/g, '');
         const inspectorName = cleanText(actor.name || actor.username, 150) || actor.username;
 
-        const insertRes = hasExt
+        const insertRes = hasExt && hasDefectExt
+            ? await db.query(
+                  `INSERT INTO inspection_batches (
+                      receipt_code, operation_id, request_hash, actor_user_id,
+                      plant, working_date, shift_id, shift_name_snapshot,
+                      inspector_user_id, inspector_name_snapshot,
+                      inspection_type_id, inspection_type_name_snapshot,
+                      working_area_id, working_area_name_snapshot,
+                      qgate_id, qgate_name_snapshot,
+                      client_submitted_at, created_at,
+                      source_type, notes, status
+                   ) VALUES (
+                      'INSP-' || $1 || '-' || lpad(nextval('inspection_receipt_seq')::text, 4, '0'),
+                      $2::uuid, $3, $4,
+                      $5, $6::date, $7, $8,
+                      $9, $10,
+                      $11, $12,
+                      $13, $14,
+                      $15, $16,
+                      $17::timestamptz, COALESCE($17::timestamptz, now()),
+                      'form', $18, 'active'
+                   )
+                   ON CONFLICT (actor_user_id, operation_id) DO NOTHING
+                   RETURNING id`,
+                  [
+                      datePrefix,
+                      operationId,
+                      requestHash,
+                      actor.id,
+                      validated.plant,
+                      validated.working_date,
+                      validated.shift_id,
+                      validated.shift_name_snapshot,
+                      actor.id,
+                      inspectorName,
+                      validated.inspection_type_id,
+                      validated.inspection_type_name_snapshot,
+                      validated.working_area_id,
+                      validated.working_area_name_snapshot,
+                      validated.qgate_id,
+                      validated.qgate_name_snapshot,
+                      validated.client_submitted_at,
+                      validated.notes,
+                  ]
+              )
+            : hasExt
             ? await db.query(
                   `INSERT INTO inspection_batches (
                       receipt_code, operation_id, request_hash, actor_user_id,
@@ -1020,8 +1292,10 @@ export async function createInspectionBatch(
         const batchId = insertRes.rows[0].id as number;
         await insertValidatedLines(batchId, validated, db, {
             hasExt,
+            hasDefectExt,
             actorId: actor.id,
             newPhotosByLine: validatedPhotos,
+            newPhotosByDefect: validatedDefectPhotos,
             writtenPaths,
             filesToDeleteAfterCommit,
         });
@@ -1189,6 +1463,15 @@ export async function listInspections(
         );
     }
 
+    const hasDefectExt = await hasDefectPhotoTroubleSchema(pool);
+    if (hasDefectExt) {
+        if (query.trouble_filter === 'registered') {
+            conditions.push('EXISTS (SELECT 1 FROM trouble_registrations trf WHERE trf.batch_id = b.id)');
+        } else if (query.trouble_filter === 'unregistered') {
+            conditions.push('NOT EXISTS (SELECT 1 FROM trouble_registrations trf WHERE trf.batch_id = b.id)');
+        }
+    }
+
     const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const countRes = await pool.query(
         `SELECT COUNT(*)::int AS total
@@ -1202,6 +1485,7 @@ export async function listInspections(
     const listParams = [...params, limit, offset];
     const rowsRes = await pool.query(
         `SELECT b.id, b.receipt_code, ${hasExt ? "b.plant, b.qgate_name_snapshot AS qgate_name," : "'KIIC'::text AS plant, ''::text AS qgate_name,"}
+                ${hasDefectExt ? 'b.client_submitted_at,' : 'NULL::timestamptz AS client_submitted_at,'}
                 to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
                 b.shift_id, b.shift_name_snapshot AS shift_name,
                 b.inspector_user_id, b.inspector_name_snapshot AS inspector_name,
@@ -1215,10 +1499,12 @@ export async function listInspections(
                 COALESCE(agg.total_instant_repair, 0)::int AS total_instant_repair,
                 COALESCE(agg.part_summary, '') AS part_summary,
                 ${hasExt ? '(SELECT COUNT(*)::int FROM inspection_line_photos p WHERE p.batch_id = b.id)' : '0'} AS photo_count,
+                ${hasDefectExt ? 'tr.id AS trouble_registration_id, tr.status AS trouble_status, tr.severity AS trouble_severity,' : 'NULL::int AS trouble_registration_id, NULL::text AS trouble_status, NULL::text AS trouble_severity,'}
                 req.id AS pending_edit_request_id,
                 req.created_at AS pending_edit_requested_at
          FROM inspection_batches b
          LEFT JOIN users u ON u.id = b.inspector_user_id
+         ${hasDefectExt ? 'LEFT JOIN trouble_registrations tr ON tr.batch_id = b.id' : ''}
          LEFT JOIN LATERAL (
             SELECT COUNT(*)::int AS line_count,
                    COALESCE(SUM(l.total_ok), 0)::int AS total_ok,
@@ -1244,6 +1530,7 @@ export async function listInspections(
     const canDirect = isSuper || hasPermission(actor.permissions, 'inspection.edit_all');
     const canDelete = hasPermission(actor.permissions, 'inspection.delete');
     const canEditOwn = hasPermission(actor.permissions, 'inspection.edit_own');
+    const canRegisterTrouble = isSuper || hasPermission(actor.permissions, 'trouble.manage');
 
     const items = rowsRes.rows.map((r: Record<string, unknown>) => {
         const createdMs = new Date(r.created_at as string).getTime();
@@ -1262,6 +1549,7 @@ export async function listInspections(
             can_edit_direct: r.status === 'active' && canDirect,
             can_delete: r.status === 'active' && canDelete,
             can_restore: r.status === 'deleted' && isSuper,
+            can_register_trouble: r.status === 'active' && canRegisterTrouble,
         };
     });
 
@@ -1280,6 +1568,7 @@ export async function listInspections(
             can_delete: canDelete,
             can_edit_all: canDirect,
             can_edit_own: canEditOwn,
+            can_register_trouble: canRegisterTrouble,
         },
     };
 }
@@ -1316,7 +1605,8 @@ export async function createEditRequest(
     rawBatchId: unknown,
     rawBody: unknown,
     pool: Pool = defaultPool,
-    photosByLine?: Map<number, UploadedPhotoInput[]>
+    photosByLine?: Map<number, UploadedPhotoInput[]>,
+    photosByDefect?: Map<string, UploadedPhotoInput[]>
 ) {
     const batchId = parseStrictPositiveInt(rawBatchId);
     if (!batchId) fail(400, 'ID batch inspeksi tidak valid.');
@@ -1331,6 +1621,7 @@ export async function createEditRequest(
             ? body.proposed_payload
             : body;
     const validatedPhotos = await prepareValidatedPhotos(photosByLine);
+    const validatedDefectPhotos = await prepareValidatedDefectPhotos(photosByDefect);
     const stagedWrittenPaths: string[] = [];
 
     const db = await pool.connect();
@@ -1398,23 +1689,42 @@ export async function createEditRequest(
         const validated = await validateAndResolveInspectionPayload(actor, rawProposed, db, {
             enforceAreaScope: true,
             uploadedPhotoCountsByLine: countMapFromValidatedPhotos(validatedPhotos),
+            uploadedPhotoCountsByDefect: countMapFromDefectPhotos(validatedDefectPhotos),
         });
         const pendingDir = path.join(UPLOAD_DIR, 'inspection-photos', 'pending', String(batchId));
         for (let idx = 0; idx < validated.lines.length; idx++) {
             const files = validatedPhotos.get(idx) || [];
-            if (!files.length) continue;
-            await fs.promises.mkdir(pendingDir, { recursive: true });
-            for (const file of files) {
-                const filename = `${randomUUID()}.${file.ext}`;
-                const destAbs = path.join(pendingDir, filename);
-                stagedWrittenPaths.push(destAbs);
-                await fs.promises.writeFile(destAbs, file.buffer);
-                validated.lines[idx].staged_photos.push({
-                    staged_rel_path: path.relative(UPLOAD_DIR, destAbs),
-                    original_name: file.original_name,
-                    mime_type: file.mime_type,
-                    file_size: file.file_size,
-                });
+            if (files.length) {
+                await fs.promises.mkdir(pendingDir, { recursive: true });
+                for (const file of files) {
+                    const filename = `${randomUUID()}.${file.ext}`;
+                    const destAbs = path.join(pendingDir, filename);
+                    stagedWrittenPaths.push(destAbs);
+                    await fs.promises.writeFile(destAbs, file.buffer);
+                    validated.lines[idx].staged_photos.push({
+                        staged_rel_path: path.relative(UPLOAD_DIR, destAbs),
+                        original_name: file.original_name,
+                        mime_type: file.mime_type,
+                        file_size: file.file_size,
+                    });
+                }
+            }
+            for (let dIdx = 0; dIdx < validated.lines[idx].defects.length; dIdx++) {
+                const dFiles = validatedDefectPhotos.get(`${idx}:${dIdx}`) || [];
+                if (!dFiles.length) continue;
+                await fs.promises.mkdir(pendingDir, { recursive: true });
+                for (const file of dFiles) {
+                    const filename = `${randomUUID()}.${file.ext}`;
+                    const destAbs = path.join(pendingDir, filename);
+                    stagedWrittenPaths.push(destAbs);
+                    await fs.promises.writeFile(destAbs, file.buffer);
+                    validated.lines[idx].defects[dIdx].staged_photos.push({
+                        staged_rel_path: path.relative(UPLOAD_DIR, destAbs),
+                        original_name: file.original_name,
+                        mime_type: file.mime_type,
+                        file_size: file.file_size,
+                    });
+                }
             }
         }
 
@@ -1771,7 +2081,8 @@ export async function updateInspectionDirect(
     rawBatchId: unknown,
     rawBody: unknown,
     pool: Pool = defaultPool,
-    photosByLine?: Map<number, UploadedPhotoInput[]>
+    photosByLine?: Map<number, UploadedPhotoInput[]>,
+    photosByDefect?: Map<string, UploadedPhotoInput[]>
 ) {
     const batchId = parseStrictPositiveInt(rawBatchId);
     if (!batchId) fail(400, 'ID batch inspeksi tidak valid.');
@@ -1781,6 +2092,7 @@ export async function updateInspectionDirect(
     const body = rawBody as Record<string, unknown>;
     const editNote = cleanText(body.reason || body.notes, 500);
     const validatedPhotos = await prepareValidatedPhotos(photosByLine);
+    const validatedDefectPhotos = await prepareValidatedDefectPhotos(photosByDefect);
     const writtenPaths: string[] = [];
     const filesToDeleteAfterCommit: string[] = [];
 
@@ -1810,11 +2122,13 @@ export async function updateInspectionDirect(
         const validated = await validateAndResolveInspectionPayload(actor, body, db, {
             enforceAreaScope: !isSuper,
             uploadedPhotoCountsByLine: countMapFromValidatedPhotos(validatedPhotos),
+            uploadedPhotoCountsByDefect: countMapFromDefectPhotos(validatedDefectPhotos),
         });
         const beforeBatch = await fetchBatchSnapshotForAudit(batchId, db);
         await applyValidatedPayloadToBatch(batchId, validated, db, {
             actorId: actor.id,
             newPhotosByLine: validatedPhotos,
+            newPhotosByDefect: validatedDefectPhotos,
             writtenPaths,
             filesToDeleteAfterCommit,
         });

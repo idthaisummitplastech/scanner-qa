@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, getToken, resolveApiUrl } from '../utils/api';
 import { generateUuid } from '../utils/browser';
+import { TableRowsSkeleton } from '../components/Skeleton';
 
 interface ReconciliationTotals {
     source: {
@@ -757,12 +758,7 @@ export const ExcelImportPage: React.FC<{ forcedPlant?: 'KIIC' | 'GIIC' }> = ({ f
                             </thead>
                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                 {loadingJobs ? (
-                                    <tr>
-                                        <td colSpan={6} className="px-4 py-8 text-center">
-                                            <Loader2 className="w-4 h-4 animate-spin inline mr-2 text-teal-500" />
-                                            Memuat riwayat import...
-                                        </td>
-                                    </tr>
+                                    <TableRowsSkeleton rows={5} columns={6} label="Memuat riwayat import..." />
                                 ) : jobs.length === 0 ? (
                                     <tr>
                                         <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
@@ -858,12 +854,7 @@ export const ExcelImportPage: React.FC<{ forcedPlant?: 'KIIC' | 'GIIC' }> = ({ f
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                     {loadingAliases ? (
-                                        <tr>
-                                            <td colSpan={5} className="px-4 py-8 text-center">
-                                                <Loader2 className="w-4 h-4 animate-spin inline mr-2 text-teal-500" />
-                                                Memuat daftar inspector...
-                                            </td>
-                                        </tr>
+                                        <TableRowsSkeleton rows={5} columns={5} label="Memuat daftar inspector..." />
                                     ) : aliases.length === 0 ? (
                                         <tr>
                                             <td colSpan={5} className="px-4 py-8 text-center text-slate-500">

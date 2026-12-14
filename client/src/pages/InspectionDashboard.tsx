@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Activity,
     AlertCircle,
@@ -8,7 +8,10 @@ import {
     ChevronLeft,
     ChevronRight,
     Download,
+    ExternalLink,
     Factory,
+    Flame,
+    Image as ImageIcon,
     Layers,
     Loader2,
     Package,
@@ -18,10 +21,57 @@ import {
     TrendingUp,
     Users,
     Wrench,
+    X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { DropdownMenu } from '../components/DropdownMenu';
+import { RollingNumber } from '../components/RollingNumber';
 import { apiRequest, downloadAuthenticatedFile } from '../utils/api';
+import { toFriendlyErrorMessage } from '../utils/friendlyError';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { DashboardSkeleton, DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
+import { useReducedMotion } from 'motion/react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+
+interface RepeatSpesifikNgItem {
+    part_number: string;
+    part_name: string;
+    model: string;
+    customer: string;
+    spesifik_part_ng: string;
+    ng_types: string;
+    occurrence_count: number;
+    total_ng_qty: number;
+    total_repair_ok: number;
+    last_seen_date: string;
+    first_seen_date: string;
+}
+
+interface RepeatNgIncident {
+    batch_id: number;
+    receipt_code: string;
+    plant: string;
+    working_date: string;
+    shift_name: string;
+    working_area_name: string;
+    qgate_name: string;
+    inspector_name: string;
+    created_at: string;
+    part_number: string;
+    part_name: string;
+    model: string;
+    customer: string;
+    defect_id: number;
+    ng_type_name: string;
+    spesifik_part_ng: string;
+    ng_qty: number;
+    repair_ok_qty: number;
+    trouble_id: number | null;
+    trouble_status: string | null;
+    trouble_severity: string | null;
+    photos: Array<{ id: number; original_name: string; view_url: string }>;
+}
 
 interface DashboardSummaryResponse {
     filters: {
@@ -117,6 +167,7 @@ interface DashboardSummaryResponse {
         final_ng: number;
         ng_rate: number | null;
     }[];
+    repeat_spesifik_ng?: RepeatSpesifikNgItem[];
     filter_options: {
         working_areas: { id: number; name: string }[];
         shifts: { id: number; name: string }[];
@@ -167,6 +218,8 @@ function getJakartaDate(offsetDays = 0): string {
 export const InspectionDashboard: React.FC = () => {
     const { can } = useAuth();
     const canExport = can('inspection_dashboard.export');
+    const prefersReduced = useReducedMotion();
+    const kpiContainerRef = useRef<HTMLDivElement>(null);
 
     const [fromDate, setFromDate] = useState<string>(() => `${getJakartaDate().slice(0, 7)}-01`);
     const [toDate, setToDate] = useState<string>(() => getJakartaDate());
@@ -194,6 +247,56 @@ export const InspectionDashboard: React.FC = () => {
     const [loadingRecords, setLoadingRecords] = useState(true);
     const [exporting, setExporting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const [repeatModal, setRepeatModal] = useState<{
+        item: RepeatSpesifikNgItem;
+        loading: boolean;
+        incidents: RepeatNgIncident[];
+        total_ng_qty: number;
+        error: string | null;
+    } | null>(null);
+    const repeatModalRef = useRef<HTMLDivElement>(null);
+    useDialogFocus(repeatModalRef, () => setRepeatModal(null), false, Boolean(repeatModal));
+
+    const openRepeatDetail = async (item: RepeatSpesifikNgItem) => {
+        setRepeatModal({
+            item,
+            loading: true,
+            incidents: [],
+            total_ng_qty: item.total_ng_qty,
+            error: null,
+        });
+        try {
+            const params = new URLSearchParams({
+                part_number: item.part_number,
+                spesifik_part_ng: item.spesifik_part_ng,
+            });
+            if (plantFilter) params.set('plant', plantFilter);
+            const res = await apiRequest<{
+                incidents: RepeatNgIncident[];
+                total_ng_qty: number;
+            }>(`/inspection-dashboard/repeat-ng-detail?${params.toString()}`);
+            setRepeatModal((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          loading: false,
+                          incidents: res.incidents || [],
+                          total_ng_qty: res.total_ng_qty ?? item.total_ng_qty,
+                      }
+                    : null
+            );
+        } catch (err) {
+            setRepeatModal((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          loading: false,
+                          error: toFriendlyErrorMessage(err, 'Gagal memuat riwayat kejadian NG berulang.'),
+                      }
+                    : null
+            );
+        }
+    };
 
     const buildQueryParams = useCallback(() => {
         const params = new URLSearchParams();
@@ -243,7 +346,7 @@ export const InspectionDashboard: React.FC = () => {
             setSummary(res);
         } catch (err) {
             setErrorMsg(
-                err instanceof Error ? err.message : 'Gagal memuat ringkasan Dashboard Inspeksi.'
+                toFriendlyErrorMessage(err, 'Gagal memuat ringkasan Dashboard Inspeksi.')
             );
         } finally {
             setLoadingSummary(false);
@@ -264,7 +367,7 @@ export const InspectionDashboard: React.FC = () => {
             setRecTotal(res.pagination?.total || 0);
             setRecTotalPages(res.pagination?.total_pages || 1);
         } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat tabel data inspeksi.');
+            setErrorMsg(toFriendlyErrorMessage(err, 'Gagal memuat tabel data inspeksi.'));
         } finally {
             setLoadingRecords(false);
         }
@@ -307,7 +410,7 @@ export const InspectionDashboard: React.FC = () => {
                 `dashboard_inspeksi_${getJakartaDate()}.xlsx`
             );
         } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : 'Gagal mengekspor Excel.');
+            setErrorMsg(toFriendlyErrorMessage(err, 'Gagal mengekspor Excel Dashboard.'));
         } finally {
             setExporting(false);
         }
@@ -317,6 +420,8 @@ export const InspectionDashboard: React.FC = () => {
     const trendData = summary?.trend || [];
     const paretoData = summary?.pareto || [];
     const areaData = summary?.by_area || [];
+    const repeatNgData = summary?.repeat_spesifik_ng || [];
+    const maxRepeatOccurrences = Math.max(1, ...repeatNgData.map((r) => r.occurrence_count));
 
     // SVG Trend Dimensions
     const svgW = 640;
@@ -362,6 +467,25 @@ export const InspectionDashboard: React.FC = () => {
         : fromDate.endsWith('-01-01')
           ? 'Tahun Ini'
           : 'Periode';
+
+    useGSAP(
+        () => {
+            if (prefersReduced || !summary?.kpis) return;
+            gsap.from('.insp-kpi-card', {
+                y: 12,
+                opacity: 0,
+                duration: 0.38,
+                stagger: 0.045,
+                ease: 'power2.out',
+                clearProps: 'transform,opacity',
+            });
+        },
+        { scope: kpiContainerRef, dependencies: [Boolean(summary?.kpis)] }
+    );
+
+    if (loadingSummary && !summary) {
+        return <DashboardSkeleton label="Memuat Dashboard Inspeksi..." />;
+    }
 
     return (
         <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5">
@@ -672,95 +796,205 @@ export const InspectionDashboard: React.FC = () => {
             )}
 
             {/* 8 KPI Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+            <div ref={kpiContainerRef} className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">Total Diperiksa</span>
                         <Activity className="w-4 h-4 text-teal-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-slate-900 dark:text-white">
-                        {(kpis?.total_checked ?? 0).toLocaleString('id-ID')}
+                        <RollingNumber value={kpis?.total_checked ?? 0} />
                     </p>
                     <p className="text-[11px] text-slate-500">Total OK + Total NG</p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">Total OK</span>
                         <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-emerald-600 dark:text-emerald-400">
-                        {(kpis?.total_ok ?? 0).toLocaleString('id-ID')}
+                        <RollingNumber value={kpis?.total_ok ?? 0} />
                     </p>
                     <p className="text-[11px] text-slate-500">Lolos pemeriksaan awal</p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">Total NG</span>
                         <AlertTriangle className="w-4 h-4 text-rose-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-rose-600 dark:text-rose-400">
-                        {(kpis?.total_ng ?? 0).toLocaleString('id-ID')}
+                        <RollingNumber value={kpis?.total_ng ?? 0} />
                     </p>
                     <p className="text-[11px] text-slate-500">Temuan cacat sebelum repair</p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">NG Rate</span>
                         <TrendingUp className="w-4 h-4 text-amber-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-amber-600 dark:text-amber-400">
-                        {kpis?.ng_rate !== null && kpis?.ng_rate !== undefined ? `${kpis.ng_rate}%` : '–'}
+                        {kpis?.ng_rate !== null && kpis?.ng_rate !== undefined ? (
+                            <RollingNumber value={kpis.ng_rate} decimals={2} suffix="%" />
+                        ) : (
+                            '–'
+                        )}
                     </p>
                     <p className="text-[11px] text-slate-500">Total NG ÷ Total Diperiksa</p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">OK Setelah Repair</span>
                         <Wrench className="w-4 h-4 text-cyan-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-cyan-600 dark:text-cyan-400">
-                        {(kpis?.total_instant_repair ?? 0).toLocaleString('id-ID')}
+                        <RollingNumber value={kpis?.total_instant_repair ?? 0} />
                     </p>
-                    <p className="text-[11px] text-slate-500">Instant repair berhasil OK</p>
+                    <p className="text-[11px] text-slate-500">Repair OK berhasil</p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">NG Akhir</span>
                         <AlertCircle className="w-4 h-4 text-rose-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-slate-900 dark:text-white">
-                        {(kpis?.final_ng ?? 0).toLocaleString('id-ID')}
+                        <RollingNumber value={kpis?.final_ng ?? 0} />
                     </p>
-                    <p className="text-[11px] text-slate-500">Total NG − OK Repair</p>
+                    <p className="text-[11px] text-slate-500">Total NG − Repair OK</p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">Jumlah Batch</span>
                         <Layers className="w-4 h-4 text-indigo-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-slate-900 dark:text-white">
-                        {(kpis?.batch_count ?? 0).toLocaleString('id-ID')}
+                        <RollingNumber value={kpis?.batch_count ?? 0} />
                     </p>
                     <p className="text-[11px] text-slate-500">{kpis?.line_count ?? 0} baris part</p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
+                <div className="insp-kpi-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11192c] p-4 space-y-1.5 shadow-sm">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold uppercase">Part Berbeda</span>
                         <Package className="w-4 h-4 text-purple-500" />
                     </div>
                     <p className="text-2xl font-black font-mono text-slate-900 dark:text-white">
-                        {(kpis?.distinct_parts ?? 0).toLocaleString('id-ID')}
+                        <RollingNumber value={kpis?.distinct_parts ?? 0} />
                     </p>
                     <p className="text-[11px] text-slate-500">Part unik diperiksa</p>
                 </div>
             </div>
+
+            {/* Interactive Repeat-NG Panel: Part + Spesifik Part NG Terulang */}
+            <section className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-[#11192c] p-5 space-y-4 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                            <Flame className="w-5 h-5" />
+                        </div>
+                        <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                                    Deteksi NG Berulang · Part &amp; Spesifik Part NG Sama
+                                </h2>
+                                <span className="rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 px-2.5 py-0.5 text-[11px] font-bold">
+                                    {repeatNgData.length} pola terulang
+                                </span>
+                            </div>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                                Menampilkan part yang mengalami NG berulang (≥ 2 batch) pada <strong>Spesifik Part NG</strong> yang sama. Klik grafik atau baris mana saja untuk melihat kronologi, foto NG, dan status Trouble.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                {repeatNgData.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 py-8 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                        Belum ditemukan pola NG berulang pada kombinasi Part + Spesifik Part NG dalam periode filter ini.
+                    </div>
+                ) : (
+                    <div className="space-y-2.5">
+                        {repeatNgData.map((item, idx) => {
+                            const widthPct = Math.max(
+                                12,
+                                Math.round((item.occurrence_count / maxRepeatOccurrences) * 100)
+                            );
+                            const severityMeta =
+                                item.occurrence_count >= 5
+                                    ? {
+                                          label: 'KRITIS',
+                                          badge: 'bg-rose-600 text-white',
+                                          bar: 'bg-gradient-to-r from-rose-600 to-rose-500',
+                                      }
+                                    : item.occurrence_count >= 3
+                                      ? {
+                                            label: 'TINGGI',
+                                            badge: 'bg-amber-500 text-slate-950',
+                                            bar: 'bg-gradient-to-r from-amber-500 to-orange-500',
+                                        }
+                                      : {
+                                            label: 'PANTAU',
+                                            badge: 'bg-indigo-600 text-white',
+                                            bar: 'bg-gradient-to-r from-teal-500 to-indigo-500',
+                                        };
+                            return (
+                                <button
+                                    key={`${item.part_number}-${item.spesifik_part_ng}-${idx}`}
+                                    type="button"
+                                    onClick={() => void openRepeatDetail(item)}
+                                    className="w-full text-left rounded-xl border border-slate-200 dark:border-slate-800 hover:border-rose-400 dark:hover:border-rose-500/70 bg-slate-50/70 dark:bg-slate-900/50 hover:bg-rose-50/40 dark:hover:bg-rose-950/20 p-3.5 transition group focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+                                >
+                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                            <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold tracking-wide ${severityMeta.badge}`}>
+                                                {severityMeta.label} · {item.occurrence_count}×
+                                            </span>
+                                            <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                                                {item.part_number}
+                                            </span>
+                                            <span className="rounded-md bg-indigo-100 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:text-indigo-200">
+                                                Spesifik Part NG: {item.spesifik_part_ng}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-3 text-xs font-mono shrink-0">
+                                            <span className="font-bold text-rose-600 dark:text-rose-400">
+                                                {item.total_ng_qty.toLocaleString('id-ID')} pcs NG
+                                            </span>
+                                            <span className="text-[11px] text-teal-600 dark:text-teal-300 font-sans font-semibold inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                                                Detail <ExternalLink className="w-3 h-3" />
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden mb-2">
+                                        <div
+                                            className={`h-full rounded-full ${severityMeta.bar} transition-all duration-300`}
+                                            style={{ width: `${widthPct}%` }}
+                                        />
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                                        <span className="truncate">
+                                            {item.part_name || '-'} {item.customer ? `· ${item.customer}` : ''} · Jenis NG:{' '}
+                                            <strong className="text-slate-800 dark:text-slate-200">
+                                                {item.ng_types || '-'}
+                                            </strong>
+                                        </span>
+                                        <span className="font-mono shrink-0">
+                                            {item.first_seen_date === item.last_seen_date
+                                                ? `Terakhir: ${item.last_seen_date}`
+                                                : `${item.first_seen_date} s/d ${item.last_seen_date}`}
+                                        </span>
+                                    </div>
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
+            </section>
 
             {/* Charts Row 1: Trend + Pareto */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1098,12 +1332,7 @@ export const InspectionDashboard: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {loadingRecords ? (
-                                <tr>
-                                    <td colSpan={7} className="px-4 py-8 text-center">
-                                        <Loader2 className="w-4 h-4 animate-spin inline mr-2 text-teal-500" />
-                                        Memuat data...
-                                    </td>
-                                </tr>
+                                <TableRowsSkeleton rows={6} columns={7} label="Memuat data inspeksi..." />
                             ) : records.length === 0 ? (
                                 <tr>
                                     <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
@@ -1186,6 +1415,132 @@ export const InspectionDashboard: React.FC = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Popup Modal Detail NG Berulang */}
+            {repeatModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5">
+                    <div
+                        ref={repeatModalRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="repeat-ng-modal-title"
+                        tabIndex={-1}
+                        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11192c] shadow-2xl focus:outline-none overflow-hidden"
+                    >
+                        <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-4 bg-rose-50/60 dark:bg-rose-950/20">
+                            <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 text-white px-2.5 py-0.5 text-[11px] font-bold">
+                                        <Flame className="w-3 h-3" /> NG Berulang ({repeatModal.item.occurrence_count}× Batch)
+                                    </span>
+                                    <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                                        {repeatModal.item.part_number}
+                                    </span>
+                                </div>
+                                <h3
+                                    id="repeat-ng-modal-title"
+                                    className="text-base font-bold text-slate-900 dark:text-white"
+                                >
+                                    Spesifik Part NG: {repeatModal.item.spesifik_part_ng}
+                                </h3>
+                                <p className="text-xs text-slate-600 dark:text-slate-300">
+                                    {repeatModal.item.part_name || '-'} · Model: {repeatModal.item.model || '-'} · Customer:{' '}
+                                    {repeatModal.item.customer || '-'} · Total NG:{' '}
+                                    <strong className="text-rose-600 dark:text-rose-400">
+                                        {repeatModal.total_ng_qty.toLocaleString('id-ID')} pcs
+                                    </strong>
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setRepeatModal(null)}
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+                            {repeatModal.loading ? (
+                                <DetailCardsSkeleton count={3} label="Memuat riwayat kejadian NG berulang..." />
+                            ) : repeatModal.error ? (
+                                <div className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 p-4 text-xs text-rose-700 dark:text-rose-200">
+                                    {repeatModal.error}
+                                </div>
+                            ) : repeatModal.incidents.length === 0 ? (
+                                <div className="py-10 text-center text-xs text-slate-500">
+                                    Tidak ditemukan rincian kejadian untuk kombinasi ini.
+                                </div>
+                            ) : (
+                                repeatModal.incidents.map((inc, idx) => (
+                                    <div
+                                        key={`${inc.defect_id}-${idx}`}
+                                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-4 space-y-2.5"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                                <span className="font-mono font-bold text-teal-700 dark:text-teal-300">
+                                                    {inc.receipt_code}
+                                                </span>
+                                                <span className="rounded bg-slate-200 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                                    {inc.plant}
+                                                </span>
+                                                <span className="text-slate-600 dark:text-slate-300">
+                                                    {inc.working_date} · {inc.shift_name}
+                                                </span>
+                                                {inc.trouble_id && (
+                                                    <span className="rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 px-2 py-0.5 text-[10px] font-bold uppercase">
+                                                        Trouble: {inc.trouble_status || 'open'}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
+                                                NG {inc.ng_qty} pcs · Repair OK {inc.repair_ok_qty}
+                                            </div>
+                                        </div>
+                                        <div className="text-xs text-slate-700 dark:text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
+                                            <span>
+                                                <strong>Jenis NG:</strong> {inc.ng_type_name}
+                                            </span>
+                                            <span>
+                                                <strong>Area:</strong> {inc.working_area_name}
+                                                {inc.qgate_name ? ` (${inc.qgate_name})` : ''}
+                                            </span>
+                                            <span>
+                                                <strong>Inspector:</strong> {inc.inspector_name}
+                                            </span>
+                                        </div>
+                                        {inc.photos && inc.photos.length > 0 ? (
+                                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                                                {inc.photos.map((ph) => (
+                                                    <a
+                                                        key={ph.id}
+                                                        href={ph.view_url}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        title={ph.original_name}
+                                                        className="block rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden hover:border-teal-500"
+                                                    >
+                                                        <img
+                                                            src={ph.view_url}
+                                                            alt={ph.original_name}
+                                                            className="w-24 h-16 object-cover"
+                                                        />
+                                                    </a>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+                                                <ImageIcon className="w-3 h-3" /> Tidak ada foto lampiran pada kejadian ini.
+                                            </div>
+                                        )}
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

@@ -22,6 +22,11 @@ import inspectionDashboardRouter from "./routes/inspectionDashboard";
 import auditRouter from "./routes/audit";
 import appReleaseRouter from "./routes/appRelease";
 import networkRouter, { trackApiRequestLoad } from "./routes/network";
+import troubleRouter from "./routes/trouble";
+import presenceRouter from "./routes/presence";
+import sopRouter from "./routes/sop";
+import appConfigRouter from "./routes/appConfig";
+import { apiStudioAdminRouter, externalApiConsumerRouter } from "./routes/apiStudio";
 
 dotenv.config();
 dotenv.config({ path: path.join(__dirname, "../.env") });
@@ -114,6 +119,12 @@ app.use("/api/inspection-dashboard", inspectionDashboardRouter);
 app.use("/api/audit-logs", auditRouter);
 app.use("/api/app-release", appReleaseRouter);
 app.use("/api/network", networkRouter);
+app.use("/api/trouble", troubleRouter);
+app.use("/api/presence", presenceRouter);
+app.use("/api/sop", sopRouter);
+app.use("/api/app-config", appConfigRouter);
+app.use("/api/studio", apiStudioAdminRouter);
+app.use("/api/external/v1", externalApiConsumerRouter);
 
 // Note: /uploads is NOT statically exposed to prevent bypassing HMAC-signed URL authorization (NEW-01)
 

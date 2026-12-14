@@ -1,0 +1,92 @@
+import React, { useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
+import Lenis from 'lenis';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+
+gsap.registerPlugin(ScrollTrigger);
+
+/**
+ * Provides smooth inertial scrolling (Lenis synced to GSAP ticker) across desktop & mobile WebView.
+ * Automatically disables smooth scroll if user prefers reduced motion or inside modals (`role="dialog"`).
+ */
+export const SmoothScrollProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { pathname } = useLocation();
+  const prefersReduced = useReducedMotion();
+  const lenisRef = useRef<Lenis | null>(null);
+
+  useEffect(() => {
+    if (prefersReduced) return;
+
+    const lenis = new Lenis({
+      duration: 1.05,
+      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      smoothWheel: true,
+      touchMultiplier: 1.4,
+      prevent: (node) =>
+        Boolean(node.closest('[data-lenis-prevent], [role="dialog"], .no-lenis')),
+    });
+
+    lenisRef.current = lenis;
+    lenis.on('scroll', ScrollTrigger.update);
+
+    const onTick = (time: number) => {
+      lenis.raf(time * 1000);
+    };
+    gsap.ticker.add(onTick);
+    gsap.ticker.lagSmoothing(0);
+
+    return () => {
+      gsap.ticker.remove(onTick);
+      lenis.destroy();
+      lenisRef.current = null;
+    };
+  }, [prefersReduced]);
+
+  useEffect(() => {
+    if (lenisRef.current) {
+      lenisRef.current.scrollTo(0, { immediate: true });
+    } else if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0 });
+    }
+    const raf = window.requestAnimationFrame(() => ScrollTrigger.refresh());
+    return () => window.cancelAnimationFrame(raf);
+  }, [pathname]);
+
+  return <>{children}</>;
+};
+
+/**
+ * Shared route entrance & exit stage powered by AnimatePresence.
+ */
+export const AnimatedRouteStage: React.FC<{
+  routeKey: string;
+  children: React.ReactNode;
+}> = ({ routeKey, children }) => {
+  const prefersReduced = useReducedMotion();
+
+  if (prefersReduced) {
+    return <>{children}</>;
+  }
+
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={routeKey}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -6 }}
+        transition={{
+          type: 'spring',
+          stiffness: 380,
+          damping: 32,
+          mass: 0.72,
+        }}
+        className="w-full"
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  );
+};

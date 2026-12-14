@@ -4,12 +4,17 @@ import {
     Barcode,
     Camera,
     CheckCircle2,
+    CloudOff,
+    CloudUpload,
     Copy,
     History,
     ImagePlus,
     Loader2,
+    Lock,
     MapPin,
     Plus,
+    QrCode,
+    RefreshCw,
     RotateCcw,
     Save,
     Search,
@@ -22,6 +27,19 @@ import { useAuth } from '../context/AuthContext';
 import { ApiError, apiRequest } from '../utils/api';
 import { generateUuid } from '../utils/browser';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { QrBarcodeScannerModal } from '../components/QrBarcodeScannerModal';
+import { FormPageSkeleton } from '../components/Skeleton';
+import { isConnectivityFailure, toFriendlyErrorMessage } from '../utils/friendlyError';
+import { hapticSuccess, hapticTap } from '../utils/haptics';
+import {
+    OfflineInspectionItem,
+    OfflineQueuedPhoto,
+    enqueueOfflineInspection,
+    listOfflineInspections,
+    removeOfflineInspection,
+    subscribeOfflineOutbox,
+    syncOfflineInspections,
+} from '../utils/offlineInspectionQueue';
 import {
     PlacementDetectionResult,
     PlacementPlant,
@@ -139,9 +157,11 @@ export interface LinePhotoDraft {
 export interface FormDefectDraft {
     localKey: string;
     ng_type_id: string;
+    subpart_id: string;
     ng_qty: string;
     repair_ok_qty: string;
     specified_ng_part: string;
+    photos: LinePhotoDraft[];
 }
 
 export interface FormLineDraft {
@@ -221,13 +241,15 @@ export function createBlankLine(defaultMethodId = ''): FormLineDraft {
     };
 }
 
-export function createBlankDefect(ngQty = '1', repairOkQty = '0'): FormDefectDraft {
+export function createBlankDefect(ngQty = '1', repairOkQty = '0', defaultSubpartId = ''): FormDefectDraft {
     return {
         localKey: generateUuid(),
         ng_type_id: '',
+        subpart_id: defaultSubpartId,
         ng_qty: ngQty,
         repair_ok_qty: repairOkQty,
         specified_ng_part: '',
+        photos: [],
     };
 }
 
@@ -719,6 +741,9 @@ export const InspectionForm: React.FC = () => {
     const { user, can } = useAuth();
     const navigate = useNavigate();
     const canSwitchPlantManually = can('user.manage') || can('role.manage') || can('master.manage');
+    const canSelectLocationManually =
+        canSwitchPlantManually ||
+        (Boolean(user?.role) && !/\boperator\b/i.test(user!.role));
     const isCustomerPlacement = user?.plant === 'CUSTOMER';
 
     const [options, setOptions] = useState<IrqOptionsPayload | null>(null);
@@ -745,23 +770,31 @@ export const InspectionForm: React.FC = () => {
     const [workingAreaId, setWorkingAreaId] = useState<string>('');
     const [shiftId, setShiftId] = useState<string>('');
     const [qgateId, setQgateId] = useState<string>('');
-    const qgateSelectRef = useRef<HTMLSelectElement>(null);
+    const [cameraScanOpen, setCameraScanOpen] = useState(false);
     const [areaBarcodeLoading, setAreaBarcodeLoading] = useState(false);
     const [areaBarcodeNotice, setAreaBarcodeNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+    const [honeywellBuffer, setHoneywellBuffer] = useState('');
+    const honeywellInputRef = useRef<HTMLInputElement>(null);
+    const honeywellDebounceRef = useRef<number | null>(null);
+    const lastHardwareScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
     const [lines, setLines] = useState<FormLineDraft[]>([createBlankLine()]);
 
     const [fieldErrors, setFieldErrors] = useState<FieldErrorEntry[]>([]);
     const [submitError, setSubmitError] = useState<string | null>(null);
     const [uncertainWarning, setUncertainWarning] = useState<string | null>(null);
     const [draftMessage, setDraftMessage] = useState<string | null>(null);
+    const [offlineSavedBanner, setOfflineSavedBanner] = useState<string | null>(null);
+    const [offlineQueue, setOfflineQueue] = useState<OfflineInspectionItem[]>([]);
+    const [syncingOffline, setSyncingOffline] = useState(false);
     const [restoredFromDraft, setRestoredFromDraft] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [receipt, setReceipt] = useState<ReceiptState | null>(null);
 
     const receiptModalRef = useRef<HTMLDivElement>(null);
 
-    const draftKey = user ? `qgate_inspection_draft_v2_${user.id}` : null;
+    const draftKey = user ? `qgate_inspection_draft_v3_${user.id}` : null;
     const stickyAreaKey = user ? `qgate_sticky_area_v1_${user.id}` : null;
+    const stickyQgateKey = user ? `qgate_sticky_qgate_v1_${user.id}` : null;
 
     const persistStickyArea = useCallback(
         (id: string) => {
@@ -784,6 +817,64 @@ export const InspectionForm: React.FC = () => {
             return '';
         }
     }, [stickyAreaKey]);
+
+    const persistStickyQgate = useCallback(
+        (id: string) => {
+            if (!stickyQgateKey) return;
+            try {
+                if (id) localStorage.setItem(stickyQgateKey, id);
+                else localStorage.removeItem(stickyQgateKey);
+            } catch {
+                /* ignore */
+            }
+        },
+        [stickyQgateKey]
+    );
+
+    const readStickyQgate = useCallback(() => {
+        if (!stickyQgateKey) return '';
+        try {
+            return localStorage.getItem(stickyQgateKey) || '';
+        } catch {
+            return '';
+        }
+    }, [stickyQgateKey]);
+
+    // Load & subscribe to IndexedDB Offline Outbox
+    const refreshOfflineQueue = useCallback(async () => {
+        if (!user) return;
+        const items = await listOfflineInspections(user.id);
+        setOfflineQueue(items);
+    }, [user]);
+
+    useEffect(() => {
+        void refreshOfflineQueue();
+        return subscribeOfflineOutbox(() => {
+            void refreshOfflineQueue();
+        });
+    }, [refreshOfflineQueue]);
+
+    const handleSyncOfflineNow = useCallback(async () => {
+        if (!user || syncingOffline) return;
+        setSyncingOffline(true);
+        try {
+            const res = await syncOfflineInspections(user.id);
+            await refreshOfflineQueue();
+            if (res.syncedCount > 0) {
+                hapticSuccess();
+                setDraftMessage(
+                    `${res.syncedCount} data inspeksi offline berhasil terkirim ke server sesuai jam & tanggal aslinya${
+                        res.receipts.length ? ` (${res.receipts.join(', ')})` : ''
+                    }.`
+                );
+                window.setTimeout(() => setDraftMessage(null), 6000);
+            } else if (res.remainingCount > 0 && typeof navigator !== 'undefined' && !navigator.onLine) {
+                setSubmitError('Perangkat masih offline. Data tetap aman di antrean dan akan terkirim otomatis saat koneksi kembali.');
+            }
+        } finally {
+            setSyncingOffline(false);
+        }
+    }, [user, syncingOffline, refreshOfflineQueue]);
 
     const runPlantDetect = useCallback(async () => {
         if (isCustomerPlacement) {
@@ -829,6 +920,10 @@ export const InspectionForm: React.FC = () => {
 
             const savedStickyAreaId = readStickyArea();
             const stickyValid = savedStickyAreaId && data.working_areas.some((a) => String(a.id) === savedStickyAreaId);
+            const savedStickyQgateId = readStickyQgate();
+            const stickyQgateObj = savedStickyQgateId
+                ? (data.qgates || []).find((q) => String(q.id) === savedStickyQgateId)
+                : undefined;
             const assignedCustomerAreaId =
                 isCustomerPlacement && data.auto_context?.customer_working_area_id
                     ? String(data.auto_context.customer_working_area_id)
@@ -862,16 +957,27 @@ export const InspectionForm: React.FC = () => {
                                 ? assignedCustomerAreaId
                                 : stickyValid
                                   ? savedStickyAreaId
-                                  : draftAreaAllowed
-                                    ? String(parsed.workingAreaId)
-                                    : '';
+                                  : stickyQgateObj?.working_area_id
+                                    ? String(stickyQgateObj.working_area_id)
+                                    : draftAreaAllowed
+                                      ? String(parsed.workingAreaId)
+                                      : '';
                             setWorkingAreaId(resolvedAreaId);
-                            if (parsed.qgateId) setQgateId(String(parsed.qgateId));
+                            if (stickyQgateObj) setQgateId(String(stickyQgateObj.id));
+                            else if (parsed.qgateId) setQgateId(String(parsed.qgateId));
                             setLines(
                                 parsed.lines.map((l: Partial<FormLineDraft>) => ({
                                     ...createBlankLine(defaultMethod),
                                     ...l,
                                     subpart_id: typeof l.subpart_id === 'string' ? l.subpart_id : '',
+                                    defects: Array.isArray(l.defects)
+                                        ? l.defects.map((d: Partial<FormDefectDraft>) => ({
+                                              ...createBlankDefect(),
+                                              ...d,
+                                              subpart_id: typeof d.subpart_id === 'string' ? d.subpart_id : '',
+                                              photos: [],
+                                          }))
+                                        : [],
                                     photos: [],
                                 }))
                             );
@@ -894,20 +1000,21 @@ export const InspectionForm: React.FC = () => {
                     ? assignedCustomerAreaId
                     : stickyValid
                       ? savedStickyAreaId
-                      : '';
+                      : stickyQgateObj?.working_area_id
+                        ? String(stickyQgateObj.working_area_id)
+                        : '';
                 setWorkingAreaId((prev) => (assignedCustomerValid ? assignedCustomerAreaId : prev || resolvedAreaId));
+                if (stickyQgateObj) setQgateId(String(stickyQgateObj.id));
                 setLines((prev) =>
                     prev.map((line) => (line.method_id ? line : { ...line, method_id: defaultMethod }))
                 );
             }
         } catch (err) {
-            setLoadError(
-                err instanceof Error ? err.message : 'Gagal memuat opsi master inspeksi.'
-            );
+            setLoadError(toFriendlyErrorMessage(err, 'Gagal memuat opsi master inspeksi.'));
         } finally {
             setLoadingOptions(false);
         }
-    }, [draftKey, isCustomerPlacement, readStickyArea]);
+    }, [draftKey, isCustomerPlacement, readStickyArea, readStickyQgate]);
 
     useEffect(() => {
         void loadOptions();
@@ -926,7 +1033,14 @@ export const InspectionForm: React.FC = () => {
                 total_ng: l.total_ng,
                 total_instant_repair: l.total_instant_repair,
                 remarks: l.remarks,
-                defects: l.defects,
+                defects: l.defects.map((d) => ({
+                    localKey: d.localKey,
+                    ng_type_id: d.ng_type_id,
+                    subpart_id: d.subpart_id,
+                    ng_qty: d.ng_qty,
+                    repair_ok_qty: d.repair_ok_qty,
+                    specified_ng_part: d.specified_ng_part,
+                })),
             })),
         []
     );
@@ -975,14 +1089,16 @@ export const InspectionForm: React.FC = () => {
     const clearDraft = (keepHeader: boolean) => {
         for (const l of lines) {
             for (const p of l.photos) URL.revokeObjectURL(p.previewUrl);
+            for (const d of l.defects) {
+                for (const dp of d.photos) URL.revokeObjectURL(dp.previewUrl);
+            }
         }
         const defaultMethod = options?.methods[0]?.id ? String(options.methods[0].id) : '';
         if (!keepHeader) {
-            const sticky = readStickyArea();
-            if (!sticky) {
-                setWorkingAreaId('');
-                setQgateId('');
-            }
+            persistStickyArea('');
+            persistStickyQgate('');
+            setWorkingAreaId('');
+            setQgateId('');
         }
         setWorkingDate(options?.auto_context?.working_date || getJakartaTodayIso());
         setShiftId(
@@ -1053,6 +1169,11 @@ export const InspectionForm: React.FC = () => {
         return options.working_areas.find((a) => String(a.id) === workingAreaId) || null;
     }, [options, workingAreaId]);
 
+    const selectedQgate = useMemo(() => {
+        if (!options?.qgates || !qgateId) return null;
+        return options.qgates.find((q) => String(q.id) === qgateId) || null;
+    }, [options?.qgates, qgateId]);
+
     const plantQgates = useMemo(() => {
         if (!options?.qgates) return [];
         return options.qgates.filter(
@@ -1061,6 +1182,69 @@ export const InspectionForm: React.FC = () => {
                 (!qg.working_area_id || !workingAreaId || String(qg.working_area_id) === workingAreaId)
         );
     }, [options?.qgates, plantInfo.plant, workingAreaId]);
+
+    const manualLocationOptions = useMemo(() => {
+        if (!options?.qgates) return [];
+        return plantInfo.plant === 'CUSTOMER'
+            ? options.qgates
+            : options.qgates.filter((qg) => qg.plant === plantInfo.plant);
+    }, [options?.qgates, plantInfo.plant]);
+
+    const handleManualLocationChange = useCallback(
+        (nextId: string) => {
+            setQgateId(nextId);
+            persistStickyQgate(nextId);
+            setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+            if (!nextId) {
+                setAreaBarcodeNotice(null);
+                return;
+            }
+            const chosen = options?.qgates?.find((q) => String(q.id) === nextId);
+            if (!chosen) return;
+            const areaMap = new Map((options?.working_areas || []).map((a) => [String(a.id), a]));
+            const linkedArea = chosen.working_area_id ? areaMap.get(String(chosen.working_area_id)) : undefined;
+            if (linkedArea) {
+                const nextAreaId = String(linkedArea.id);
+                persistStickyArea(nextAreaId);
+                setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
+                if (nextAreaId !== workingAreaId) {
+                    setWorkingAreaId(nextAreaId);
+                    setLines((prev) =>
+                        prev.map((line) => ({
+                            ...line,
+                            part_variant_id: null,
+                            part_snapshot: null,
+                            subpart_id: '',
+                        }))
+                    );
+                }
+                hapticSuccess();
+                setAreaBarcodeNotice({
+                    type: 'ok',
+                    text: `Location "${chosen.name}" & Area Kerja "${linkedArea.name}" terisi otomatis.`,
+                });
+            } else {
+                hapticTap();
+                setAreaBarcodeNotice({
+                    type: 'ok',
+                    text: `Location "${chosen.name}" diset Berlaku di Semua Area. Silakan pilih Area Kerja atau scan barcode Area Kerja.`,
+                });
+            }
+        },
+        [options?.qgates, options?.working_areas, persistStickyArea, persistStickyQgate, workingAreaId]
+    );
+
+    // Guarantee Area Kerja always stays synced when selected Location maps to a dedicated working_area_id
+    useEffect(() => {
+        if (loadingOptions || isCustomerPlacement || !options || !selectedQgate?.working_area_id) return;
+        const targetAreaId = String(selectedQgate.working_area_id);
+        const areaExists = options.working_areas.some((a) => String(a.id) === targetAreaId);
+        if (areaExists && workingAreaId !== targetAreaId) {
+            setWorkingAreaId(targetAreaId);
+            persistStickyArea(targetAreaId);
+            setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
+        }
+    }, [loadingOptions, isCustomerPlacement, options, selectedQgate, workingAreaId, persistStickyArea]);
 
     const updateLine = (index: number, updater: (prev: FormLineDraft) => FormLineDraft) => {
         setLines((prev) => prev.map((line, i) => (i === index ? updater(line) : line)));
@@ -1073,82 +1257,225 @@ export const InspectionForm: React.FC = () => {
             const code = rawCode.trim();
             if (!code || areaScanInFlightRef.current) return;
 
-            // Hands-free QGate QR/Barcode scan support
-            const lowerCode = code.toLowerCase();
-            const matchedQgate = plantQgates.find(
-                (qg) => qg.code.toLowerCase() === lowerCode || qg.name.toLowerCase() === lowerCode
-            );
-            if (matchedQgate) {
-                setQgateId(String(matchedQgate.id));
-                setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
-                setAreaBarcodeNotice({
-                    type: 'ok',
-                    text: `QGate aktif dipilih via scan: ${matchedQgate.name} (${matchedQgate.code}).`,
-                });
-                return;
-            }
-
             areaScanInFlightRef.current = true;
             setAreaBarcodeLoading(true);
             setAreaBarcodeNotice(null);
             try {
                 const res = await apiRequest<{
-                    area: IrqWorkingAreaOption & { site_plant?: PlacementPlant };
+                    kind?: 'qgate' | 'area';
+                    qgate?: IrqQGateOption | null;
+                    area?: (IrqWorkingAreaOption & { site_plant?: PlacementPlant }) | null;
+                    linked_qgates?: IrqQGateOption[];
                 }>(`/irq/areas/resolve-barcode?barcode=${encodeURIComponent(code)}&plant=${plantInfo.plant}`);
-                const scannedArea = res.area;
-                if (
-                    !isCustomerPlacement &&
-                    scannedArea.site_plant &&
-                    scannedArea.site_plant !== plantInfo.plant
-                ) {
-                    if (canSwitchPlantManually && (scannedArea.site_plant === 'KIIC' || scannedArea.site_plant === 'GIIC')) {
-                        saveManualPlant(scannedArea.site_plant);
+
+                if (res.kind === 'qgate' && res.qgate) {
+                    const scannedQgate = res.qgate;
+                    const linkedArea = res.area || null;
+                    const nextQgateId = String(scannedQgate.id);
+                    setQgateId(nextQgateId);
+                    persistStickyQgate(nextQgateId);
+                    setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+
+                    if (linkedArea) {
+                        if (
+                            !isCustomerPlacement &&
+                            linkedArea.site_plant &&
+                            linkedArea.site_plant !== plantInfo.plant
+                        ) {
+                            if (canSwitchPlantManually && (linkedArea.site_plant === 'KIIC' || linkedArea.site_plant === 'GIIC')) {
+                                saveManualPlant(linkedArea.site_plant);
+                            }
+                            setPlantInfo({
+                                plant: linkedArea.site_plant,
+                                source: linkedArea.site_plant === 'CUSTOMER' ? 'customer' : 'gps',
+                                message: `Lokasi disesuaikan ke ${linkedArea.site_plant} sesuai ${scannedQgate.name} (${linkedArea.name}).`,
+                            });
+                        }
+                        const nextAreaId = String(linkedArea.id);
+                        persistStickyArea(nextAreaId);
+                        setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
+                        if (nextAreaId !== workingAreaId) {
+                            setWorkingAreaId(nextAreaId);
+                            setLines((prev) =>
+                                prev.map((line) => ({
+                                    ...line,
+                                    part_variant_id: null,
+                                    part_snapshot: null,
+                                    subpart_id: '',
+                                }))
+                            );
+                        }
+                        hapticSuccess();
+                        setAreaBarcodeNotice({
+                            type: 'ok',
+                            text: `Location "${scannedQgate.name}" & Area Kerja "${linkedArea.name}" terisi otomatis!`,
+                        });
+                    } else {
+                        hapticSuccess();
+                        setAreaBarcodeNotice({
+                            type: 'ok',
+                            text: workingAreaId
+                                ? `Location "${scannedQgate.name}" (${scannedQgate.code}) berhasil dipindai.`
+                                : `Location "${scannedQgate.name}" berhasil dipindai. Location ini belum tercatu ke Area Kerja — silakan scan barcode Area Kerja juga.`,
+                        });
                     }
-                    setPlantInfo({
-                        plant: scannedArea.site_plant,
-                        source: scannedArea.site_plant === 'CUSTOMER' ? 'customer' : 'gps',
-                        message: `Lokasi disesuaikan ke ${scannedArea.site_plant} sesuai barcode area "${scannedArea.name}".`,
-                    });
+                    setCameraScanOpen(false);
+                    return;
                 }
-                const nextId = String(scannedArea.id);
-                persistStickyArea(nextId);
-                setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
-                if (nextId !== workingAreaId) {
-                    setWorkingAreaId(nextId);
-                    setQgateId('');
-                    setLines((prev) =>
-                        prev.map((line) => ({
-                            ...line,
-                            part_variant_id: null,
-                            part_snapshot: null,
-                            subpart_id: '',
-                        }))
-                    );
+
+                if (res.area) {
+                    const scannedArea = res.area;
+                    if (
+                        !isCustomerPlacement &&
+                        scannedArea.site_plant &&
+                        scannedArea.site_plant !== plantInfo.plant
+                    ) {
+                        if (canSwitchPlantManually && (scannedArea.site_plant === 'KIIC' || scannedArea.site_plant === 'GIIC')) {
+                            saveManualPlant(scannedArea.site_plant);
+                        }
+                        setPlantInfo({
+                            plant: scannedArea.site_plant,
+                            source: scannedArea.site_plant === 'CUSTOMER' ? 'customer' : 'gps',
+                            message: `Lokasi disesuaikan ke ${scannedArea.site_plant} sesuai barcode area "${scannedArea.name}".`,
+                        });
+                    }
+                    const nextId = String(scannedArea.id);
+                    persistStickyArea(nextId);
+                    setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
+                    const linkedQgates = res.linked_qgates || [];
+                    if (nextId !== workingAreaId) {
+                        setWorkingAreaId(nextId);
+                        if (linkedQgates.length === 1) {
+                            const autoQgId = String(linkedQgates[0].id);
+                            setQgateId(autoQgId);
+                            persistStickyQgate(autoQgId);
+                            setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+                        } else {
+                            setQgateId('');
+                            persistStickyQgate('');
+                        }
+                        setLines((prev) =>
+                            prev.map((line) => ({
+                                ...line,
+                                part_variant_id: null,
+                                part_snapshot: null,
+                                subpart_id: '',
+                            }))
+                        );
+                    } else if (!qgateId && linkedQgates.length === 1) {
+                        const autoQgId = String(linkedQgates[0].id);
+                        setQgateId(autoQgId);
+                        persistStickyQgate(autoQgId);
+                    }
+                    hapticSuccess();
                     setAreaBarcodeNotice({
                         type: 'ok',
-                        text: `Area aktif: ${scannedArea.name} (${scannedArea.code}) — tersimpan otomatis hingga Anda scan area lain.`,
+                        text:
+                            linkedQgates.length === 1
+                                ? `Area "${scannedArea.name}" & Location "${linkedQgates[0].name}" terisi otomatis!`
+                                : `Area aktif: ${scannedArea.name} (${scannedArea.code}). Silakan scan barcode Location untuk mulai mengisi part.`,
                     });
-                } else {
-                    setAreaBarcodeNotice({
-                        type: 'ok',
-                        text: `Area aktif tetap di ${scannedArea.name} (${scannedArea.code}).`,
-                    });
+                    setCameraScanOpen(false);
                 }
             } catch (err) {
                 setAreaBarcodeNotice({
                     type: 'err',
-                    text: err instanceof Error ? err.message : 'Barcode area kerja tidak ditemukan.',
+                    text: toFriendlyErrorMessage(err, 'Barcode tidak dikenali sebagai Location maupun Area Kerja aktif.'),
                 });
             } finally {
                 areaScanInFlightRef.current = false;
                 setAreaBarcodeLoading(false);
             }
         },
-        [canSwitchPlantManually, isCustomerPlacement, persistStickyArea, plantInfo.plant, plantQgates, workingAreaId]
+        [canSwitchPlantManually, isCustomerPlacement, persistStickyArea, persistStickyQgate, plantInfo.plant, qgateId, workingAreaId]
     );
 
     const resolveAreaBarcodeRef = useRef(resolveAreaBarcode);
     resolveAreaBarcodeRef.current = resolveAreaBarcode;
+
+    const triggerDedupedAreaScan = useCallback((rawCode: string) => {
+        const clean = rawCode.trim();
+        if (clean.length < 2) return;
+        const now = Date.now();
+        if (
+            lastHardwareScanRef.current.code === clean &&
+            now - lastHardwareScanRef.current.at < 700
+        ) {
+            return;
+        }
+        lastHardwareScanRef.current = { code: clean, at: now };
+        void resolveAreaBarcodeRef.current(clean);
+    }, []);
+
+    // Native Android Honeywell EDA52 bridge (Broadcast Intent & KeyEvent.ACTION_MULTIPLE from MainActivity)
+    useEffect(() => {
+        const onNativeScan = (ev: Event) => {
+            if (receiptOpenRef.current) return;
+            const code = (ev as CustomEvent<{ code?: string }>).detail?.code?.trim() || '';
+            if (!code) return;
+            // If user explicitly focused another text/number input (e.g. Part search or Qty), let MainActivity/input handle it
+            const activeEl = document.activeElement;
+            if (
+                activeEl instanceof HTMLElement &&
+                activeEl !== honeywellInputRef.current &&
+                (activeEl.tagName === 'TEXTAREA' ||
+                    (activeEl.tagName === 'INPUT' &&
+                        !['button', 'submit', 'reset', 'checkbox', 'radio'].includes(
+                            ((activeEl as HTMLInputElement).type || 'text').toLowerCase()
+                        )))
+            ) {
+                return;
+            }
+            ev.preventDefault();
+            triggerDedupedAreaScan(code);
+        };
+        window.addEventListener('qgate:hardware-scan', onNativeScan);
+        return () => window.removeEventListener('qgate:hardware-scan', onNativeScan);
+    }, [triggerDedupedAreaScan]);
+
+    // Auto-arm Honeywell inputMode="none" Wedge receiver when QGate/Area is not yet scanned
+    useEffect(() => {
+        if (loadingOptions || receipt || cameraScanOpen) return;
+        if (!qgateId || !workingAreaId) {
+            const t = window.setTimeout(() => {
+                if (
+                    document.activeElement === document.body ||
+                    !document.activeElement
+                ) {
+                    honeywellInputRef.current?.focus({ preventScroll: true });
+                }
+            }, 180);
+            return () => window.clearTimeout(t);
+        }
+    }, [loadingOptions, receipt, cameraScanOpen, qgateId, workingAreaId]);
+
+    useEffect(() => {
+        return () => {
+            if (honeywellDebounceRef.current !== null) {
+                window.clearTimeout(honeywellDebounceRef.current);
+            }
+        };
+    }, []);
+
+    const handleHoneywellInputChange = (val: string) => {
+        setHoneywellBuffer(val);
+        if (honeywellDebounceRef.current !== null) {
+            window.clearTimeout(honeywellDebounceRef.current);
+        }
+        const cleaned = val.replace(/[\r\n\t]+/g, '').trim();
+        if (val.includes('\n') || val.includes('\r')) {
+            setHoneywellBuffer('');
+            if (cleaned.length >= 2) triggerDedupedAreaScan(cleaned);
+            return;
+        }
+        if (cleaned.length >= 2) {
+            honeywellDebounceRef.current = window.setTimeout(() => {
+                honeywellDebounceRef.current = null;
+                setHoneywellBuffer('');
+                triggerDedupedAreaScan(cleaned);
+            }, 180);
+        }
+    };
 
     const receiptOpenRef = useRef(Boolean(receipt));
     receiptOpenRef.current = Boolean(receipt);
@@ -1211,7 +1538,7 @@ export const InspectionForm: React.FC = () => {
                     const scanned = buffer.trim();
                     clearBuffer();
                     if (scanned.length >= 2) {
-                        void resolveAreaBarcodeRef.current(scanned);
+                        triggerDedupedAreaScan(scanned);
                     }
                 } else {
                     clearBuffer();
@@ -1285,19 +1612,72 @@ export const InspectionForm: React.FC = () => {
         }
     };
 
+    const handleDefectPhotosSelected = async (
+        lineIndex: number,
+        defectIndex: number,
+        fileList: FileList | null
+    ) => {
+        if (!fileList || !fileList.length) return;
+        setSubmitError(null);
+        const currentCount = lines[lineIndex]?.defects[defectIndex]?.photos.length || 0;
+        const remaining = MAX_INSPECTION_PHOTOS_PER_LINE - currentCount;
+        if (remaining <= 0) {
+            setSubmitError(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto untuk setiap detail NG.`);
+            return;
+        }
+        const selectedFiles = Array.from(fileList).slice(0, remaining);
+        const processed: LinePhotoDraft[] = [];
+        for (const f of selectedFiles) {
+            try {
+                const prepared = await prepareInspectionPhoto(f);
+                processed.push({
+                    localKey: generateUuid(),
+                    file: prepared,
+                    previewUrl: URL.createObjectURL(prepared),
+                    sizeBytes: prepared.size,
+                });
+            } catch (err) {
+                setSubmitError(toFriendlyErrorMessage(err, 'Gagal memproses foto. Pastikan format gambar JPG/PNG/WebP.'));
+            }
+        }
+        if (processed.length > 0) {
+            hapticTap();
+            updateLine(lineIndex, (prev) => ({
+                ...prev,
+                defects: prev.defects.map((def, idx) =>
+                    idx === defectIndex
+                        ? {
+                              ...def,
+                              photos: [...def.photos, ...processed].slice(0, MAX_INSPECTION_PHOTOS_PER_LINE),
+                          }
+                        : def
+                ),
+            }));
+        }
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (submitting) return;
         setFieldErrors([]);
         setSubmitError(null);
         setUncertainWarning(null);
+        setOfflineSavedBanner(null);
 
         const clientErrors: FieldErrorEntry[] = [];
-        if (!workingAreaId) {
-            clientErrors.push({ field: 'working_area_id', message: 'Scan barcode Area Kerja terlebih dahulu.' });
-        }
         if (plantQgates.length > 0 && !qgateId) {
-            clientErrors.push({ field: 'qgate_id', message: 'QGate wajib dipilih terlebih dahulu.' });
+            clientErrors.push({
+                field: 'qgate_id',
+                message: canSelectLocationManually
+                    ? 'Silakan pilih atau scan barcode Location terlebih dahulu (Area Kerja otomatis terisi).'
+                    : 'Silakan scan barcode Location terlebih dahulu (Area Kerja akan ikut terisi otomatis).',
+            });
+        }
+        if (!workingAreaId) {
+            clientErrors.push({
+                field: 'working_area_id',
+                message: 'Area Kerja belum terisi. Scan barcode Location yang sudah tercatu ke Area Kerja atau scan barcode Area Kerja.',
+            });
         }
 
         const methodMap = new Map((options?.methods || []).map((m) => [String(m.id), m]));
@@ -1305,6 +1685,13 @@ export const InspectionForm: React.FC = () => {
         lines.forEach((line, idx) => {
             const method = methodMap.get(line.method_id);
             const isSme = isSmeMethodOption(method);
+            if (!line.part_variant_id) {
+                clientErrors.push({
+                    field: 'part_variant_id',
+                    lineIndex: idx,
+                    message: 'Pilih atau scan Part Number terlebih dahulu sebelum mengisi jumlah pemeriksaan.',
+                });
+            }
             if (!line.method_id) {
                 clientErrors.push({
                     field: 'method_id',
@@ -1312,26 +1699,12 @@ export const InspectionForm: React.FC = () => {
                     message: 'Cara pemeriksaan wajib dipilih.',
                 });
             }
-            if (!line.part_variant_id) {
-                clientErrors.push({
-                    field: 'part_variant_id',
-                    lineIndex: idx,
-                    message: 'Part number wajib dipilih dari Data Master.',
-                });
-            }
-            if (line.photos.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
-                clientErrors.push({
-                    field: 'photos',
-                    lineIndex: idx,
-                    message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per baris part.`,
-                });
-            }
             if (isSme) {
                 if (line.photos.length < 1) {
                     clientErrors.push({
                         field: 'photos',
                         lineIndex: idx,
-                        message: 'Metode SME Check wajib mengunggah minimal 1 foto (maks. 3 foto, maks. 1 MB/foto).',
+                        message: 'Metode SME Check wajib mengunggah minimal 1 foto (maksimal 3 foto, 1 MB/foto).',
                     });
                 }
             } else {
@@ -1339,39 +1712,48 @@ export const InspectionForm: React.FC = () => {
                     clientErrors.push({
                         field: 'total_ok',
                         lineIndex: idx,
-                        message: 'Total OK harus bilangan bulat >= 0.',
+                        message: 'Total OK harus berupa angka bulat (minimal 0).',
                     });
                 }
                 if (!isStrictIntText(line.total_ng)) {
                     clientErrors.push({
                         field: 'total_ng',
                         lineIndex: idx,
-                        message: 'Total NG harus bilangan bulat >= 0.',
+                        message: 'Total NG harus berupa angka bulat (minimal 0).',
                     });
                 }
                 if (line.total_instant_repair.trim() !== '' && !isStrictIntText(line.total_instant_repair)) {
                     clientErrors.push({
                         field: 'total_instant_repair',
                         lineIndex: idx,
-                        message: 'Total OK setelah perbaikan harus bilangan bulat >= 0.',
+                        message: 'Repair OK harus berupa angka bulat (minimal 0).',
                     });
                 }
+                line.defects.forEach((def, dIdx) => {
+                    if (def.photos.length > MAX_INSPECTION_PHOTOS_PER_LINE) {
+                        clientErrors.push({
+                            field: 'photos',
+                            lineIndex: idx,
+                            defectIndex: dIdx,
+                            message: `Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto untuk setiap detail NG.`,
+                        });
+                    }
+                });
             }
         });
 
         if (clientErrors.length > 0) {
             setFieldErrors(clientErrors);
             setSubmitError(clientErrors[0].message);
-            if (clientErrors.some((err) => err.field === 'qgate_id')) {
-                qgateSelectRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                qgateSelectRef.current?.focus();
-            }
             return;
         }
 
+        // Capture exact user submission timestamp for offline-first accuracy
+        const submittedAtIso = new Date().toISOString();
         const payload = {
             operation_id: operationId,
             auto_schedule: true,
+            client_submitted_at: submittedAtIso,
             plant: plantInfo.plant,
             working_area_id: Number(workingAreaId),
             qgate_id: qgateId ? Number(qgateId) : null,
@@ -1380,7 +1762,7 @@ export const InspectionForm: React.FC = () => {
                 return {
                     method_id: Number(line.method_id),
                     part_variant_id: line.part_variant_id,
-                    subpart_id: line.subpart_id ? Number(line.subpart_id) : null,
+                    subpart_id: null,
                     total_ok: isSme ? 0 : Number(line.total_ok),
                     total_ng: isSme ? 0 : Number(line.total_ng),
                     total_instant_repair: isSme
@@ -1393,6 +1775,7 @@ export const InspectionForm: React.FC = () => {
                         !isSme && Number(line.total_ng) > 0
                             ? line.defects.map((d) => ({
                                   ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
+                                  subpart_id: d.subpart_id ? Number(d.subpart_id) : null,
                                   ng_qty: isStrictIntText(d.ng_qty) ? Number(d.ng_qty) : -1,
                                   repair_ok_qty:
                                       d.repair_ok_qty.trim() === ''
@@ -1407,14 +1790,101 @@ export const InspectionForm: React.FC = () => {
             }),
         };
 
-        const hasPhotos = lines.some((l) => l.photos.length > 0);
+        const enqueueForOfflineSync = async () => {
+            if (!user) return;
+            const linePhotos: OfflineQueuedPhoto[] = [];
+            const defectPhotos: OfflineQueuedPhoto[] = [];
+            lines.forEach((line, lIdx) => {
+                const isSme = isSmeMethodOption(methodMap.get(line.method_id));
+                if (isSme) {
+                    line.photos.forEach((p) => {
+                        linePhotos.push({
+                            lineIndex: lIdx,
+                            name: p.file.name,
+                            type: p.file.type,
+                            blob: p.file,
+                        });
+                    });
+                } else {
+                    line.defects.forEach((def, dIdx) => {
+                        def.photos.forEach((p) => {
+                            defectPhotos.push({
+                                lineIndex: lIdx,
+                                defectIndex: dIdx,
+                                name: p.file.name,
+                                type: p.file.type,
+                                blob: p.file,
+                            });
+                        });
+                    });
+                }
+            });
+
+            const shiftName = options?.shifts.find((s) => String(s.id) === shiftId)?.name || 'Auto Shift';
+            const partSummary = lines
+                .map((l) => l.part_snapshot?.part_number)
+                .filter(Boolean)
+                .join(', ');
+
+            await enqueueOfflineInspection({
+                id: operationId,
+                userId: user.id,
+                queuedAt: submittedAtIso,
+                workingDateLabel: workingDate,
+                shiftLabel: shiftName,
+                areaLabel: selectedWorkingArea?.name || '-',
+                qgateLabel: selectedQgate?.name || '-',
+                partSummary: partSummary || `${lines.length} part`,
+                totalOk: totalsSummary.totalOk,
+                totalNg: totalsSummary.totalNg,
+                payload,
+                linePhotos,
+                defectPhotos,
+                status: 'pending',
+                attempts: 0,
+            });
+            await refreshOfflineQueue();
+            const wibTime = new Date(submittedAtIso).toLocaleTimeString('id-ID', {
+                timeZone: 'Asia/Jakarta',
+                hour: '2-digit',
+                minute: '2-digit',
+            });
+            hapticSuccess();
+            clearDraft(true);
+            setOfflineSavedBanner(
+                `Koneksi internet / server sedang terputus. Data Anda SUDAH AMAN tersimpan di perangkat (dicatat pukul ${wibTime} WIB, tanggal ${workingDate}) dan akan otomatis terkirim saat koneksi kembali pulih.`
+            );
+        };
+
+        // Fast-path when device already knows it is offline
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            setSubmitting(true);
+            try {
+                await enqueueForOfflineSync();
+            } finally {
+                setSubmitting(false);
+            }
+            return;
+        }
+
+        const hasLinePhotos = lines.some((l) => isSmeMethodOption(methodMap.get(l.method_id)) && l.photos.length > 0);
+        const hasDefectPhotos = lines.some((l) => l.defects.some((d) => d.photos.length > 0));
         let requestBody: BodyInit;
-        if (hasPhotos) {
+        if (hasLinePhotos || hasDefectPhotos) {
             const fd = new FormData();
             fd.append('payload', JSON.stringify(payload));
             lines.forEach((line, idx) => {
-                for (const photo of line.photos) {
-                    fd.append(`line_photos_${idx}`, photo.file, photo.file.name);
+                const isSme = isSmeMethodOption(methodMap.get(line.method_id));
+                if (isSme) {
+                    for (const photo of line.photos) {
+                        fd.append(`line_photos_${idx}`, photo.file, photo.file.name);
+                    }
+                } else {
+                    line.defects.forEach((def, dIdx) => {
+                        for (const photo of def.photos) {
+                            fd.append(`defect_photos_${idx}_${dIdx}`, photo.file, photo.file.name);
+                        }
+                    });
                 }
             });
             requestBody = fd;
@@ -1433,17 +1903,13 @@ export const InspectionForm: React.FC = () => {
                 body: requestBody,
             });
 
+            hapticSuccess();
             if (draftKey) localStorage.removeItem(draftKey);
             setRestoredFromDraft(false);
             setReceipt(res.batch);
         } catch (err) {
-            if (err instanceof ApiError) {
-                if (err.fieldErrors.length > 0) {
-                    setFieldErrors(err.fieldErrors);
-                }
-                setSubmitError(err.message);
-            } else {
-                // Network/timeout uncertain error: verify whether server already committed this operationId
+            if (isConnectivityFailure(err)) {
+                // Verify quickly if server actually committed it, otherwise save safely to offline outbox!
                 try {
                     const check = await apiRequest<{
                         exists: boolean;
@@ -1455,14 +1921,16 @@ export const InspectionForm: React.FC = () => {
                         return;
                     }
                 } catch {
-                    // ignore follow-up probe failure
+                    // Server unreachable -> save into Offline Outbox so user loses NOTHING!
                 }
-                setUncertainWarning(
-                    'Koneksi terputus saat mengirim data. Input Anda masih aman tersimpan. Tekan "Kirim Data Inspeksi" lagi untuk mencoba ulang dengan pengaman anti-duplikat.'
-                );
-                setSubmitError(
-                    err instanceof Error ? err.message : 'Gagal mengirim data ke server.'
-                );
+                await enqueueForOfflineSync();
+            } else if (err instanceof ApiError) {
+                if (err.fieldErrors.length > 0) {
+                    setFieldErrors(err.fieldErrors);
+                }
+                setSubmitError(toFriendlyErrorMessage(err));
+            } else {
+                setSubmitError(toFriendlyErrorMessage(err, 'Gagal mengirim data inspeksi. Silakan coba lagi.'));
             }
         } finally {
             setSubmitting(false);
@@ -1470,14 +1938,7 @@ export const InspectionForm: React.FC = () => {
     };
 
     if (loadingOptions) {
-        return (
-            <div className="min-h-[60vh] flex items-center justify-center">
-                <div className="flex items-center gap-3 text-slate-600 dark:text-slate-300">
-                    <Loader2 className="w-5 h-5 animate-spin text-teal-500" />
-                    <span>Memuat Form Input Inspeksi...</span>
-                </div>
-            </div>
-        );
+        return <FormPageSkeleton label="Memuat Form Input Inspeksi..." />;
     }
 
     if (loadError || !options) {
@@ -1565,9 +2026,103 @@ export const InspectionForm: React.FC = () => {
                 </div>
             )}
 
+            {offlineSavedBanner && (
+                <div
+                    role="status"
+                    className="rounded-xl border border-sky-500/40 bg-sky-50 dark:bg-sky-950/35 px-4 py-3 flex items-start gap-2.5 text-xs sm:text-sm text-sky-900 dark:text-sky-200"
+                >
+                    <CloudOff className="w-4 h-4 shrink-0 mt-0.5 text-sky-600 dark:text-sky-400" />
+                    <div className="flex-1">{offlineSavedBanner}</div>
+                    <button
+                        type="button"
+                        onClick={() => setOfflineSavedBanner(null)}
+                        className="text-sky-700 dark:text-sky-300 hover:opacity-75"
+                        aria-label="Tutup pesan"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
+            )}
+
+            {offlineQueue.length > 0 && (
+                <div className="rounded-2xl border border-amber-500/40 bg-amber-50/90 dark:bg-amber-950/30 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200">
+                            <CloudUpload className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <span>Antrean Sinkronisasi Offline ({offlineQueue.length} data menunggu kirim)</span>
+                        </div>
+                        <button
+                            type="button"
+                            disabled={syncingOffline}
+                            onClick={() => void handleSyncOfflineNow()}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-white transition active:scale-95"
+                        >
+                            <RefreshCw className={`w-3.5 h-3.5 ${syncingOffline ? 'animate-spin' : ''}`} />
+                            {syncingOffline ? 'Mengirim...' : 'Kirim Sekarang'}
+                        </button>
+                    </div>
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        Data di bawah akan terkirim otomatis saat koneksi internet/server kembali normal dengan jam &amp; tanggal asli saat Anda klik Simpan.
+                    </p>
+                    <div className="space-y-1.5">
+                        {offlineQueue.map((qItem) => (
+                            <div
+                                key={qItem.id}
+                                className="rounded-xl border border-amber-300/60 dark:border-amber-700/50 bg-white dark:bg-slate-900/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                                <div className="min-w-0">
+                                    <p className="font-semibold text-slate-900 dark:text-white truncate">
+                                        {qItem.partSummary} · OK {qItem.totalOk} / NG {qItem.totalNg}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        {qItem.qgateLabel} · {qItem.areaLabel} · Dicatat{' '}
+                                        {new Date(qItem.queuedAt).toLocaleString('id-ID', {
+                                            timeZone: 'Asia/Jakarta',
+                                        })}{' '}
+                                        WIB
+                                    </p>
+                                    {qItem.lastError && (
+                                        <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-0.5">
+                                            {qItem.lastError}
+                                        </p>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                            qItem.status === 'syncing'
+                                                ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
+                                                : qItem.status === 'failed'
+                                                  ? 'bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300'
+                                                  : 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300'
+                                        }`}
+                                    >
+                                        {qItem.status === 'syncing'
+                                            ? 'Mengirim'
+                                            : qItem.status === 'failed'
+                                              ? 'Perlu Cek'
+                                              : 'Menunggu'}
+                                    </span>
+                                    {qItem.status === 'failed' && (
+                                        <button
+                                            type="button"
+                                            onClick={() => void removeOfflineInspection(qItem.id)}
+                                            className="text-rose-600 dark:text-rose-400 hover:underline text-[11px] font-semibold"
+                                        >
+                                            Hapus
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
             {draftMessage && (
-                <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200">
-                    {draftMessage}
+                <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>{draftMessage}</span>
                 </div>
             )}
 
@@ -1645,10 +2200,10 @@ export const InspectionForm: React.FC = () => {
                         </div>
                     </div>
 
-                    {/* Hands-free Barcode Scan Working Area Status (No Click Required) */}
+                    {/* Hands-free + Camera Barcode Scan for Location & Area Kerja */}
                     <div
                         aria-live="polite"
-                        className="rounded-xl border border-teal-500/30 bg-teal-50/50 dark:bg-teal-950/20 p-3.5 space-y-2 select-none"
+                        className="rounded-xl border border-teal-500/30 bg-teal-50/50 dark:bg-teal-950/20 p-3.5 space-y-2.5"
                     >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -1658,39 +2213,101 @@ export const InspectionForm: React.FC = () => {
                                     }`}
                                 />
                                 <Barcode className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                                <span>Scanner Barcode Area Kerja Siap (Otomatis Tanpa Klik)</span>
+                                <span>
+                                    {canSelectLocationManually
+                                        ? 'Scanner Location & Area Kerja Siap (Scan atau Pilih Manual)'
+                                        : 'Scanner Location & Area Kerja Siap (Otomatis via Scan)'}
+                                </span>
                             </div>
-                            {areaBarcodeLoading ? (
-                                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                    Memproses scan...
-                                </span>
-                            ) : selectedWorkingArea ? (
-                                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
-                                    Area Aktif: {selectedWorkingArea.name} ({selectedWorkingArea.code})
-                                </span>
-                            ) : (
-                                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
-                                    Menunggu Scan Barcode Area
-                                </span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                                {areaBarcodeLoading ? (
+                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                        Memproses scan...
+                                    </span>
+                                ) : selectedQgate && selectedWorkingArea ? (
+                                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                                        ✓ {selectedQgate.name} · {selectedWorkingArea.name}
+                                    </span>
+                                ) : (
+                                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                        {canSelectLocationManually ? 'Belum Memilih Location' : 'Menunggu Scan Barcode Location'}
+                                    </span>
+                                )}
+                                {typeof window !== 'undefined' &&
+                                    Boolean((window as unknown as { QGateHoneywell?: { isAvailable?: () => boolean; triggerScan?: () => void } }).QGateHoneywell?.isAvailable?.()) && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                hapticTap();
+                                                (window as unknown as { QGateHoneywell?: { triggerScan?: () => void } }).QGateHoneywell?.triggerScan?.();
+                                            }}
+                                            className="neu-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                                        >
+                                            <Barcode className="w-3.5 h-3.5" />
+                                            Tembak Laser Honeywell
+                                        </button>
+                                    )}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        hapticTap();
+                                        setCameraScanOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 active:scale-95 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition"
+                                >
+                                    <QrCode className="w-3.5 h-3.5" />
+                                    Scan Kamera Location / Area
+                                </button>
+                            </div>
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                            {isCustomerPlacement
-                                ? selectedWorkingArea
-                                    ? 'Lokasi Customer aktif telah terisi. Anda tetap dapat scan barcode area Customer lain jika berpindah lokasi.'
-                                    : `Mode Customer aktif — scan barcode lokasi Customer Anda${
-                                          options.working_areas.some((a) => a.area_type === 'external' || a.site_plant === 'CUSTOMER')
-                                              ? ` (${options.working_areas
-                                                    .filter((a) => a.area_type === 'external' || a.site_plant === 'CUSTOMER')
-                                                    .map((a) => a.code)
-                                                    .join(', ')})`
-                                              : ''
-                                      } atau minta Admin mengunci lokasi Customer di Manajemen User.`
-                                : 'Arahkan scanner Honeywell EDA52 ke barcode Area Kerja lalu tekan tombol scan (tanpa perlu klik kolom). Area yang sudah di-scan akan tersimpan otomatis hingga Anda scan barcode area lain.'}
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {canSelectLocationManually ? (
+                                <>
+                                    Arahkan laser scanner <strong>Honeywell EDA52</strong>, tekan <strong>Scan Kamera Location / Area</strong>, atau pilih <strong>Location</strong> secara manual di kolom bawah agar <strong>Area Kerja</strong> terisi otomatis.
+                                </>
+                            ) : (
+                                <>
+                                    Arahkan laser scanner <strong>Honeywell EDA52</strong> (atau tekan <strong>Scan Kamera Location / Area</strong>) ke barcode <strong>Location</strong>. Saat barcode Location dipindai, kolom <strong>Location</strong> dan <strong>Area Kerja</strong> otomatis terisi.
+                                </>
+                            )}
                         </p>
+                        {/* Focusable inputMode="none" receiver for Honeywell EDA52 Android Keyboard Wedge (never pops up soft keyboard) */}
+                        <div className="flex items-center gap-2">
+                            <input
+                                ref={honeywellInputRef}
+                                type="text"
+                                inputMode="none"
+                                autoComplete="off"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                value={honeywellBuffer}
+                                onChange={(e) => handleHoneywellInputChange(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === 'Tab') {
+                                        e.preventDefault();
+                                        if (honeywellDebounceRef.current !== null) {
+                                            window.clearTimeout(honeywellDebounceRef.current);
+                                            honeywellDebounceRef.current = null;
+                                        }
+                                        const code = honeywellBuffer.trim();
+                                        setHoneywellBuffer('');
+                                        if (code.length >= 2) triggerDedupedAreaScan(code);
+                                    }
+                                }}
+                                aria-label="Penerima scan laser Honeywell EDA52 untuk Location dan Area Kerja"
+                                placeholder="Siap menerima tembakan laser Honeywell EDA52 (ketuk di sini jika fokus berpindah)..."
+                                className="flex-1 rounded-xl border border-teal-500/35 bg-white/90 dark:bg-slate-900/80 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                            />
+                        </div>
                         {areaBarcodeNotice && (
-                            <p className={`text-xs font-medium ${areaBarcodeNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-400'}`}>
+                            <p
+                                className={`text-xs font-semibold ${
+                                    areaBarcodeNotice.type === 'ok'
+                                        ? 'text-emerald-700 dark:text-emerald-300'
+                                        : 'text-rose-600 dark:text-rose-400'
+                                }`}
+                            >
                                 {areaBarcodeNotice.text}
                             </p>
                         )}
@@ -1738,80 +2355,146 @@ export const InspectionForm: React.FC = () => {
 
                         <div className="space-y-1.5">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Area Kerja (Otomatis Scan Barcode) <span className="text-rose-500">*</span>
+                                {canSelectLocationManually
+                                    ? 'Location (Scan / Pilih Manual)'
+                                    : 'Location (Otomatis Scan Barcode)'}{' '}
+                                <span className="text-rose-500">*</span>
                             </label>
-                            <input
-                                type="text"
-                                value={
-                                    selectedWorkingArea
-                                        ? `${selectedWorkingArea.name} (${selectedWorkingArea.code})`
-                                        : ''
-                                }
-                                placeholder="Belum di-scan — arahkan scanner ke barcode Area Kerja"
-                                disabled
-                                readOnly
-                                tabIndex={-1}
-                                aria-label="Area Kerja Otomatis dari Scan Barcode"
-                                className={`w-full rounded-xl border bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 cursor-not-allowed select-none pointer-events-none opacity-95 ${
-                                    headerErrors.has('working_area_id')
-                                        ? 'border-rose-500'
-                                        : selectedWorkingArea
-                                          ? 'border-emerald-500/50 font-medium'
-                                          : 'border-slate-300 dark:border-slate-700'
+                            {canSelectLocationManually ? (
+                                <select
+                                    value={qgateId}
+                                    onChange={(e) => handleManualLocationChange(e.target.value)}
+                                    aria-label="Pilih Location Inspeksi"
+                                    className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer ${
+                                        headerErrors.has('qgate_id')
+                                            ? 'border-rose-500'
+                                            : selectedQgate
+                                              ? 'border-emerald-500/60 font-medium'
+                                              : 'border-amber-500/70'
+                                    }`}
+                                >
+                                    <option value="">-- Pilih Location --</option>
+                                    {manualLocationOptions.map((qg) => {
+                                        const linkedAreaName = qg.working_area_id
+                                            ? options.working_areas.find((a) => a.id === qg.working_area_id)?.name
+                                            : undefined;
+                                        return (
+                                            <option key={qg.id} value={qg.id}>
+                                                {qg.name} ({qg.code})
+                                                {linkedAreaName ? ` - ${linkedAreaName}` : ' · Semua Area'}
+                                            </option>
+                                        );
+                                    })}
+                                </select>
+                            ) : (
+                                <input
+                                    type="text"
+                                    value={
+                                        selectedQgate
+                                            ? `${selectedQgate.name} (${selectedQgate.code})`
+                                            : ''
+                                    }
+                                    placeholder="Belum di-scan — scan barcode Location"
+                                    disabled
+                                    readOnly
+                                    tabIndex={-1}
+                                    aria-label="Location Otomatis dari Scan Barcode"
+                                    className={`w-full rounded-xl border bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 cursor-not-allowed select-none pointer-events-none opacity-95 ${
+                                        headerErrors.has('qgate_id')
+                                            ? 'border-rose-500'
+                                            : selectedQgate
+                                              ? 'border-emerald-500/60 font-medium'
+                                              : 'border-amber-500/70'
+                                    }`}
+                                />
+                            )}
+                            <p
+                                className={`text-[11px] ${
+                                    selectedQgate
+                                        ? selectedQgate.working_area_id
+                                            ? 'text-emerald-700 dark:text-emerald-400'
+                                            : 'text-sky-700 dark:text-sky-300'
+                                        : 'text-amber-700 dark:text-amber-300 font-medium'
                                 }`}
-                            />
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Terkunci dari klik manual — hanya terisi saat scan barcode Area Kerja.
+                            >
+                                {selectedQgate
+                                    ? selectedQgate.working_area_id
+                                        ? 'Location terhubung ke 1 Area Kerja khusus, sehingga Area Kerja otomatis terisi.'
+                                        : 'Location diset "Semua Area" di Data Master. Silakan pilih atau scan Area Kerja.'
+                                    : canSelectLocationManually
+                                      ? 'Pilih Location di dropdown atau scan barcode (jika tercatu ke 1 area, Area Kerja otomatis terisi).'
+                                      : 'Terkunci dari pilih manual: scan barcode Location (Area Kerja otomatis terisi).'}
                             </p>
-                            {headerErrors.has('working_area_id') && (
-                                <p className="text-xs text-rose-500">
-                                    {headerErrors.get('working_area_id')}
-                                </p>
+                            {headerErrors.has('qgate_id') && (
+                                <p className="text-xs text-rose-500">{headerErrors.get('qgate_id')}</p>
                             )}
                         </div>
 
                         <div className="space-y-1.5">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                QGate <span className="text-rose-500">*</span>
+                                Area Kerja {selectedQgate?.working_area_id ? '(Otomatis dari Location)' : canSelectLocationManually ? '(Pilih / Scan)' : '(Otomatis dari Location / Scan)'}{' '}
+                                <span className="text-rose-500">*</span>
                             </label>
-                            <select
-                                ref={qgateSelectRef}
-                                required={plantQgates.length > 0}
-                                value={qgateId}
-                                onChange={(e) => {
-                                    setQgateId(e.target.value);
-                                    if (e.target.value) {
-                                        setFieldErrors((prev) => prev.filter((err) => err.field !== 'qgate_id'));
+                            {canSelectLocationManually && !selectedQgate?.working_area_id && !isCustomerPlacement ? (
+                                <select
+                                    value={workingAreaId}
+                                    onChange={(e) => {
+                                        const nextArea = e.target.value;
+                                        setWorkingAreaId(nextArea);
+                                        persistStickyArea(nextArea);
+                                        setFieldErrors((prev) => prev.filter((err) => err.field !== 'working_area_id'));
+                                    }}
+                                    aria-label="Pilih Area Kerja Inspeksi"
+                                    className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer ${
+                                        headerErrors.has('working_area_id')
+                                            ? 'border-rose-500'
+                                            : selectedWorkingArea
+                                              ? 'border-emerald-500/60 font-medium'
+                                              : 'border-amber-500/70'
+                                    }`}
+                                >
+                                    <option value="">-- Pilih Area Kerja --</option>
+                                    {options.working_areas
+                                        .filter((a) => !a.site_plant || a.site_plant === plantInfo.plant)
+                                        .map((a) => (
+                                            <option key={a.id} value={a.id}>
+                                                {a.name} ({a.code})
+                                            </option>
+                                        ))}
+                                </select>
+                            ) : (
+                                <input
+                                    type="text"
+                                    value={
+                                        selectedWorkingArea
+                                            ? `${selectedWorkingArea.name} (${selectedWorkingArea.code})`
+                                            : ''
                                     }
-                                }}
-                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                    headerErrors.has('qgate_id')
-                                        ? 'border-rose-500 ring-2 ring-rose-500/20'
-                                        : qgateId
-                                          ? 'border-emerald-500/60 font-medium'
-                                          : 'border-amber-500/70'
-                                }`}
-                            >
-                                <option value="">-- Pilih QGate (Wajib) --</option>
-                                {plantQgates.map((qg) => (
-                                    <option key={qg.id} value={qg.id}>
-                                        {qg.name}
-                                    </option>
-                                ))}
-                            </select>
-                            <p
-                                className={`text-[11px] ${
-                                    qgateId
-                                        ? 'text-emerald-700 dark:text-emerald-400'
-                                        : 'text-amber-700 dark:text-amber-300 font-medium'
-                                }`}
-                            >
-                                {qgateId
-                                    ? 'QGate terpilih — Anda siap mengisi daftar part.'
-                                    : 'Wajib dipilih dahulu (atau scan barcode QGate) sebelum mengisi part.'}
+                                    placeholder="Otomatis terisi dari Location / Scan Area Kerja"
+                                    disabled
+                                    readOnly
+                                    tabIndex={-1}
+                                    aria-label="Area Kerja Otomatis dari Location atau Scan Barcode"
+                                    className={`w-full rounded-xl border bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 cursor-not-allowed select-none pointer-events-none opacity-95 ${
+                                        headerErrors.has('working_area_id')
+                                            ? 'border-rose-500'
+                                            : selectedWorkingArea
+                                              ? 'border-emerald-500/50 font-medium'
+                                              : 'border-slate-300 dark:border-slate-700'
+                                    }`}
+                                />
+                            )}
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {selectedQgate?.working_area_id
+                                    ? 'Terisi otomatis & dikunci sesuai relasi Location di Data Master.'
+                                    : canSelectLocationManually && !isCustomerPlacement
+                                      ? 'Karena Location diset Semua Area, Anda bisa memilih Area Kerja manual atau scan barcode Area.'
+                                      : 'Terisi otomatis dari Location terpilih atau hasil scan barcode Area Kerja.'}
                             </p>
-                            {headerErrors.has('qgate_id') && (
-                                <p className="text-xs text-rose-500">{headerErrors.get('qgate_id')}</p>
+                            {headerErrors.has('working_area_id') && (
+                                <p className="text-xs text-rose-500">
+                                    {headerErrors.get('working_area_id')}
+                                </p>
                             )}
                         </div>
                     </div>
@@ -1849,7 +2532,7 @@ export const InspectionForm: React.FC = () => {
                         </button>
                     </div>
 
-                    {plantQgates.length > 0 && !qgateId && (
+                    {((plantQgates.length > 0 && !qgateId) || !workingAreaId) && (
                         <div
                             role="alert"
                             className="rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200"
@@ -1857,18 +2540,22 @@ export const InspectionForm: React.FC = () => {
                             <div className="flex items-center gap-2">
                                 <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
                                 <span>
-                                    <strong>QGate belum dipilih.</strong> Pilih QGate di Bagian A terlebih dahulu agar data inspeksi tidak kosong.
+                                    <strong>Location &amp; Area Kerja belum terisi.</strong>{' '}
+                                    {canSelectLocationManually
+                                        ? 'Pilih Location pada dropdown atau scan barcode dengan scanner Honeywell EDA52 / kamera agar Area Kerja otomatis terisi.'
+                                        : 'Scan barcode Location dengan scanner Honeywell EDA52 atau kamera agar Area Kerja otomatis terisi dan daftar Part terbuka.'}
                                 </span>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => {
-                                    qgateSelectRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                    qgateSelectRef.current?.focus();
+                                    hapticTap();
+                                    setCameraScanOpen(true);
                                 }}
-                                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold shrink-0"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold shrink-0"
                             >
-                                Pilih QGate
+                                <QrCode className="w-3.5 h-3.5" />
+                                Scan Kamera Location
                             </button>
                         </div>
                     )}
@@ -1890,10 +2577,13 @@ export const InspectionForm: React.FC = () => {
 
                         const lineNgError = getLineError(lineIndex, 'defects');
                         const photoError = getLineError(lineIndex, 'photos');
-                        const usedNgIds = new Set(
-                            line.defects.map((d) => d.ng_type_id).filter(Boolean)
+                        const usedDefectKeys = new Set(
+                            line.defects
+                                .filter((d) => Boolean(d.ng_type_id))
+                                .map((d) => `${d.ng_type_id}:${d.subpart_id || '0'}`)
                         );
                         const lineSubparts = line.part_snapshot?.subparts || [];
+                        const hasSelectedPart = Boolean(line.part_variant_id);
                         const groupedNgForPart = buildGroupedNgTypesForPart(
                             options.ng_types,
                             line.part_variant_id,
@@ -1911,7 +2601,7 @@ export const InspectionForm: React.FC = () => {
                                             #{lineIndex + 1}
                                         </span>
                                         <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                                            {line.part_snapshot?.part_number || 'Pilih Part Number'}
+                                            {line.part_snapshot?.part_number || 'Langkah 1: Pilih / Scan Part Number'}
                                         </span>
                                         <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-300">
                                             {isSme ? `SME Check · ${line.photos.length}/3 foto` : `Total Cek: ${okNum + ngNum}`}
@@ -1922,6 +2612,9 @@ export const InspectionForm: React.FC = () => {
                                         disabled={lines.length <= 1}
                                         onClick={() => {
                                             for (const p of line.photos) URL.revokeObjectURL(p.previewUrl);
+                                            for (const d of line.defects) {
+                                                for (const dp of d.photos) URL.revokeObjectURL(dp.previewUrl);
+                                            }
                                             setLines((prev) => prev.filter((_, i) => i !== lineIndex));
                                         }}
                                         className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40 transition-colors"
@@ -1930,7 +2623,7 @@ export const InspectionForm: React.FC = () => {
                                     </button>
                                 </div>
 
-                                <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+                                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                                     <div className="lg:col-span-2">
                                         <PartSelectorField
                                             areaId={workingAreaId}
@@ -1939,7 +2632,7 @@ export const InspectionForm: React.FC = () => {
                                             errorMessage={getLineError(lineIndex, 'part_variant_id')}
                                             disabledReason={
                                                 plantQgates.length > 0 && !qgateId
-                                                    ? 'Pilih QGate di Bagian A terlebih dahulu'
+                                                    ? 'Scan barcode QGate di Bagian A terlebih dahulu'
                                                     : undefined
                                             }
                                             onSelect={(part) =>
@@ -1947,60 +2640,34 @@ export const InspectionForm: React.FC = () => {
                                                     ...prev,
                                                     part_variant_id: part.id,
                                                     part_snapshot: part,
-                                                    subpart_id:
-                                                        part.subparts && part.subparts.length === 1
-                                                            ? String(part.subparts[0].id)
-                                                            : '',
+                                                    subpart_id: '',
+                                                    defects: prev.defects.map((d) => ({
+                                                        ...d,
+                                                        subpart_id:
+                                                            part.subparts && part.subparts.length === 1
+                                                                ? String(part.subparts[0].id)
+                                                                : '',
+                                                    })),
                                                 }))
                                             }
                                             onClear={() =>
-                                                updateLine(lineIndex, (prev) => ({
-                                                    ...prev,
-                                                    part_variant_id: null,
-                                                    part_snapshot: null,
-                                                    subpart_id: '',
-                                                }))
+                                                updateLine(lineIndex, (prev) => {
+                                                    for (const d of prev.defects) {
+                                                        for (const dp of d.photos) URL.revokeObjectURL(dp.previewUrl);
+                                                    }
+                                                    return {
+                                                        ...prev,
+                                                        part_variant_id: null,
+                                                        part_snapshot: null,
+                                                        subpart_id: '',
+                                                        total_ok: '0',
+                                                        total_ng: '0',
+                                                        total_instant_repair: '0',
+                                                        defects: [],
+                                                    };
+                                                })
                                             }
                                         />
-                                    </div>
-
-                                    <div className="space-y-1.5">
-                                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                            Subpart {lineSubparts.length > 0 ? `(${lineSubparts.length} tersedia)` : ''}
-                                        </label>
-                                        <select
-                                            value={line.subpart_id}
-                                            disabled={!line.part_variant_id || lineSubparts.length === 0}
-                                            onChange={(e) =>
-                                                updateLine(lineIndex, (prev) => ({
-                                                    ...prev,
-                                                    subpart_id: e.target.value,
-                                                }))
-                                            }
-                                            className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60 ${
-                                                getLineError(lineIndex, 'subpart_id')
-                                                    ? 'border-rose-500'
-                                                    : 'border-slate-300 dark:border-slate-700'
-                                            }`}
-                                        >
-                                            <option value="">
-                                                {!line.part_variant_id
-                                                    ? '-- Pilih Part Dulu --'
-                                                    : lineSubparts.length === 0
-                                                      ? '-- Tidak Ada Subpart --'
-                                                      : '-- Pilih Subpart --'}
-                                            </option>
-                                            {lineSubparts.map((sp) => (
-                                                <option key={sp.id} value={sp.id}>
-                                                    {sp.name}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        {getLineError(lineIndex, 'subpart_id') && (
-                                            <p className="text-xs text-rose-500">
-                                                {getLineError(lineIndex, 'subpart_id')}
-                                            </p>
-                                        )}
                                     </div>
 
                                     <div className="space-y-1.5">
@@ -2009,6 +2676,7 @@ export const InspectionForm: React.FC = () => {
                                         </label>
                                         <select
                                             value={line.method_id}
+                                            disabled={!hasSelectedPart}
                                             onChange={(e) => {
                                                 const nextMethod = options.methods.find((m) => String(m.id) === e.target.value);
                                                 const nextIsSme = isSmeMethodOption(nextMethod);
@@ -2025,7 +2693,7 @@ export const InspectionForm: React.FC = () => {
                                                         : {}),
                                                 }));
                                             }}
-                                            className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                                            className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-55 disabled:cursor-not-allowed ${
                                                 getLineError(lineIndex, 'method_id')
                                                     ? 'border-rose-500'
                                                     : 'border-slate-300 dark:border-slate-700'
@@ -2046,196 +2714,183 @@ export const InspectionForm: React.FC = () => {
                                     </div>
                                 </div>
 
-                                {isSme ? (
-                                    <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
-                                        <Camera className="w-4 h-4 shrink-0" />
+                                {!hasSelectedPart && (
+                                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                                        <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                                         <span>
-                                            <strong>Mode SME Check:</strong> Tidak perlu mengisi Qty OK/NG. Cukup unggah <strong>1 hingga 3 foto</strong> hasil pemeriksaan (maks. 1 MB per foto).
+                                            Pilih atau scan <strong>Part Number</strong> di atas terlebih dahulu agar kolom <strong>Total OK, Total NG, dan Detail NG</strong> terbuka.
                                         </span>
                                     </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                                    <div className="space-y-1.5">
-                                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                            Total OK <span className="text-rose-500">*</span>
-                                        </label>
-                                        <input
-                                            type="number"
-                                            min={0}
-                                            step={1}
-                                            value={line.total_ok}
-                                            onChange={(e) =>
-                                                updateLine(lineIndex, (prev) => ({
-                                                    ...prev,
-                                                    total_ok: e.target.value,
-                                                }))
-                                            }
-                                            className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                                getLineError(lineIndex, 'total_ok')
-                                                    ? 'border-rose-500'
-                                                    : 'border-slate-300 dark:border-slate-700'
-                                            }`}
-                                        />
-                                        {getLineError(lineIndex, 'total_ok') && (
-                                            <p className="text-xs text-rose-500">
-                                                {getLineError(lineIndex, 'total_ok')}
-                                            </p>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-1.5">
-                                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                            Total NG <span className="text-rose-500">*</span>
-                                        </label>
-                                        <input
-                                            type="number"
-                                            min={0}
-                                            step={1}
-                                            value={line.total_ng}
-                                            onChange={(e) => {
-                                                const nextVal = e.target.value;
-                                                updateLine(lineIndex, (prev) =>
-                                                    applyLineNgChange(prev, nextVal)
-                                                );
-                                            }}
-                                            className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                                getLineError(lineIndex, 'total_ng')
-                                                    ? 'border-rose-500'
-                                                    : 'border-slate-300 dark:border-slate-700'
-                                            }`}
-                                        />
-                                        {getLineError(lineIndex, 'total_ng') && (
-                                            <p className="text-xs text-rose-500">
-                                                {getLineError(lineIndex, 'total_ng')}
-                                            </p>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-1.5">
-                                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                            OK Setelah Perbaikan (Instant Repair)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            min={0}
-                                            step={1}
-                                            value={line.total_instant_repair}
-                                            onChange={(e) =>
-                                                updateLine(lineIndex, (prev) =>
-                                                    applyLineRepairChange(prev, e.target.value)
-                                                )
-                                            }
-                                            className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                                getLineError(lineIndex, 'total_instant_repair')
-                                                    ? 'border-rose-500'
-                                                    : 'border-slate-300 dark:border-slate-700'
-                                            }`}
-                                        />
-                                        {getLineError(lineIndex, 'total_instant_repair') && (
-                                            <p className="text-xs text-rose-500">
-                                                {getLineError(lineIndex, 'total_instant_repair')}
-                                            </p>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-1.5">
-                                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                            Catatan Part (Opsional)
-                                        </label>
-                                        <input
-                                            type="text"
-                                            maxLength={500}
-                                            value={line.remarks}
-                                            onChange={(e) =>
-                                                updateLine(lineIndex, (prev) => ({
-                                                    ...prev,
-                                                    remarks: e.target.value,
-                                                }))
-                                            }
-                                            placeholder="Catatan khusus part..."
-                                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                                        />
-                                    </div>
-                                </div>
                                 )}
 
-                                {/* Upload Foto (maks 3 foto, maks 1 MB/foto) */}
-                                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 space-y-3">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div>
-                                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                                                <Camera className="w-4 h-4 text-teal-500" />
-                                                Foto Pemeriksaan ({line.photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE}){isSme ? ' *Wajib' : ' (Opsional)'}
-                                            </p>
-                                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                                Maksimal 3 foto, 1 MB per foto (otomatis dikompres dari kamera Android/EDA52).
-                                            </p>
+                                {isSme ? (
+                                    <div className="space-y-3">
+                                        <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                                            <Camera className="w-4 h-4 shrink-0" />
+                                            <span>
+                                                <strong>Mode SME Check:</strong> Tidak perlu mengisi Qty OK/NG. Cukup unggah <strong>1 hingga 3 foto</strong> hasil pemeriksaan (maks. 1 MB per foto).
+                                            </span>
                                         </div>
-                                        {line.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
-                                            <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 px-3 py-1.5 text-xs font-semibold text-white transition">
-                                                <ImagePlus className="w-3.5 h-3.5" />
-                                                <span>Tambah / Ambil Foto</span>
-                                                <input
-                                                    type="file"
-                                                    accept="image/*"
-                                                    capture="environment"
-                                                    multiple
-                                                    className="sr-only"
-                                                    onChange={(e) => {
-                                                        void handleLinePhotosSelected(lineIndex, e.target.files);
-                                                        e.target.value = '';
-                                                    }}
-                                                />
-                                            </label>
-                                        )}
-                                    </div>
-                                    {photoError && (
-                                        <p className="text-xs text-rose-500 flex items-center gap-1">
-                                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                            <span>{photoError}</span>
-                                        </p>
-                                    )}
-                                    {line.photos.length > 0 && (
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                                            {line.photos.map((photo) => (
-                                                <div
-                                                    key={photo.localKey}
-                                                    className="relative rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
-                                                >
-                                                    <img
-                                                        src={photo.previewUrl}
-                                                        alt={photo.file.name}
-                                                        className="w-full h-24 object-cover"
-                                                    />
-                                                    <div className="px-2 py-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-                                                        <span className="truncate font-mono">{formatPhotoSizeKb(photo.sizeBytes)}</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                URL.revokeObjectURL(photo.previewUrl);
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    photos: prev.photos.filter((p) => p.localKey !== photo.localKey),
-                                                                }));
-                                                            }}
-                                                            className="text-rose-500 hover:text-rose-400 font-semibold"
-                                                        >
-                                                            Hapus
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
 
-                                {/* Detail NG Block */}
-                                {!isSme && (ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0)) && (
+                                        {/* Upload Foto Khusus SME Check */}
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 space-y-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div>
+                                                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                                                        <Camera className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                                                        Foto Pemeriksaan SME Check ({line.photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE}) *Wajib
+                                                    </p>
+                                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                        Maksimal 3 foto, 1 MB per foto (otomatis dikompres dari kamera Android/EDA52).
+                                                    </p>
+                                                </div>
+                                                {hasSelectedPart && line.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
+                                                    <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 px-3 py-1.5 text-xs font-semibold text-white transition">
+                                                        <ImagePlus className="w-3.5 h-3.5" />
+                                                        <span>Ambil / Pilih Foto</span>
+                                                        <input
+                                                            type="file"
+                                                            accept="image/*"
+                                                            capture="environment"
+                                                            multiple
+                                                            className="sr-only"
+                                                            onChange={(e) => {
+                                                                void handleLinePhotosSelected(lineIndex, e.target.files);
+                                                                e.target.value = '';
+                                                            }}
+                                                        />
+                                                    </label>
+                                                )}
+                                            </div>
+                                            {photoError && (
+                                                <p className="text-xs text-rose-500 flex items-center gap-1">
+                                                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                                    <span>{photoError}</span>
+                                                </p>
+                                            )}
+                                            {line.photos.length > 0 && (
+                                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                                    {line.photos.map((photo) => (
+                                                        <div
+                                                            key={photo.localKey}
+                                                            className="relative rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
+                                                        >
+                                                            <img
+                                                                src={photo.previewUrl}
+                                                                alt={photo.file.name}
+                                                                className="w-full h-24 object-cover"
+                                                            />
+                                                            <div className="px-2 py-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                                                                <span className="truncate font-mono">{formatPhotoSizeKb(photo.sizeBytes)}</span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        URL.revokeObjectURL(photo.previewUrl);
+                                                                        updateLine(lineIndex, (prev) => ({
+                                                                            ...prev,
+                                                                            photos: prev.photos.filter((p) => p.localKey !== photo.localKey),
+                                                                        }));
+                                                                    }}
+                                                                    className="text-rose-500 hover:text-rose-400 font-semibold"
+                                                                >
+                                                                    Hapus
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                        <div className="space-y-1.5">
+                                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                                Total OK <span className="text-rose-500">*</span>
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                step={1}
+                                                disabled={!hasSelectedPart}
+                                                value={line.total_ok}
+                                                onChange={(e) =>
+                                                    updateLine(lineIndex, (prev) => ({
+                                                        ...prev,
+                                                        total_ok: e.target.value,
+                                                    }))
+                                                }
+                                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-55 disabled:cursor-not-allowed ${
+                                                    getLineError(lineIndex, 'total_ok')
+                                                        ? 'border-rose-500'
+                                                        : 'border-slate-300 dark:border-slate-700'
+                                                }`}
+                                            />
+                                            {getLineError(lineIndex, 'total_ok') && (
+                                                <p className="text-xs text-rose-500">
+                                                    {getLineError(lineIndex, 'total_ok')}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                                Total NG <span className="text-rose-500">*</span>
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                step={1}
+                                                disabled={!hasSelectedPart}
+                                                value={line.total_ng}
+                                                onChange={(e) => {
+                                                    const nextVal = e.target.value;
+                                                    updateLine(lineIndex, (prev) =>
+                                                        applyLineNgChange(prev, nextVal)
+                                                    );
+                                                }}
+                                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-55 disabled:cursor-not-allowed ${
+                                                    getLineError(lineIndex, 'total_ng')
+                                                        ? 'border-rose-500'
+                                                        : 'border-slate-300 dark:border-slate-700'
+                                                }`}
+                                            />
+                                            {getLineError(lineIndex, 'total_ng') && (
+                                                <p className="text-xs text-rose-500">
+                                                    {getLineError(lineIndex, 'total_ng')}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                                Catatan Part (Opsional)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                maxLength={500}
+                                                disabled={!hasSelectedPart}
+                                                value={line.remarks}
+                                                onChange={(e) =>
+                                                    updateLine(lineIndex, (prev) => ({
+                                                        ...prev,
+                                                        remarks: e.target.value,
+                                                    }))
+                                                }
+                                                placeholder="Catatan khusus part..."
+                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-55 disabled:cursor-not-allowed"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Detail NG Block — setiap Detail NG punya Spesifik Part NG & 3 Foto sendiri */}
+                                {!isSme && hasSelectedPart && (ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0)) && (
                                     <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-900/50 p-4 space-y-3">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                                                    Detail Jenis NG
+                                                    Detail Jenis NG, Spesifik Part NG &amp; Foto Bukti
                                                 </span>
                                                 <span
                                                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -2251,24 +2906,27 @@ export const InspectionForm: React.FC = () => {
                                                     ) : ngDelta < 0 ? (
                                                         <>Kelebihan rincian NG: {Math.abs(ngDelta)} ({sumDefNg}/{ngNum})</>
                                                     ) : (
-                                                        <>Perbaikan rincian {sumDefRepair} ≠ Instant Repair {repairNum}</>
+                                                        <>Total Repair OK ({sumDefRepair}) belum sinkron dengan {repairNum}</>
                                                     )}
                                                 </span>
                                             </div>
                                             <button
                                                 type="button"
-                                                onClick={() =>
+                                                onClick={() => {
+                                                    hapticTap();
                                                     updateLine(lineIndex, (prev) => ({
                                                         ...prev,
                                                         defects: [
                                                             ...prev.defects,
                                                             createBlankDefect(
-                                                                String(Math.max(1, ngNum - sumDefNg))
+                                                                String(Math.max(1, ngNum - sumDefNg)),
+                                                                '0',
+                                                                lineSubparts.length === 1 ? String(lineSubparts[0].id) : ''
                                                             ),
                                                         ],
-                                                    }))
-                                                }
-                                                className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30 transition-colors"
+                                                    }));
+                                                }}
+                                                className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30 transition-colors"
                                             >
                                                 <Plus className="w-3.5 h-3.5" /> Tambah Jenis NG
                                             </button>
@@ -2280,178 +2938,288 @@ export const InspectionForm: React.FC = () => {
                                             </p>
                                         )}
 
-                                        <div className="space-y-2.5">
-                                            {line.defects.map((def, dIdx) => (
-                                                <div
-                                                    key={def.localKey}
-                                                    className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3"
-                                                >
-                                                    <div className="md:col-span-5 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Jenis NG <span className="text-rose-500">*</span>
-                                                        </label>
-                                                        <select
-                                                            value={def.ng_type_id}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? { ...item, ng_type_id: e.target.value }
-                                                                            : item
-                                                                    ),
-                                                                }))
-                                                            }
-                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                                                getLineError(lineIndex, 'ng_type_id', dIdx)
-                                                                    ? 'border-rose-500'
-                                                                    : 'border-slate-300 dark:border-slate-700'
-                                                            }`}
-                                                        >
-                                                            <option value="">-- Pilih Jenis NG --</option>
-                                                            {groupedNgForPart.map(([group, ngList]) => (
-                                                                <optgroup key={group} label={group}>
-                                                                    {ngList.map((ng) => (
-                                                                        <option
-                                                                            key={ng.id}
-                                                                            value={ng.id}
-                                                                            disabled={
-                                                                                usedNgIds.has(String(ng.id)) &&
-                                                                                def.ng_type_id !== String(ng.id)
-                                                                            }
-                                                                        >
-                                                                            {ng.name}
+                                        <div className="space-y-3">
+                                            {line.defects.map((def, dIdx) => {
+                                                const defPhotoError = getLineError(lineIndex, 'photos', dIdx);
+                                                return (
+                                                    <div
+                                                        key={def.localKey}
+                                                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-3"
+                                                    >
+                                                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                                                Detail NG #{dIdx + 1}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                disabled={line.defects.length <= 1}
+                                                                onClick={() => {
+                                                                    for (const dp of def.photos) URL.revokeObjectURL(dp.previewUrl);
+                                                                    updateLine(lineIndex, (prev) => {
+                                                                        const remaining = prev.defects.filter((_, j) => j !== dIdx);
+                                                                        const sumRepair = remaining.reduce(
+                                                                            (s, d) => s + toIntOrZero(d.repair_ok_qty),
+                                                                            0
+                                                                        );
+                                                                        return {
+                                                                            ...prev,
+                                                                            total_instant_repair: String(sumRepair),
+                                                                            defects: remaining,
+                                                                        };
+                                                                    });
+                                                                }}
+                                                                title="Hapus detail NG"
+                                                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-30 transition-colors"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" /> Hapus
+                                                            </button>
+                                                        </div>
+
+                                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start">
+                                                            <div className="md:col-span-4 space-y-1">
+                                                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    Jenis NG <span className="text-rose-500">*</span>
+                                                                </label>
+                                                                <select
+                                                                    value={def.ng_type_id}
+                                                                    onChange={(e) =>
+                                                                        updateLine(lineIndex, (prev) => ({
+                                                                            ...prev,
+                                                                            defects: prev.defects.map((item, j) =>
+                                                                                j === dIdx
+                                                                                    ? { ...item, ng_type_id: e.target.value }
+                                                                                    : item
+                                                                            ),
+                                                                        }))
+                                                                    }
+                                                                    className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                                                                        getLineError(lineIndex, 'ng_type_id', dIdx)
+                                                                            ? 'border-rose-500'
+                                                                            : 'border-slate-300 dark:border-slate-700'
+                                                                    }`}
+                                                                >
+                                                                    <option value="">-- Pilih Jenis NG --</option>
+                                                                    {groupedNgForPart.map(([group, ngList]) => (
+                                                                        <optgroup key={group} label={group}>
+                                                                            {ngList.map((ng) => {
+                                                                                const key = `${ng.id}:${def.subpart_id || '0'}`;
+                                                                                const isSameCurrent = def.ng_type_id === String(ng.id);
+                                                                                return (
+                                                                                    <option
+                                                                                        key={ng.id}
+                                                                                        value={ng.id}
+                                                                                        disabled={usedDefectKeys.has(key) && !isSameCurrent}
+                                                                                    >
+                                                                                        {ng.name}
+                                                                                    </option>
+                                                                                );
+                                                                            })}
+                                                                        </optgroup>
+                                                                    ))}
+                                                                </select>
+                                                                {getLineError(lineIndex, 'ng_type_id', dIdx) && (
+                                                                    <p className="text-[11px] text-rose-500">
+                                                                        {getLineError(lineIndex, 'ng_type_id', dIdx)}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+
+                                                            <div className="md:col-span-3 space-y-1">
+                                                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    Spesifik Part NG {lineSubparts.length > 0 ? `(${lineSubparts.length})` : ''}
+                                                                </label>
+                                                                <select
+                                                                    disabled={lineSubparts.length === 0}
+                                                                    value={def.subpart_id}
+                                                                    onChange={(e) => {
+                                                                        updateLine(lineIndex, (prev) => ({
+                                                                            ...prev,
+                                                                            defects: prev.defects.map((item, j) =>
+                                                                                j === dIdx
+                                                                                    ? { ...item, subpart_id: e.target.value }
+                                                                                    : item
+                                                                            ),
+                                                                        }));
+                                                                    }}
+                                                                    className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60 disabled:cursor-not-allowed ${
+                                                                        getLineError(lineIndex, 'subpart_id', dIdx)
+                                                                            ? 'border-rose-500'
+                                                                            : 'border-slate-300 dark:border-slate-700'
+                                                                    }`}
+                                                                >
+                                                                    <option value="">
+                                                                        {lineSubparts.length > 0
+                                                                            ? '-- Pilih Spesifik Part NG --'
+                                                                            : 'Tidak ada master spesifik'}
+                                                                    </option>
+                                                                    {lineSubparts.map((sp) => (
+                                                                        <option key={sp.id} value={sp.id}>
+                                                                            {sp.name}
                                                                         </option>
                                                                     ))}
-                                                                </optgroup>
-                                                            ))}
-                                                        </select>
-                                                        {getLineError(lineIndex, 'ng_type_id', dIdx) && (
-                                                            <p className="text-[11px] text-rose-500">
-                                                                {getLineError(lineIndex, 'ng_type_id', dIdx)}
-                                                            </p>
-                                                        )}
-                                                    </div>
+                                                                </select>
+                                                            </div>
 
-                                                    <div className="md:col-span-2 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Qty NG <span className="text-rose-500">*</span>
-                                                        </label>
-                                                        <input
-                                                            type="number"
-                                                            min={1}
-                                                            step={1}
-                                                            value={def.ng_qty}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? { ...item, ng_qty: e.target.value }
-                                                                            : item
-                                                                    ),
-                                                                }))
-                                                            }
-                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                                                getLineError(lineIndex, 'ng_qty', dIdx)
-                                                                    ? 'border-rose-500'
-                                                                    : 'border-slate-300 dark:border-slate-700'
-                                                            }`}
-                                                        />
-                                                        {getLineError(lineIndex, 'ng_qty', dIdx) && (
-                                                            <p className="text-[11px] text-rose-500">
-                                                                {getLineError(lineIndex, 'ng_qty', dIdx)}
-                                                            </p>
-                                                        )}
-                                                    </div>
+                                                            <div className="md:col-span-1 space-y-1">
+                                                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    Qty NG <span className="text-rose-500">*</span>
+                                                                </label>
+                                                                <input
+                                                                    type="number"
+                                                                    min={1}
+                                                                    step={1}
+                                                                    value={def.ng_qty}
+                                                                    onChange={(e) =>
+                                                                        updateLine(lineIndex, (prev) => ({
+                                                                            ...prev,
+                                                                            defects: prev.defects.map((item, j) =>
+                                                                                j === dIdx ? { ...item, ng_qty: e.target.value } : item
+                                                                            ),
+                                                                        }))
+                                                                    }
+                                                                    className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                                                                        getLineError(lineIndex, 'ng_qty', dIdx)
+                                                                            ? 'border-rose-500'
+                                                                            : 'border-slate-300 dark:border-slate-700'
+                                                                    }`}
+                                                                />
+                                                            </div>
 
-                                                    <div className="md:col-span-2 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Repair OK
-                                                        </label>
-                                                        <input
-                                                            type="number"
-                                                            min={0}
-                                                            step={1}
-                                                            value={def.repair_ok_qty}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) =>
-                                                                    applyDefectRepairChange(
-                                                                        prev,
-                                                                        dIdx,
-                                                                        e.target.value
-                                                                    )
-                                                                )
-                                                            }
-                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                                                                getLineError(lineIndex, 'repair_ok_qty', dIdx)
-                                                                    ? 'border-rose-500'
-                                                                    : 'border-slate-300 dark:border-slate-700'
-                                                            }`}
-                                                        />
-                                                        {getLineError(lineIndex, 'repair_ok_qty', dIdx) && (
-                                                            <p className="text-[11px] text-rose-500">
-                                                                {getLineError(lineIndex, 'repair_ok_qty', dIdx)}
-                                                            </p>
-                                                        )}
-                                                    </div>
+                                                            <div className="md:col-span-2 space-y-1">
+                                                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    Repair OK
+                                                                </label>
+                                                                <input
+                                                                    type="number"
+                                                                    min={0}
+                                                                    step={1}
+                                                                    value={def.repair_ok_qty}
+                                                                    onChange={(e) =>
+                                                                        updateLine(lineIndex, (prev) =>
+                                                                            applyDefectRepairChange(prev, dIdx, e.target.value)
+                                                                        )
+                                                                    }
+                                                                    className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                                                                        getLineError(lineIndex, 'repair_ok_qty', dIdx)
+                                                                            ? 'border-rose-500'
+                                                                            : 'border-slate-300 dark:border-slate-700'
+                                                                    }`}
+                                                                />
+                                                            </div>
 
-                                                    <div className="md:col-span-2 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Area / Catatan NG
-                                                        </label>
-                                                        <input
-                                                            type="text"
-                                                            maxLength={200}
-                                                            value={def.specified_ng_part}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? {
-                                                                                  ...item,
-                                                                                  specified_ng_part: e.target.value,
-                                                                              }
-                                                                            : item
-                                                                    ),
-                                                                }))
-                                                            }
-                                                            placeholder="Sisi / area NG"
-                                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                                                        />
-                                                    </div>
+                                                            <div className="md:col-span-2 space-y-1">
+                                                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    Remark
+                                                                </label>
+                                                                <input
+                                                                    type="text"
+                                                                    maxLength={200}
+                                                                    value={def.specified_ng_part}
+                                                                    onChange={(e) =>
+                                                                        updateLine(lineIndex, (prev) => ({
+                                                                            ...prev,
+                                                                            defects: prev.defects.map((item, j) =>
+                                                                                j === dIdx
+                                                                                    ? { ...item, specified_ng_part: e.target.value }
+                                                                                    : item
+                                                                            ),
+                                                                        }))
+                                                                    }
+                                                                    placeholder="Contoh: sudut kanan"
+                                                                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                                                />
+                                                            </div>
+                                                        </div>
 
-                                                    <div className="md:col-span-1 flex md:justify-end pt-4">
-                                                        <button
-                                                            type="button"
-                                                            disabled={line.defects.length <= 1}
-                                                            onClick={() =>
-                                                                updateLine(lineIndex, (prev) => {
-                                                                    const remaining = prev.defects.filter(
-                                                                        (_, j) => j !== dIdx
-                                                                    );
-                                                                    const sumRepair = remaining.reduce(
-                                                                        (s, d) =>
-                                                                            s + toIntOrZero(d.repair_ok_qty),
-                                                                        0
-                                                                    );
-                                                                    return {
-                                                                        ...prev,
-                                                                        total_instant_repair:
-                                                                            String(sumRepair),
-                                                                        defects: remaining,
-                                                                    };
-                                                                })
-                                                            }
-                                                            title="Hapus jenis NG"
-                                                            className="rounded-lg p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-30 transition-colors"
-                                                        >
-                                                            <Trash2 className="w-4 h-4" />
-                                                        </button>
+                                                        {/* Foto Bukti Khusus Detail NG Ini (maks 3 foto, 1 MB/foto) */}
+                                                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2.5">
+                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                                                    <Camera className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                                                                    Foto Detail NG #{dIdx + 1} ({def.photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE} foto · maks. 1 MB/foto)
+                                                                </p>
+                                                                {def.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-teal-600 hover:bg-teal-500 px-2.5 py-1 text-[11px] font-semibold text-white transition">
+                                                                            <Camera className="w-3 h-3" />
+                                                                            <span>Kamera</span>
+                                                                            <input
+                                                                                type="file"
+                                                                                accept="image/*"
+                                                                                capture="environment"
+                                                                                multiple
+                                                                                className="sr-only"
+                                                                                onChange={(e) => {
+                                                                                    void handleDefectPhotosSelected(lineIndex, dIdx, e.target.files);
+                                                                                    e.target.value = '';
+                                                                                }}
+                                                                            />
+                                                                        </label>
+                                                                        <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition">
+                                                                            <ImagePlus className="w-3 h-3" />
+                                                                            <span>Galeri</span>
+                                                                            <input
+                                                                                type="file"
+                                                                                accept="image/*"
+                                                                                multiple
+                                                                                className="sr-only"
+                                                                                onChange={(e) => {
+                                                                                    void handleDefectPhotosSelected(lineIndex, dIdx, e.target.files);
+                                                                                    e.target.value = '';
+                                                                                }}
+                                                                            />
+                                                                        </label>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                            {defPhotoError && (
+                                                                <p className="text-[11px] text-rose-500">{defPhotoError}</p>
+                                                            )}
+                                                            {def.photos.length > 0 && (
+                                                                <div className="grid grid-cols-3 gap-2">
+                                                                    {def.photos.map((photo) => (
+                                                                        <div
+                                                                            key={photo.localKey}
+                                                                            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
+                                                                        >
+                                                                            <img
+                                                                                src={photo.previewUrl}
+                                                                                alt={photo.file.name}
+                                                                                className="w-full h-20 object-cover"
+                                                                            />
+                                                                            <div className="px-2 py-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                                                                                <span className="truncate font-mono">{formatPhotoSizeKb(photo.sizeBytes)}</span>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => {
+                                                                                        URL.revokeObjectURL(photo.previewUrl);
+                                                                                        updateLine(lineIndex, (prev) => ({
+                                                                                            ...prev,
+                                                                                            defects: prev.defects.map((item, j) =>
+                                                                                                j === dIdx
+                                                                                                    ? {
+                                                                                                          ...item,
+                                                                                                          photos: item.photos.filter(
+                                                                                                              (p) => p.localKey !== photo.localKey
+                                                                                                          ),
+                                                                                                      }
+                                                                                                    : item
+                                                                                            ),
+                                                                                        }));
+                                                                                    }}
+                                                                                    className="text-rose-500 hover:text-rose-400 font-semibold"
+                                                                                >
+                                                                                    Hapus
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </div>
                                                     </div>
-                                                </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     </div>
                                 )}
@@ -2460,9 +3228,9 @@ export const InspectionForm: React.FC = () => {
                     })}
                 </section>
 
-                {/* Sticky Action Bar (floats cleanly above MobileBottomNav on phones & aligns beside Sidebar on desktop) */}
-                <div className="fixed bottom-16 md:bottom-0 left-0 md:left-60 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0d1321]/95 backdrop-blur px-3.5 sm:px-6 py-2.5 md:py-3">
-                    <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                {/* Action Bar: inline card on mobile/APK (zero overlap with Bottom Dock!), sticky glass bar on desktop */}
+                <div className="md:sticky md:bottom-3 z-20 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0f172a]/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                             <span>
                                 Part: <strong className="text-slate-900 dark:text-white">{totalsSummary.partCount}</strong>
@@ -2484,7 +3252,7 @@ export const InspectionForm: React.FC = () => {
                             <button
                                 type="button"
                                 onClick={saveDraftExplicitly}
-                                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                                className="neu-btn flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 sm:py-2 text-xs font-bold text-slate-800 dark:text-slate-100"
                             >
                                 <Save className="w-3.5 h-3.5" />
                                 Draft
@@ -2492,7 +3260,7 @@ export const InspectionForm: React.FC = () => {
                             <button
                                 type="submit"
                                 disabled={submitting || options.working_areas.length === 0}
-                                className="flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-60 px-5 py-2.5 sm:py-2 text-xs sm:text-sm font-semibold text-white transition-colors"
+                                className="neu-btn-primary flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-xl disabled:opacity-60 px-5 py-2.5 sm:py-2 text-xs sm:text-sm font-bold text-white"
                             >
                                 {submitting ? (
                                     <>
@@ -2510,6 +3278,17 @@ export const InspectionForm: React.FC = () => {
                     </div>
                 </div>
             </form>
+
+            {/* Camera QR / Barcode Modal for QGate & Area Kerja */}
+            <QrBarcodeScannerModal
+                isOpen={cameraScanOpen}
+                title="Scan Barcode / QR QGate & Area Kerja"
+                subtitle="Arahkan kamera ke barcode QGate (otomatis mengisi QGate + Area Kerja) atau barcode Area Kerja."
+                continuous={false}
+                statusMessage={areaBarcodeNotice}
+                onScan={(code) => void resolveAreaBarcode(code)}
+                onClose={() => setCameraScanOpen(false)}
+            />
 
             {/* Post-Submit Receipt Modal */}
             {receipt && (
@@ -2550,15 +3329,15 @@ export const InspectionForm: React.FC = () => {
                                 </p>
                             </div>
                             <div>
-                                <span className="text-slate-500 dark:text-slate-400">Area Kerja</span>
+                                <span className="text-slate-500 dark:text-slate-400">Location</span>
                                 <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                                    {receipt.working_area_name} {receipt.plant ? `(${receipt.plant})` : ''}
+                                    {receipt.qgate_name || receipt.inspection_type_name || '—'}
                                 </p>
                             </div>
                             <div>
-                                <span className="text-slate-500 dark:text-slate-400">QGate</span>
+                                <span className="text-slate-500 dark:text-slate-400">Area Kerja</span>
                                 <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                                    {receipt.qgate_name || receipt.inspection_type_name || '—'}
+                                    {receipt.working_area_name} {receipt.plant ? `(${receipt.plant})` : ''}
                                 </p>
                             </div>
                             <div>

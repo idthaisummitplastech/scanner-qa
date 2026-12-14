@@ -1,10 +1,25 @@
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { getServerOrigin, isNativeAndroid } from './serverOrigin';
+import {
+  getServerOrigin,
+  isNativeAndroid,
+  tryFailoverServerOrigin,
+} from './serverOrigin';
 
 const API_BASE = '/api';
 
-export { getServerOrigin, isNativeAndroid, setServerOrigin, testServerConnection, validateServerOrigin } from './serverOrigin';
+export {
+  DEFAULT_APK_SERVER_ORIGIN,
+  getCachedRemoteServerConfig,
+  getServerOrigin,
+  isNativeAndroid,
+  parseServerQrPayload,
+  setServerOrigin,
+  syncRemoteServerEndpoint,
+  testServerConnection,
+  tryFailoverServerOrigin,
+  validateServerOrigin,
+} from './serverOrigin';
 
 export function resolveApiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
@@ -139,18 +154,37 @@ export async function apiRequest<T = unknown>(
   }
 
   let response: Response;
+  const initialOrigin = getServerOrigin();
   try {
     response = await fetch(resolveApiUrl(endpoint), {
       ...options,
       headers,
     });
   } catch {
-    throw new ApiError(
-      isNativeAndroid()
-        ? 'Gagal terhubung ke server. Periksa Wi-Fi pabrik / Cloudflare atau tekan tombol "Server".'
-        : 'Gagal terhubung ke server backend.',
-      0
-    );
+    // On Android APK, try automatic failover to cached Internet/Fallback server URL before failing
+    const failoverOrigin = isNativeAndroid()
+      ? await tryFailoverServerOrigin(initialOrigin)
+      : null;
+    if (failoverOrigin) {
+      try {
+        response = await fetch(resolveApiUrl(endpoint), {
+          ...options,
+          headers,
+        });
+      } catch {
+        throw new ApiError(
+          'Gagal terhubung ke server Wi-Fi pabrik maupun cadangan internet. Periksa jaringan HP atau tekan "Atur Server".',
+          0
+        );
+      }
+    } else {
+      throw new ApiError(
+        isNativeAndroid()
+          ? 'Gagal terhubung ke server. Periksa Wi-Fi pabrik / internet atau tekan tombol "Atur Server".'
+          : 'Gagal terhubung ke server backend.',
+        0
+      );
+    }
   }
 
   if (!response.ok) {

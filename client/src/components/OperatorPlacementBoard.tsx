@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../utils/api';
 import type { PlacementPlant } from '../utils/plantLocation';
+import { DetailCardsSkeleton } from './Skeleton';
 
 interface PlacementUserRow {
     id: number;
@@ -491,10 +492,7 @@ export const OperatorPlacementBoard: React.FC<OperatorPlacementBoardProps> = ({ 
                             {/* Operator List */}
                             <div className="p-3 space-y-2 max-h-[520px] overflow-y-auto flex-1">
                                 {loading && colUsers.length === 0 ? (
-                                    <div className="py-10 text-center text-xs text-slate-500">
-                                        <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-teal-400" />
-                                        Memuat daftar operator...
-                                    </div>
+                                    <DetailCardsSkeleton count={3} label="Memuat daftar operator..." />
                                 ) : colUsers.length === 0 ? (
                                     <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
                                         <Users className="w-5 h-5 mx-auto mb-1.5 opacity-40" />

@@ -549,6 +549,57 @@ export async function getInspectionDashboardSummary(
         };
     });
 
+    // 9. Repeat NG Analytics (Same Part + Same Spesifik Part NG occurring repeatedly)
+    const hasDefSubpart = Boolean(
+        (
+            await pool.query(
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'inspection_line_defects' AND column_name = 'subpart_name_snapshot'"
+            )
+        ).rowCount
+    );
+    const spExpr = hasDefSubpart
+        ? "COALESCE(NULLIF(btrim(d.subpart_name_snapshot), ''), NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')"
+        : "COALESCE(NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')";
+
+    const repeatRes = await pool.query(
+        `SELECT
+            l.part_number,
+            MAX(l.part_name) AS part_name,
+            MAX(l.model) AS model,
+            MAX(l.customer) AS customer,
+            ${spExpr} AS spesifik_part_ng,
+            string_agg(DISTINCT d.ng_type_name_snapshot, ', ' ORDER BY d.ng_type_name_snapshot) AS ng_types,
+            COUNT(DISTINCT b.id)::int AS occurrence_count,
+            COALESCE(SUM(d.ng_qty), 0)::bigint AS total_ng_qty,
+            COALESCE(SUM(d.repair_ok_qty), 0)::bigint AS total_repair_ok,
+            to_char(MAX(b.working_date), 'YYYY-MM-DD') AS last_seen_date,
+            to_char(MIN(b.working_date), 'YYYY-MM-DD') AS first_seen_date
+         FROM inspection_batches b
+         JOIN inspection_lines l ON l.batch_id = b.id
+         LEFT JOIN inspection_types it ON it.id = b.inspection_type_id
+         JOIN inspection_line_defects d ON d.line_id = l.id
+         ${BASE_INSPECTOR_JOIN}
+         ${f.lineWhereSql} ${f.defectWhereExtra}
+         GROUP BY l.part_number, ${spExpr}
+         HAVING COUNT(DISTINCT b.id) >= 2
+         ORDER BY COUNT(DISTINCT b.id) DESC, SUM(d.ng_qty) DESC
+         LIMIT 15`,
+        f.lineParams
+    );
+    const repeatSpesifikNg = repeatRes.rows.map((r) => ({
+        part_number: r.part_number as string,
+        part_name: (r.part_name || '') as string,
+        model: (r.model || '') as string,
+        customer: (r.customer || '') as string,
+        spesifik_part_ng: r.spesifik_part_ng as string,
+        ng_types: (r.ng_types || '') as string,
+        occurrence_count: Number(r.occurrence_count || 0),
+        total_ng_qty: Number(r.total_ng_qty || 0),
+        total_repair_ok: Number(r.total_repair_ok || 0),
+        last_seen_date: r.last_seen_date as string,
+        first_seen_date: r.first_seen_date as string,
+    }));
+
     // Filter options respecting actor area scopes
     const areaOptRes = scope.unrestricted
         ? await pool.query(
@@ -579,6 +630,7 @@ export async function getInspectionDashboardSummary(
         by_customer: byCustomer,
         by_supplier: bySupplier,
         top_ng_parts: topNgParts,
+        repeat_spesifik_ng: repeatSpesifikNg,
         filter_options: {
             working_areas: areaOptRes.rows,
             shifts: shiftOptRes.rows,

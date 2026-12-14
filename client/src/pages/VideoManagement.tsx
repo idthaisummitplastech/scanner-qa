@@ -4,6 +4,7 @@ import { BarcodeFolder, FolderVideo } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { VideoModal } from '../components/VideoModal';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { Skeleton } from '../components/Skeleton';
 import { detectAutoPlantFromGps, PlantCode } from '../utils/plantLocation';
 import { 
   FolderPlus, 
@@ -741,7 +742,23 @@ export const VideoManagement: React.FC<VideoManagementProps> = ({ forcedPlant })
 
             {/* Folders Scroll List */}
             <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
-              {filteredFolders.length > 0 ? (
+              {isLoading && filteredFolders.length === 0 ? (
+                <div role="status" aria-busy="true" className="space-y-2.5 py-1">
+                  <span className="sr-only">Memuat daftar folder video SOP...</span>
+                  {Array.from({ length: 5 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 flex items-center gap-3"
+                    >
+                      <Skeleton className="w-9 h-9 rounded-xl shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <Skeleton className="h-3.5 w-32 rounded" />
+                        <Skeleton className="h-2.5 w-44 max-w-full rounded" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : filteredFolders.length > 0 ? (
                 filteredFolders.map((f) => {
                   const isSelected = selectedFolder?.id === f.id;
                   return (

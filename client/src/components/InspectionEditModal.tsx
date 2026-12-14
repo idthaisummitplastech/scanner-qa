@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertCircle,
     Camera,
@@ -13,6 +13,7 @@ import {
 import { ApiError, apiRequest } from '../utils/api';
 import { generateUuid } from '../utils/browser';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { toFriendlyErrorMessage } from '../utils/friendlyError';
 import {
     MAX_INSPECTION_PHOTOS_PER_LINE,
     formatPhotoSizeKb,
@@ -24,6 +25,7 @@ import {
     FormLineDraft,
     IrqOptionsPayload,
     LinePhotoDraft,
+    PartSearchItem,
     PartSelectorField,
     applyDefectRepairChange,
     applyLineNgChange,
@@ -38,9 +40,12 @@ export interface InspectionDefectDetail {
     id: number;
     ng_type_id: number | null;
     ng_type_name: string;
+    subpart_id?: number | null;
+    subpart_name?: string;
     ng_qty: number;
     repair_ok_qty: number;
     specified_ng_part: string;
+    photos?: InspectionLinePhotoDetail[];
 }
 
 export interface InspectionLinePhotoDetail {
@@ -127,6 +132,15 @@ export interface InspectionBatchDetail {
     deleted_by_name: string | null;
     created_at: string;
     updated_at: string;
+    client_submitted_at?: string | null;
+    trouble_registration?: {
+        id: number;
+        status: string;
+        severity: string;
+        title: string;
+        pic_name: string;
+        registered_at: string;
+    } | null;
     totals: {
         line_count: number;
         total_ok: number;
@@ -190,47 +204,121 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
         }
         return init;
     });
+    const [keptPhotosByDefect, setKeptPhotosByDefect] = useState<Record<string, InspectionLinePhotoDetail[]>>(() => {
+        const init: Record<string, InspectionLinePhotoDetail[]> = {};
+        for (const l of batch.lines) {
+            for (const d of l.defects) {
+                init[String(d.id)] = d.photos || [];
+            }
+        }
+        return init;
+    });
     const [lines, setLines] = useState<(FormLineDraft & { origLineId?: string })[]>(() =>
-        batch.lines.map((l) => ({
-            localKey: generateUuid(),
-            origLineId: String(l.id),
-            method_id: l.method_id ? String(l.method_id) : '',
-            part_variant_id: l.part_variant_id ?? null,
-            part_snapshot: l.part_variant_id
-                ? {
-                      id: l.part_variant_id,
-                      part_number: l.part_number,
-                      check_area_code: '',
-                      material_description: l.part_name,
-                      model: l.model,
-                      product_type: l.product_type,
-                      manufactured_by: l.manufactured_by,
-                      customer: l.customer,
-                      unique_code: '',
-                      subparts: l.subpart_id
-                          ? [{ id: l.subpart_id, code: '', name: l.subpart_name || `#${l.subpart_id}` }]
-                          : [],
-                  }
-                : null,
-            subpart_id: l.subpart_id ? String(l.subpart_id) : '',
-            total_ok: String(l.total_ok),
-            total_ng: String(l.total_ng),
-            total_instant_repair: String(l.total_instant_repair),
-            remarks: l.remarks || '',
-            defects: l.defects.map(
-                (d): FormDefectDraft => ({
-                    localKey: generateUuid(),
-                    ng_type_id: d.ng_type_id ? String(d.ng_type_id) : '',
-                    ng_qty: String(d.ng_qty),
-                    repair_ok_qty: String(d.repair_ok_qty),
-                    specified_ng_part: d.specified_ng_part || '',
-                })
-            ),
-            photos: [],
-        }))
+        batch.lines.map((l) => {
+            const subpartsMap = new Map<number, { id: number; code: string; name: string }>();
+            if (l.subpart_id) {
+                subpartsMap.set(l.subpart_id, {
+                    id: l.subpart_id,
+                    code: '',
+                    name: l.subpart_name || `#${l.subpart_id}`,
+                });
+            }
+            for (const d of l.defects) {
+                if (d.subpart_id) {
+                    subpartsMap.set(d.subpart_id, {
+                        id: d.subpart_id,
+                        code: '',
+                        name: d.subpart_name || `#${d.subpart_id}`,
+                    });
+                }
+            }
+            return {
+                localKey: generateUuid(),
+                origLineId: String(l.id),
+                method_id: l.method_id ? String(l.method_id) : '',
+                part_variant_id: l.part_variant_id ?? null,
+                part_snapshot: l.part_variant_id
+                    ? {
+                          id: l.part_variant_id,
+                          part_number: l.part_number,
+                          check_area_code: '',
+                          material_description: l.part_name,
+                          model: l.model,
+                          product_type: l.product_type,
+                          manufactured_by: l.manufactured_by,
+                          customer: l.customer,
+                          unique_code: '',
+                          subparts: Array.from(subpartsMap.values()),
+                      }
+                    : null,
+                subpart_id: l.subpart_id ? String(l.subpart_id) : '',
+                total_ok: String(l.total_ok),
+                total_ng: String(l.total_ng),
+                total_instant_repair: String(l.total_instant_repair),
+                remarks: l.remarks || '',
+                defects: l.defects.map(
+                    (d): FormDefectDraft & { origDefectId?: string } => ({
+                        localKey: generateUuid(),
+                        origDefectId: String(d.id),
+                        ng_type_id: d.ng_type_id ? String(d.ng_type_id) : '',
+                        subpart_id: d.subpart_id ? String(d.subpart_id) : '',
+                        ng_qty: String(d.ng_qty),
+                        repair_ok_qty: String(d.repair_ok_qty),
+                        specified_ng_part: d.specified_ng_part || '',
+                        photos: [],
+                    })
+                ),
+                photos: [],
+            };
+        })
     );
     const [fieldErrors, setFieldErrors] = useState<FieldErrorEntry[]>([]);
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+    // Hydrate full Spesifik Part NG list for parts already present in this batch
+    useEffect(() => {
+        let cancelled = false;
+        const catalogPlant = batchPlant === 'KIIC' || batchPlant === 'GIIC' ? batchPlant : undefined;
+        const hydrate = async () => {
+            const uniquePartNums = Array.from(
+                new Set(batch.lines.map((l) => l.part_number).filter(Boolean))
+            );
+            for (const pn of uniquePartNums) {
+                try {
+                    const params = new URLSearchParams({ q: pn, limit: '5' });
+                    if (catalogPlant) params.set('plant', catalogPlant);
+                    const res = await apiRequest<{ items: PartSearchItem[] }>(
+                        `/irq/parts/search?${params.toString()}`
+                    );
+                    if (cancelled) return;
+                    const found = (res.items || []).find(
+                        (item) => item.part_number.toLowerCase() === pn.toLowerCase()
+                    );
+                    if (found?.subparts?.length) {
+                        setLines((prev) =>
+                            prev.map((ln) =>
+                                ln.part_snapshot && ln.part_snapshot.part_number === pn
+                                    ? {
+                                          ...ln,
+                                          part_snapshot: {
+                                              ...ln.part_snapshot,
+                                              subparts: found.subparts,
+                                          },
+                                      }
+                                    : ln
+                            )
+                        );
+                    }
+                } catch {
+                    // non-fatal
+                }
+            }
+        };
+        void hydrate();
+        return () => {
+            cancelled = true;
+        };
+    }, [batch.lines, batchPlant]);
 
     const plantQgates = useMemo(
         () => (options.qgates || []).filter((qg) => batchPlant === 'CUSTOMER' || qg.plant === batchPlant),
@@ -276,13 +364,53 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                     sizeBytes: compressed.size,
                 });
             } catch (err) {
-                setErrorBanner(err instanceof Error ? err.message : 'Gagal memproses foto.');
+                setErrorBanner(toFriendlyErrorMessage(err, 'Gagal memproses foto pemeriksaan.'));
             }
         }
         if (added.length) {
             updateLine(lineIndex, (prev) => ({
                 ...prev,
                 photos: [...prev.photos, ...added],
+            }));
+        }
+    };
+
+    const handleEditDefectPhotos = async (
+        lineIndex: number,
+        defectIndex: number,
+        fileList: FileList | null
+    ) => {
+        if (!fileList?.length) return;
+        setErrorBanner(null);
+        const line = lines[lineIndex];
+        const defect = line.defects[defectIndex] as (FormDefectDraft & { origDefectId?: string }) | undefined;
+        if (!defect) return;
+        const keptCount = defect.origDefectId ? (keptPhotosByDefect[defect.origDefectId] || []).length : 0;
+        const remaining = MAX_INSPECTION_PHOTOS_PER_LINE - (keptCount + defect.photos.length);
+        if (remaining <= 0) {
+            setErrorBanner(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto untuk setiap rincian NG.`);
+            return;
+        }
+        const added: LinePhotoDraft[] = [];
+        for (const f of Array.from(fileList).slice(0, remaining)) {
+            try {
+                const compressed = await prepareInspectionPhoto(f);
+                added.push({
+                    localKey: generateUuid(),
+                    file: compressed,
+                    previewUrl: URL.createObjectURL(compressed),
+                    sizeBytes: compressed.size,
+                });
+            } catch (err) {
+                setErrorBanner(toFriendlyErrorMessage(err, 'Gagal memproses foto NG.'));
+            }
+        }
+        if (added.length) {
+            updateLine(lineIndex, (prev) => ({
+                ...prev,
+                defects: prev.defects.map((item, j) =>
+                    j === defectIndex ? { ...item, photos: [...item.photos, ...added] } : item
+                ),
             }));
         }
     };
@@ -306,8 +434,8 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
         }
 
         if (plantQgates.length > 0 && !qgateId) {
-            setFieldErrors([{ field: 'qgate_id', message: 'QGate wajib dipilih terlebih dahulu.' }]);
-            setErrorBanner('QGate wajib dipilih terlebih dahulu.');
+            setFieldErrors([{ field: 'qgate_id', message: 'Location wajib dipilih terlebih dahulu.' }]);
+            setErrorBanner('Location wajib dipilih terlebih dahulu.');
             formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
             return;
         }
@@ -343,23 +471,33 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                     remarks: line.remarks.trim(),
                     defects:
                         !isSme && toIntOrZero(line.total_ng) > 0
-                            ? line.defects.map((d) => ({
-                                  ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
-                                  ng_qty: /^\d+$/.test(d.ng_qty.trim()) ? Number(d.ng_qty) : -1,
-                                  repair_ok_qty:
-                                      d.repair_ok_qty.trim() === ''
-                                          ? 0
-                                          : /^\d+$/.test(d.repair_ok_qty.trim())
-                                            ? Number(d.repair_ok_qty)
-                                            : -1,
-                                  specified_ng_part: d.specified_ng_part.trim(),
-                              }))
+                            ? line.defects.map((d) => {
+                                  const ext = d as FormDefectDraft & { origDefectId?: string };
+                                  const keepDefectIds = ext.origDefectId
+                                      ? (keptPhotosByDefect[ext.origDefectId] || []).map((p) => p.id)
+                                      : [];
+                                  return {
+                                      ng_type_id: d.ng_type_id ? Number(d.ng_type_id) : 0,
+                                      subpart_id: d.subpart_id ? Number(d.subpart_id) : null,
+                                      ng_qty: /^\d+$/.test(d.ng_qty.trim()) ? Number(d.ng_qty) : -1,
+                                      repair_ok_qty:
+                                          d.repair_ok_qty.trim() === ''
+                                              ? 0
+                                              : /^\d+$/.test(d.repair_ok_qty.trim())
+                                                ? Number(d.repair_ok_qty)
+                                                : -1,
+                                      specified_ng_part: d.specified_ng_part.trim(),
+                                      keep_photo_ids: keepDefectIds,
+                                  };
+                              })
                             : [],
                 };
             }),
         };
 
-        const hasNewPhotos = lines.some((l) => l.photos.length > 0);
+        const hasNewPhotos = lines.some(
+            (l) => l.photos.length > 0 || l.defects.some((d) => d.photos.length > 0)
+        );
         const buildMultipart = (jsonObj: Record<string, unknown>): FormData => {
             const fd = new FormData();
             fd.append('payload', JSON.stringify(jsonObj));
@@ -367,6 +505,11 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                 for (const photo of line.photos) {
                     fd.append(`line_photos_${idx}`, photo.file, photo.file.name);
                 }
+                line.defects.forEach((def, dIdx) => {
+                    for (const photo of def.photos) {
+                        fd.append(`defect_photos_${idx}_${dIdx}`, photo.file, photo.file.name);
+                    }
+                });
             });
             return fd;
         };
@@ -398,12 +541,10 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                 onSaved(`Data inspeksi ${batch.receipt_code} berhasil diperbarui langsung.`);
             }
         } catch (err) {
-            if (err instanceof ApiError) {
-                if (err.fieldErrors.length > 0) setFieldErrors(err.fieldErrors);
-                setErrorBanner(err.message);
-            } else {
-                setErrorBanner(err instanceof Error ? err.message : 'Gagal memproses perubahan.');
+            if (err instanceof ApiError && err.fieldErrors.length > 0) {
+                setFieldErrors(err.fieldErrors);
             }
+            setErrorBanner(toFriendlyErrorMessage(err, 'Gagal memproses perubahan data inspeksi.'));
             formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
         } finally {
             setSaving(false);
@@ -514,6 +655,38 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                         </div>
                         <div className="space-y-1">
                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                Location <span className="text-rose-500">*</span>
+                            </label>
+                            <select
+                                required={plantQgates.length > 0}
+                                value={qgateId}
+                                onChange={(e) => {
+                                    const nextId = e.target.value;
+                                    setQgateId(nextId);
+                                    const chosen = plantQgates.find((q) => String(q.id) === nextId);
+                                    if (chosen?.working_area_id) {
+                                        setWorkingAreaId(String(chosen.working_area_id));
+                                    }
+                                }}
+                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
+                                    getHeaderError('qgate_id')
+                                        ? 'border-rose-500'
+                                        : 'border-slate-300 dark:border-slate-700'
+                                }`}
+                            >
+                                <option value="">-- Pilih Location (Wajib) --</option>
+                                {plantQgates.map((qg) => (
+                                    <option key={qg.id} value={qg.id}>
+                                        {qg.name}
+                                    </option>
+                                ))}
+                            </select>
+                            {getHeaderError('qgate_id') && (
+                                <p className="text-[11px] text-rose-500">{getHeaderError('qgate_id')}</p>
+                            )}
+                        </div>
+                        <div className="space-y-1">
+                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                 Area Kerja
                             </label>
                             <select
@@ -573,31 +746,6 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                 </p>
                             )}
                         </div>
-                        <div className="space-y-1">
-                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                QGate <span className="text-rose-500">*</span>
-                            </label>
-                            <select
-                                required={plantQgates.length > 0}
-                                value={qgateId}
-                                onChange={(e) => setQgateId(e.target.value)}
-                                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 ${
-                                    getHeaderError('qgate_id')
-                                        ? 'border-rose-500'
-                                        : 'border-slate-300 dark:border-slate-700'
-                                }`}
-                            >
-                                <option value="">-- Pilih QGate (Wajib) --</option>
-                                {plantQgates.map((qg) => (
-                                    <option key={qg.id} value={qg.id}>
-                                        {qg.name}
-                                    </option>
-                                ))}
-                            </select>
-                            {getHeaderError('qgate_id') && (
-                                <p className="text-[11px] text-rose-500">{getHeaderError('qgate_id')}</p>
-                            )}
-                        </div>
                         <input type="hidden" value={inspectionTypeId} onChange={(e) => setInspectionTypeId(e.target.value)} />
                         <input type="hidden" value={notes} onChange={(e) => setNotes(e.target.value)} />
                     </div>
@@ -636,8 +784,10 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                 0
                             );
                             const balanced = ngNum === 0 ? line.defects.length === 0 : sumNg === ngNum && sumRep === repairNum;
-                            const usedNgIds = new Set(
-                                line.defects.map((d) => d.ng_type_id).filter(Boolean)
+                            const usedNgPairs = new Set(
+                                line.defects
+                                    .filter((d) => d.ng_type_id)
+                                    .map((d) => `${d.ng_type_id}:${d.subpart_id || '0'}`)
                             );
                             const lineDefectsError = getLineError(lineIndex, 'defects');
                             const photoErr = getLineError(lineIndex, 'photos');
@@ -673,7 +823,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                         </button>
                                     </div>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                         <div className="md:col-span-2">
                                             <PartSelectorField
                                                 areaId={workingAreaId}
@@ -685,10 +835,14 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                         ...prev,
                                                         part_variant_id: part.id,
                                                         part_snapshot: part,
-                                                        subpart_id:
-                                                            part.subparts && part.subparts.length === 1
-                                                                ? String(part.subparts[0].id)
-                                                                : '',
+                                                        subpart_id: '',
+                                                        defects: prev.defects.map((d) => ({
+                                                            ...d,
+                                                            subpart_id:
+                                                                part.subparts && part.subparts.length === 1
+                                                                    ? String(part.subparts[0].id)
+                                                                    : '',
+                                                        })),
                                                     }))
                                                 }
                                                 onClear={() =>
@@ -700,29 +854,6 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                     }))
                                                 }
                                             />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                                Subpart
-                                            </label>
-                                            <select
-                                                value={line.subpart_id}
-                                                disabled={!line.part_variant_id || lineSubparts.length === 0}
-                                                onChange={(e) =>
-                                                    updateLine(lineIndex, (prev) => ({
-                                                        ...prev,
-                                                        subpart_id: e.target.value,
-                                                    }))
-                                                }
-                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 disabled:opacity-60"
-                                            >
-                                                <option value="">-- Subpart --</option>
-                                                {lineSubparts.map((sp) => (
-                                                    <option key={sp.id} value={sp.id}>
-                                                        {sp.name}
-                                                    </option>
-                                                ))}
-                                            </select>
                                         </div>
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -866,13 +997,16 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                     </div>
                                     )}
 
-                                    {/* Foto Inspeksi pada Modal Edit */}
+                                    {/* Foto SME Check (level part) — untuk non-SME foto berada di tiap Detail NG */}
+                                    {(isSme || keptPhotos.length > 0 || line.photos.length > 0) && (
                                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-950/40 p-3 space-y-2">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                                                Foto Pemeriksaan ({keptPhotos.length + line.photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE})
+                                                {isSme
+                                                    ? `Foto SME Check (${keptPhotos.length + line.photos.length}/${MAX_INSPECTION_PHOTOS_PER_LINE})`
+                                                    : `Foto Tambahan Part (${keptPhotos.length + line.photos.length}/${MAX_INSPECTION_PHOTOS_PER_LINE})`}
                                             </span>
-                                            {keptPhotos.length + line.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
+                                            {isSme && keptPhotos.length + line.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
                                                 <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-teal-600 hover:bg-teal-500 px-2.5 py-1 text-[11px] font-semibold text-white">
                                                     <ImagePlus className="w-3 h-3" />
                                                     Tambah Foto
@@ -930,6 +1064,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                             </div>
                                         )}
                                     </div>
+                                    )}
 
                                     {showDefects && (
                                         <div className="space-y-2.5 border-t border-slate-200 dark:border-slate-800 pt-3">
@@ -968,172 +1103,297 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                     {lineDefectsError}
                                                 </p>
                                             )}
-                                            {line.defects.map((def, dIdx) => (
+                                            {line.defects.map((def, dIdx) => {
+                                                const extDef = def as FormDefectDraft & { origDefectId?: string };
+                                                const keptDefPhotos = extDef.origDefectId
+                                                    ? keptPhotosByDefect[extDef.origDefectId] || []
+                                                    : [];
+                                                const totalDefPhotos = keptDefPhotos.length + def.photos.length;
+                                                return (
                                                 <div
                                                     key={def.localKey}
-                                                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start"
+                                                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 p-3 space-y-2.5"
                                                 >
-                                                    <div className="sm:col-span-5 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Jenis NG <span className="text-rose-500">*</span>
-                                                        </label>
-                                                        <select
-                                                            value={def.ng_type_id}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? { ...item, ng_type_id: e.target.value }
-                                                                            : item
-                                                                    ),
-                                                                }))
-                                                            }
-                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 ${
-                                                                getLineError(lineIndex, 'ng_type_id', dIdx)
-                                                                    ? 'border-rose-500'
-                                                                    : 'border-slate-300 dark:border-slate-700'
-                                                            }`}
-                                                        >
-                                                            <option value="">-- Pilih Jenis NG --</option>
-                                                            {groupedNgForPart.map(([g, list]) => (
-                                                                <optgroup key={g} label={g}>
-                                                                    {list.map((ng) => (
-                                                                        <option
-                                                                            key={ng.id}
-                                                                            value={ng.id}
-                                                                            disabled={
-                                                                                usedNgIds.has(String(ng.id)) &&
-                                                                                def.ng_type_id !== String(ng.id)
-                                                                            }
-                                                                        >
-                                                                            {ng.name}
-                                                                        </option>
-                                                                    ))}
-                                                                </optgroup>
-                                                            ))}
-                                                        </select>
-                                                        {getLineError(lineIndex, 'ng_type_id', dIdx) && (
-                                                            <p className="text-[11px] text-rose-500">
-                                                                {getLineError(lineIndex, 'ng_type_id', dIdx)}
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                    <div className="sm:col-span-2 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Qty NG <span className="text-rose-500">*</span>
-                                                        </label>
-                                                        <input
-                                                            type="number"
-                                                            min={1}
-                                                            value={def.ng_qty}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? { ...item, ng_qty: e.target.value }
-                                                                            : item
-                                                                    ),
-                                                                }))
-                                                            }
-                                                            placeholder="Qty NG"
-                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
-                                                                getLineError(lineIndex, 'ng_qty', dIdx)
-                                                                    ? 'border-rose-500'
-                                                                    : 'border-slate-300 dark:border-slate-700'
-                                                            }`}
-                                                        />
-                                                        {getLineError(lineIndex, 'ng_qty', dIdx) && (
-                                                            <p className="text-[11px] text-rose-500">
-                                                                {getLineError(lineIndex, 'ng_qty', dIdx)}
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                    <div className="sm:col-span-2 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Repair OK
-                                                        </label>
-                                                        <input
-                                                            type="number"
-                                                            min={0}
-                                                            value={def.repair_ok_qty}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) =>
-                                                                    applyDefectRepairChange(
-                                                                        prev,
-                                                                        dIdx,
-                                                                        e.target.value
-                                                                    )
-                                                                )
-                                                            }
-                                                            placeholder="Repair OK"
-                                                            className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
-                                                                getLineError(lineIndex, 'repair_ok_qty', dIdx)
-                                                                    ? 'border-rose-500'
-                                                                    : 'border-slate-300 dark:border-slate-700'
-                                                            }`}
-                                                        />
-                                                        {getLineError(lineIndex, 'repair_ok_qty', dIdx) && (
-                                                            <p className="text-[11px] text-rose-500">
-                                                                {getLineError(lineIndex, 'repair_ok_qty', dIdx)}
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                    <div className="sm:col-span-2 space-y-1">
-                                                        <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                            Area NG
-                                                        </label>
-                                                        <input
-                                                            type="text"
-                                                            maxLength={200}
-                                                            value={def.specified_ng_part}
-                                                            onChange={(e) =>
-                                                                updateLine(lineIndex, (prev) => ({
-                                                                    ...prev,
-                                                                    defects: prev.defects.map((item, j) =>
-                                                                        j === dIdx
-                                                                            ? {
-                                                                                  ...item,
-                                                                                  specified_ng_part: e.target.value,
-                                                                              }
-                                                                            : item
-                                                                    ),
-                                                                }))
-                                                            }
-                                                            placeholder="Sisi / area NG"
-                                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                                                        />
-                                                    </div>
-                                                    <div className="sm:col-span-1 flex sm:justify-end sm:pt-5">
-                                                        <button
-                                                            type="button"
-                                                            disabled={line.defects.length <= 1}
-                                                            onClick={() =>
-                                                                updateLine(lineIndex, (prev) => {
-                                                                    const remaining = prev.defects.filter(
-                                                                        (_, j) => j !== dIdx
-                                                                    );
-                                                                    const sumRepair = remaining.reduce(
-                                                                        (s, d) =>
-                                                                            s + toIntOrZero(d.repair_ok_qty),
-                                                                        0
-                                                                    );
-                                                                    return {
+                                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start">
+                                                        <div className="sm:col-span-4 space-y-1">
+                                                            <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                                Jenis NG <span className="text-rose-500">*</span>
+                                                            </label>
+                                                            <select
+                                                                value={def.ng_type_id}
+                                                                onChange={(e) =>
+                                                                    updateLine(lineIndex, (prev) => ({
                                                                         ...prev,
-                                                                        total_instant_repair:
-                                                                            String(sumRepair),
-                                                                        defects: remaining,
-                                                                    };
-                                                                })
-                                                            }
-                                                            className="p-1 text-slate-400 hover:text-rose-500 disabled:opacity-30"
-                                                        >
-                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
+                                                                        defects: prev.defects.map((item, j) =>
+                                                                            j === dIdx
+                                                                                ? { ...item, ng_type_id: e.target.value }
+                                                                                : item
+                                                                        ),
+                                                                    }))
+                                                                }
+                                                                className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 ${
+                                                                    getLineError(lineIndex, 'ng_type_id', dIdx)
+                                                                        ? 'border-rose-500'
+                                                                        : 'border-slate-300 dark:border-slate-700'
+                                                                }`}
+                                                            >
+                                                                <option value="">-- Pilih Jenis NG --</option>
+                                                                {groupedNgForPart.map(([g, list]) => (
+                                                                    <optgroup key={g} label={g}>
+                                                                        {list.map((ng) => {
+                                                                            const pairKey = `${ng.id}:${def.subpart_id || '0'}`;
+                                                                            const isDup =
+                                                                                usedNgPairs.has(pairKey) &&
+                                                                                def.ng_type_id !== String(ng.id);
+                                                                            return (
+                                                                                <option
+                                                                                    key={ng.id}
+                                                                                    value={ng.id}
+                                                                                    disabled={isDup}
+                                                                                >
+                                                                                    {ng.name}
+                                                                                </option>
+                                                                            );
+                                                                        })}
+                                                                    </optgroup>
+                                                                ))}
+                                                            </select>
+                                                            {getLineError(lineIndex, 'ng_type_id', dIdx) && (
+                                                                <p className="text-[11px] text-rose-500">
+                                                                    {getLineError(lineIndex, 'ng_type_id', dIdx)}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                        <div className="sm:col-span-3 space-y-1">
+                                                            <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                                Spesifik Part NG
+                                                            </label>
+                                                            <select
+                                                                value={def.subpart_id}
+                                                                disabled={!line.part_variant_id || lineSubparts.length === 0}
+                                                                onChange={(e) =>
+                                                                    updateLine(lineIndex, (prev) => ({
+                                                                        ...prev,
+                                                                        defects: prev.defects.map((item, j) =>
+                                                                            j === dIdx
+                                                                                ? { ...item, subpart_id: e.target.value }
+                                                                                : item
+                                                                        ),
+                                                                    }))
+                                                                }
+                                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                                                            >
+                                                                <option value="">
+                                                                    {lineSubparts.length ? '-- Pilih Spesifik Part NG --' : 'Tidak ada master spesifik'}
+                                                                </option>
+                                                                {lineSubparts.map((sp) => (
+                                                                    <option key={sp.id} value={sp.id}>
+                                                                        {sp.name}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+                                                        <div className="sm:col-span-2 space-y-1">
+                                                            <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                                Qty NG <span className="text-rose-500">*</span>
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                min={1}
+                                                                value={def.ng_qty}
+                                                                onChange={(e) =>
+                                                                    updateLine(lineIndex, (prev) => ({
+                                                                        ...prev,
+                                                                        defects: prev.defects.map((item, j) =>
+                                                                            j === dIdx
+                                                                                ? { ...item, ng_qty: e.target.value }
+                                                                                : item
+                                                                        ),
+                                                                    }))
+                                                                }
+                                                                placeholder="Qty NG"
+                                                                className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
+                                                                    getLineError(lineIndex, 'ng_qty', dIdx)
+                                                                        ? 'border-rose-500'
+                                                                        : 'border-slate-300 dark:border-slate-700'
+                                                                }`}
+                                                            />
+                                                            {getLineError(lineIndex, 'ng_qty', dIdx) && (
+                                                                <p className="text-[11px] text-rose-500">
+                                                                    {getLineError(lineIndex, 'ng_qty', dIdx)}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                        <div className="sm:col-span-2 space-y-1">
+                                                            <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                                Repair OK
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                value={def.repair_ok_qty}
+                                                                onChange={(e) =>
+                                                                    updateLine(lineIndex, (prev) =>
+                                                                        applyDefectRepairChange(
+                                                                            prev,
+                                                                            dIdx,
+                                                                            e.target.value
+                                                                        )
+                                                                    )
+                                                                }
+                                                                placeholder="Repair OK"
+                                                                className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 ${
+                                                                    getLineError(lineIndex, 'repair_ok_qty', dIdx)
+                                                                        ? 'border-rose-500'
+                                                                        : 'border-slate-300 dark:border-slate-700'
+                                                                }`}
+                                                            />
+                                                            {getLineError(lineIndex, 'repair_ok_qty', dIdx) && (
+                                                                <p className="text-[11px] text-rose-500">
+                                                                    {getLineError(lineIndex, 'repair_ok_qty', dIdx)}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                        <div className="sm:col-span-1 flex sm:justify-end sm:pt-5">
+                                                            <button
+                                                                type="button"
+                                                                disabled={line.defects.length <= 1}
+                                                                onClick={() =>
+                                                                    updateLine(lineIndex, (prev) => {
+                                                                        const remaining = prev.defects.filter(
+                                                                            (_, j) => j !== dIdx
+                                                                        );
+                                                                        const sumRepair = remaining.reduce(
+                                                                            (s, d) =>
+                                                                                s + toIntOrZero(d.repair_ok_qty),
+                                                                            0
+                                                                        );
+                                                                        return {
+                                                                            ...prev,
+                                                                            total_instant_repair:
+                                                                                String(sumRepair),
+                                                                            defects: remaining,
+                                                                        };
+                                                                    })
+                                                                }
+                                                                className="p-1 text-slate-400 hover:text-rose-500 disabled:opacity-30"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
                                                     </div>
+
+                                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                                        <div className="sm:col-span-5">
+                                                            <input
+                                                                type="text"
+                                                                maxLength={200}
+                                                                value={def.specified_ng_part}
+                                                                onChange={(e) =>
+                                                                    updateLine(lineIndex, (prev) => ({
+                                                                        ...prev,
+                                                                        defects: prev.defects.map((item, j) =>
+                                                                            j === dIdx
+                                                                                ? {
+                                                                                      ...item,
+                                                                                      specified_ng_part: e.target.value,
+                                                                                  }
+                                                                                : item
+                                                                        ),
+                                                                    }))
+                                                                }
+                                                                placeholder="Remark (opsional)..."
+                                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                                                            />
+                                                        </div>
+                                                        <div className="sm:col-span-7 flex flex-wrap items-center justify-between gap-2">
+                                                            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                Foto NG #{dIdx + 1} ({totalDefPhotos}/{MAX_INSPECTION_PHOTOS_PER_LINE})
+                                                            </span>
+                                                            {totalDefPhotos < MAX_INSPECTION_PHOTOS_PER_LINE && (
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-teal-600 hover:bg-teal-500 px-2.5 py-1 text-[11px] font-semibold text-white">
+                                                                        <Camera className="w-3 h-3" />
+                                                                        Kamera
+                                                                        <input
+                                                                            type="file"
+                                                                            accept="image/*"
+                                                                            capture="environment"
+                                                                            className="sr-only"
+                                                                            onChange={(e) => {
+                                                                                void handleEditDefectPhotos(lineIndex, dIdx, e.target.files);
+                                                                                e.target.value = '';
+                                                                            }}
+                                                                        />
+                                                                    </label>
+                                                                    <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                                                                        <ImagePlus className="w-3 h-3" />
+                                                                        Galeri
+                                                                        <input
+                                                                            type="file"
+                                                                            accept="image/*"
+                                                                            multiple
+                                                                            className="sr-only"
+                                                                            onChange={(e) => {
+                                                                                void handleEditDefectPhotos(lineIndex, dIdx, e.target.files);
+                                                                                e.target.value = '';
+                                                                            }}
+                                                                        />
+                                                                    </label>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </div>
+
+                                                    {totalDefPhotos > 0 && (
+                                                        <div className="flex flex-wrap gap-2 pt-1">
+                                                            {keptDefPhotos.map((kp) => (
+                                                                <div key={kp.id} className="w-24 rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900">
+                                                                    <img src={kp.view_url} alt={kp.original_name} className="w-full h-14 object-cover" />
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            setKeptPhotosByDefect((prev) => ({
+                                                                                ...prev,
+                                                                                [extDef.origDefectId!]: (prev[extDef.origDefectId!] || []).filter((x) => x.id !== kp.id),
+                                                                            }))
+                                                                        }
+                                                                        className="w-full text-[10px] py-0.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                                                    >
+                                                                        Hapus
+                                                                    </button>
+                                                                </div>
+                                                            ))}
+                                                            {def.photos.map((np) => (
+                                                                <div key={np.localKey} className="w-24 rounded-lg border border-teal-500/40 overflow-hidden bg-white dark:bg-slate-900">
+                                                                    <img src={np.previewUrl} alt={np.file.name} className="w-full h-14 object-cover" />
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            URL.revokeObjectURL(np.previewUrl);
+                                                                            updateLine(lineIndex, (prev) => ({
+                                                                                ...prev,
+                                                                                defects: prev.defects.map((item, j) =>
+                                                                                    j === dIdx
+                                                                                        ? {
+                                                                                              ...item,
+                                                                                              photos: item.photos.filter((x) => x.localKey !== np.localKey),
+                                                                                          }
+                                                                                        : item
+                                                                                ),
+                                                                            }));
+                                                                        }}
+                                                                        className="w-full text-[10px] py-0.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                                                    >
+                                                                        {formatPhotoSizeKb(np.sizeBytes)} · Hapus
+                                                                    </button>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
                                                 </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     )}
                                 </div>
