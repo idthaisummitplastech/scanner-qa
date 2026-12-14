@@ -774,9 +774,11 @@ export const InspectionForm: React.FC = () => {
     const { user, can } = useAuth();
     const navigate = useNavigate();
     const canSwitchPlantManually = can('user.manage') || can('role.manage') || can('master.manage');
+    const roleTextCombined = `${user?.role_name || ''} ${user?.role || ''}`.trim();
     const canSelectLocationManually =
         canSwitchPlantManually ||
-        (Boolean(user?.role) && !/\boperator\b/i.test(user!.role));
+        can('inspection.edit_all') ||
+        (Boolean(roleTextCombined) && !/\boperator\b/i.test(roleTextCombined));
     const isCustomerPlacement = user?.plant === 'CUSTOMER';
     const isStrictOperatorAccount = !canSelectLocationManually;
     const lockedOperatorPlant: PlacementPlant | null = isStrictOperatorAccount
@@ -805,6 +807,12 @@ export const InspectionForm: React.FC = () => {
                 : 'Mendeteksi lokasi pabrik via GPS...',
     }));
     const [detectingPlant, setDetectingPlant] = useState(false);
+    const lastGpsFixRef = useRef<{ plant: PlantCode; accuracyMeters?: number } | null>(null);
+    const [gpsMismatchLock, setGpsMismatchLock] = useState<{
+        detectedPlant: PlantCode;
+        accountPlant: PlantCode;
+        accuracyMeters?: number;
+    } | null>(null);
 
     const [operationId, setOperationId] = useState<string>(() => generateUuid());
     const [workingDate, setWorkingDate] = useState<string>(() => getJakartaTodayIso());
@@ -928,6 +936,8 @@ export const InspectionForm: React.FC = () => {
 
     const runPlantDetect = useCallback(async () => {
         if (isCustomerPlacement) {
+            lastGpsFixRef.current = null;
+            setGpsMismatchLock(null);
             setPlantInfo({
                 plant: 'CUSTOMER',
                 source: 'customer',
@@ -939,13 +949,38 @@ export const InspectionForm: React.FC = () => {
             setDetectingPlant(true);
             try {
                 const gpsRes = await detectAutoPlantFromGps(lockedOperatorPlant);
+                if (gpsRes.source === 'gps') {
+                    lastGpsFixRef.current = {
+                        plant: gpsRes.plant,
+                        accuracyMeters: gpsRes.accuracyMeters,
+                    };
+                } else {
+                    lastGpsFixRef.current = null;
+                }
                 const gpsDiffers = gpsRes.source === 'gps' && gpsRes.plant !== lockedOperatorPlant;
+                const accuracyOk =
+                    gpsRes.accuracyMeters === undefined || gpsRes.accuracyMeters <= 3000;
+                const closerDistKm =
+                    gpsRes.plant === 'GIIC' ? gpsRes.distanceGiicKm : gpsRes.distanceKiicKm;
+                const nearOppositePlant = closerDistKm === undefined || closerDistKm <= 8;
+                const shouldBlock = gpsDiffers && accuracyOk && nearOppositePlant;
+                setGpsMismatchLock(
+                    shouldBlock
+                        ? {
+                              detectedPlant: gpsRes.plant,
+                              accountPlant: lockedOperatorPlant,
+                              accuracyMeters: gpsRes.accuracyMeters,
+                          }
+                        : null
+                );
                 setPlantInfo({
                     plant: lockedOperatorPlant,
                     source: 'account',
-                    message: gpsDiffers
-                        ? `GPS mendeteksi lokasi ${gpsRes.plant}, namun akun Operator Anda terkunci khusus plant ${lockedOperatorPlant} (hanya dapat input inspeksi di ${lockedOperatorPlant}).`
-                        : `Akun Operator terdaftar khusus plant ${lockedOperatorPlant}.`,
+                    message: shouldBlock
+                        ? `Input inspeksi diblokir: lokasi GPS terdeteksi di ${gpsRes.plant}, sedangkan akun Operator Anda khusus plant ${lockedOperatorPlant}.`
+                        : gpsDiffers
+                          ? `GPS mendeteksi lokasi ${gpsRes.plant}, namun akun Operator Anda terkunci khusus plant ${lockedOperatorPlant} (hanya dapat input inspeksi di ${lockedOperatorPlant}).`
+                          : `Akun Operator terdaftar khusus plant ${lockedOperatorPlant}.`,
                 });
             } finally {
                 setDetectingPlant(false);
@@ -957,6 +992,11 @@ export const InspectionForm: React.FC = () => {
             const res = canSwitchPlantManually
                 ? await detectPlantFromGpsOrAccount(user?.plant, true)
                 : await detectAutoPlantFromGps(user?.plant);
+            lastGpsFixRef.current =
+                res.source === 'gps'
+                    ? { plant: res.plant, accuracyMeters: res.accuracyMeters }
+                    : null;
+            setGpsMismatchLock(null);
             setPlantInfo(res);
         } finally {
             setDetectingPlant(false);
@@ -1043,9 +1083,12 @@ export const InspectionForm: React.FC = () => {
                                     : draftAreaAllowed
                                       ? String(parsed.workingAreaId)
                                       : '';
+                            const draftQgateAllowed =
+                                Boolean(parsed.qgateId) &&
+                                (data.qgates || []).some((q) => String(q.id) === String(parsed.qgateId));
                             setWorkingAreaId(resolvedAreaId);
                             if (stickyQgateObj) setQgateId(String(stickyQgateObj.id));
-                            else if (parsed.qgateId) setQgateId(String(parsed.qgateId));
+                            else if (draftQgateAllowed) setQgateId(String(parsed.qgateId));
                             setLines(
                                 parsed.lines.map((l: Partial<FormLineDraft>) => ({
                                     ...createBlankLine(defaultMethod),
@@ -1741,6 +1784,14 @@ export const InspectionForm: React.FC = () => {
         async (rawCode: string) => {
             const code = rawCode.trim();
             if (!code || areaScanInFlightRef.current) return;
+            if (gpsMismatchLock) {
+                hapticTap();
+                setAreaBarcodeNotice({
+                    type: 'err',
+                    text: `Scan diblokir: lokasi perangkat terdeteksi di ${gpsMismatchLock.detectedPlant}, sedangkan akun Operator Anda khusus plant ${gpsMismatchLock.accountPlant}.`,
+                });
+                return;
+            }
             const ctx = smartContextRef.current;
 
             if (!ctx.qgateId || !ctx.workingAreaId) {
@@ -1821,25 +1872,36 @@ export const InspectionForm: React.FC = () => {
                 setAreaBarcodeLoading(false);
             }
         },
-        [applyScannedPartToForm]
+        [applyScannedPartToForm, gpsMismatchLock]
     );
 
     const resolveSmartScanRef = useRef(resolveSmartScan);
     resolveSmartScanRef.current = resolveSmartScan;
 
-    const triggerDedupedAreaScan = useCallback((rawCode: string) => {
-        const clean = rawCode.trim();
-        if (clean.length < 2) return;
-        const now = Date.now();
-        if (
-            lastHardwareScanRef.current.code === clean &&
-            now - lastHardwareScanRef.current.at < 700
-        ) {
-            return;
-        }
-        lastHardwareScanRef.current = { code: clean, at: now };
-        void resolveSmartScanRef.current(clean);
-    }, []);
+    const triggerDedupedAreaScan = useCallback(
+        (rawCode: string) => {
+            const clean = rawCode.trim();
+            if (clean.length < 2) return;
+            if (gpsMismatchLock) {
+                hapticTap();
+                setAreaBarcodeNotice({
+                    type: 'err',
+                    text: `Scan diblokir: lokasi perangkat terdeteksi di ${gpsMismatchLock.detectedPlant}, sedangkan akun Operator Anda khusus plant ${gpsMismatchLock.accountPlant}.`,
+                });
+                return;
+            }
+            const now = Date.now();
+            if (
+                lastHardwareScanRef.current.code === clean &&
+                now - lastHardwareScanRef.current.at < 700
+            ) {
+                return;
+            }
+            lastHardwareScanRef.current = { code: clean, at: now };
+            void resolveSmartScanRef.current(clean);
+        },
+        [gpsMismatchLock]
+    );
 
     // Native Android Honeywell EDA52 bridge (Broadcast Intent & KeyEvent.ACTION_MULTIPLE from MainActivity)
     useEffect(() => {
@@ -2091,6 +2153,14 @@ export const InspectionForm: React.FC = () => {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (submitting) return;
+        if (gpsMismatchLock) {
+            setSubmitError(
+                `Input inspeksi diblokir: lokasi perangkat Anda terdeteksi di ${gpsMismatchLock.detectedPlant}, sedangkan akun Operator Anda terdaftar khusus plant ${gpsMismatchLock.accountPlant}. Pindah ke area ${gpsMismatchLock.accountPlant} atau gunakan akun Operator ${gpsMismatchLock.detectedPlant} / penempatan Customer.`
+            );
+            hapticTap();
+            scrollToErrorEntry(undefined);
+            return;
+        }
         setFieldErrors([]);
         setSubmitError(null);
         setUncertainWarning(null);
@@ -2232,6 +2302,14 @@ export const InspectionForm: React.FC = () => {
             auto_schedule: true,
             client_submitted_at: submittedAtIso,
             plant: plantInfo.plant,
+            ...(lastGpsFixRef.current
+                ? {
+                      gps_detected_plant: lastGpsFixRef.current.plant,
+                      ...(typeof lastGpsFixRef.current.accuracyMeters === 'number'
+                          ? { gps_accuracy_m: lastGpsFixRef.current.accuracyMeters }
+                          : {}),
+                  }
+                : {}),
             working_area_id: Number(workingAreaId),
             qgate_id: qgateId ? Number(qgateId) : null,
             lines: lines.map((line) => {
@@ -2490,6 +2568,37 @@ export const InspectionForm: React.FC = () => {
                     >
                         Buang Draft
                     </button>
+                </div>
+            )}
+
+            {gpsMismatchLock && (
+                <div
+                    role="alert"
+                    className="rounded-2xl border-2 border-rose-500/60 bg-rose-50 dark:bg-rose-950/50 p-4 sm:p-5 space-y-2.5 text-rose-900 dark:text-rose-100 shadow-sm"
+                >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                            <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                            <div className="space-y-1">
+                                <p className="text-sm font-bold">
+                                    Input Inspeksi Diblokir — Lokasi Anda di {gpsMismatchLock.detectedPlant} (Akun Operator {gpsMismatchLock.accountPlant})
+                                </p>
+                                <p className="text-xs leading-relaxed text-rose-800 dark:text-rose-200">
+                                    Akun Operator <strong>{gpsMismatchLock.accountPlant}</strong> hanya dapat menginput inspeksi saat berada di area <strong>{gpsMismatchLock.accountPlant}</strong>.
+                                    Untuk bertugas di <strong>{gpsMismatchLock.detectedPlant}</strong> gunakan akun Operator {gpsMismatchLock.detectedPlant}, atau minta Admin mengubah penempatan akun ke <strong>Customer / Supplier</strong> bila bekerja di luar area KIIC &amp; GIIC.
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            disabled={detectingPlant}
+                            onClick={() => void runPlantDetect()}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 px-3.5 py-2 text-xs font-bold text-white shadow-sm shrink-0"
+                        >
+                            <MapPin className="w-3.5 h-3.5" />
+                            {detectingPlant ? 'Mengecek GPS...' : 'Cek Ulang Lokasi GPS'}
+                        </button>
+                    </div>
                 </div>
             )}
 
@@ -3815,7 +3924,7 @@ export const InspectionForm: React.FC = () => {
                             </button>
                             <button
                                 type="submit"
-                                disabled={submitting || options.working_areas.length === 0}
+                                disabled={submitting || options.working_areas.length === 0 || Boolean(gpsMismatchLock)}
                                 className="neu-btn-primary flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-xl disabled:opacity-60 px-5 py-2.5 sm:py-2 text-xs sm:text-sm font-bold text-white"
                             >
                                 {submitting ? (

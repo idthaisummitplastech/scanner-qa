@@ -17,6 +17,7 @@ import {
     resolveWorkingAreaBarcodeForActor,
     searchPartsForActor,
 } from '../irq/masters';
+import { validateAndResolveInspectionPayload } from '../irq/validation';
 import type { AccessUser } from '../access/repository';
 import { JWT_SECRET, getTestDatabaseUrl } from '../config';
 import masterRouter from '../routes/master';
@@ -343,6 +344,41 @@ describe('Strict plant isolation in searchPartsForActor and resolveBarcodeForAct
         await expect(
             resolveWorkingAreaBarcodeForActor(kiicOperatorActor, { barcode: 'QGATE_GIIC_1', plant: 'GIIC' }, mockDb)
         ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('rejects KIIC Operator submission with 403 when GPS detects GIIC, while exempting CUSTOMER Operator', async () => {
+        const mockDb = {
+            query: async (sql: string) => {
+                if (sql.includes('to_regclass') && sql.includes('inspection_qgates')) {
+                    return { rowCount: 1, rows: [{ qg: 'inspection_qgates', sp: 'subparts', pnt: 'part_ng_types' }] };
+                }
+                if (sql.includes('FROM inspection_working_areas WHERE id = $1')) {
+                    return { rowCount: 0, rows: [] };
+                }
+                return { rowCount: 0, rows: [] };
+            },
+        } as unknown as PoolClient;
+
+        const basePayload = {
+            auto_schedule: true,
+            working_area_id: 999,
+            gps_detected_plant: 'GIIC',
+            gps_accuracy_m: 35,
+            lines: [],
+        };
+
+        await expect(
+            validateAndResolveInspectionPayload(kiicOperatorActor, basePayload, mockDb, {
+                enforceAreaScope: false,
+            })
+        ).rejects.toMatchObject({ status: 403 });
+
+        // CUSTOMER operator must not be blocked by KIIC/GIIC GPS lock (proceeds past GPS guard)
+        await expect(
+            validateAndResolveInspectionPayload(customerOperatorActor, basePayload, mockDb, {
+                enforceAreaScope: false,
+            })
+        ).rejects.toMatchObject({ status: 400 });
     });
 });
 

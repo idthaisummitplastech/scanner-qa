@@ -7,6 +7,9 @@ export interface PlantDetectionResult {
     plant: PlantCode;
     source: PlantDetectSource;
     message: string;
+    accuracyMeters?: number;
+    distanceKiicKm?: number;
+    distanceGiicKm?: number;
 }
 
 export interface PlacementDetectionResult {
@@ -94,10 +97,17 @@ export async function detectAutoPlantFromGps(
                 }
                 const detected: PlantCode = dGiic < dKiic ? 'GIIC' : 'KIIC';
                 const areaLabel = detected === 'KIIC' ? 'Karawang (KIIC)' : 'Cikarang (GIIC)';
+                const accuracyMeters =
+                    typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
+                        ? Math.round(pos.coords.accuracy)
+                        : undefined;
                 resolve({
                     plant: detected,
                     source: 'gps',
                     message: `Terdeteksi otomatis via GPS di ${areaLabel}.`,
+                    accuracyMeters,
+                    distanceKiicKm: Number(dKiic.toFixed(2)),
+                    distanceGiicKm: Number(dGiic.toFixed(2)),
                 });
             },
             () => {
@@ -107,7 +117,7 @@ export async function detectAutoPlantFromGps(
                     message: `Akses GPS ditolak/timeout; memakai plant akun (${fallbackPlant}).`,
                 });
             },
-            { enableHighAccuracy: false, timeout: 4000, maximumAge: 5 * 60 * 1000 }
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 60 * 1000 }
         );
     });
 }

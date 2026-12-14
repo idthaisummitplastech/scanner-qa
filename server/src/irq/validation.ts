@@ -399,6 +399,24 @@ export async function validateAndResolveInspectionPayload(
 
     // Resolve header masters in parallel where valid IDs were provided
     const lockedPlant = getOperatorLockedPlant(actor);
+    const gpsDetectedPlant = normalizePlantFilter(body.gps_detected_plant);
+    const gpsAccuracyM =
+        typeof body.gps_accuracy_m === 'number' &&
+        Number.isFinite(body.gps_accuracy_m) &&
+        body.gps_accuracy_m >= 0
+            ? body.gps_accuracy_m
+            : null;
+    if (
+        (lockedPlant === 'KIIC' || lockedPlant === 'GIIC') &&
+        gpsDetectedPlant &&
+        gpsDetectedPlant !== lockedPlant &&
+        (gpsAccuracyM === null || gpsAccuracyM <= 3000)
+    ) {
+        return fail(
+            403,
+            `Lokasi perangkat terdeteksi di area ${gpsDetectedPlant}, sedangkan akun Operator Anda terdaftar khusus plant ${lockedPlant}. Input inspeksi di luar area ${lockedPlant} tidak diizinkan (kecuali akun penempatan Customer/Supplier).`
+        );
+    }
     let areaRow: AreaRow | null = null;
     if (workingAreaId) {
         const areaRes = await db.query(
