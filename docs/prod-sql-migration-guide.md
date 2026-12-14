@@ -375,7 +375,7 @@ SELECT
 SELECT r.name AS role_name, array_agg(m.key ORDER BY m.sort_order) AS menus
 FROM roles r
 LEFT JOIN role_menus rm ON rm.role_id = r.id
-LEFT JOIN menu_registry m ON m.id = rm.menu_id
+LEFT JOIN menu_registry m ON m.key = rm.menu_key
 WHERE r.name IN ('Leader', 'GM', 'Operator')
 GROUP BY r.name
 ORDER BY r.name;

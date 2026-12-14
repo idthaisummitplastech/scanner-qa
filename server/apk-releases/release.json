@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.13",
-  "versionCode": 15,
-  "notes": "APK System-QGate v2.0.13: Pemblokiran geofence GPS saat Operator KIIC berada di area GIIC (atau sebaliknya) di Input Inspeksi, penguncian draft & scan lintas plant, tetap mengecualikan Operator penempatan Customer/Supplier, plus update in-place tanpa uninstall."
+  "versionName": "2.0.14",
+  "versionCode": 16,
+  "notes": "APK System-QGate v2.0.14: Menampilkan shortcut menu Trouble Registration langsung di bar atas desktop untuk seluruh peran non-Operator (Leader, Supervisor, Admin QC, Super Admin), melengkapi ikon rail Operasional & tab Trouble di bilah bawah HP/APK, serta update in-place tanpa uninstall."
 }

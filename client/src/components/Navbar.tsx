@@ -16,6 +16,7 @@ import {
   Bell,
   BookOpen,
   ClipboardEdit,
+  AlertTriangle,
   Menu,
   ChevronDown,
   Sun,
@@ -386,6 +387,20 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
               >
                 <ClipboardEdit className="w-3.5 h-3.5" />
                 <span>Input Inspeksi</span>
+              </Link>
+            )}
+
+            {/* Desktop quick Trouble Registration CTA for Leader / Supervisor / Admin QC / Super Admin (hidden for Operator & GM) */}
+            {isAuthenticated && userMenuKeys.has('trouble.registration') && (
+              <Link
+                to="/trouble-registration"
+                onClick={() => hapticTap()}
+                className="hidden md:inline-flex neu-pill items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-200 border border-amber-300/80 dark:border-amber-500/40 hover:border-amber-400 shrink-0"
+                title="Buka Menu Trouble Registration"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="hidden lg:inline">Trouble Registration</span>
+                <span className="lg:hidden">Trouble</span>
               </Link>
             )}
 

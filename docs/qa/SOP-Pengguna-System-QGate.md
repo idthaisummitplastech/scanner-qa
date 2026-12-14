@@ -144,7 +144,7 @@ Menu: **Riwayat Input** (`/inspections`)
 - Klik tombol checklist **Tandai Trouble** pada baris data tersebut. Status langsung berubah menjadi **Terdaftar Trouble** dan data otomatis masuk ke menu **Trouble Registration**.
 
 ### 8.2 Mengelola & Mengekspor Daftar Trouble Registration
-Menu: **Trouble Registration** (`/trouble-registration`)
+Menu: **Trouble Registration** (`/trouble-registration`) — *dapat dibuka lewat tombol cepat **Trouble Registration** di bilah atas (komputer), kategori **Ops** pada navigasi kiri, **`Ctrl+K`**, atau tab **Trouble** di bilah bawah HP/APK*.
 1. Pantau ringkasan jumlah kasus (**Total, Open, Investigasi, Countermeasure, Closed, dan Critical Aktif**).
 2. Klik **Kelola** pada salah satu kasus untuk memperbarui:
    - **Status Kasus** (`Open` -> `Investigasi` -> `Countermeasure` -> `Closed`)
