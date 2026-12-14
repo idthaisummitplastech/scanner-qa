@@ -26,8 +26,14 @@ interface ReleaseSidecar {
   notes?: unknown;
 }
 
+const DEFAULT_SERVER_APK_DIR = path.resolve(__dirname, '../../apk-releases');
+
 export function getApkReleaseDir(): string {
-  return path.resolve(process.cwd(), process.env.APK_RELEASE_DIR || './apk-releases');
+  const configured = process.env.APK_RELEASE_DIR?.trim();
+  if (configured) {
+    return path.resolve(process.cwd(), configured);
+  }
+  return DEFAULT_SERVER_APK_DIR;
 }
 
 function parseVersionFromFilename(filename: string): string {

@@ -139,7 +139,10 @@ jobs:
           }
           Copy-Item "$buildDir\client\dist" "client\dist" -Recurse -Force
 
-          # Hapus sisa APK lama agar /download-app Production tidak menyajikan versi lama
+          # Hapus folder apk-releases legacy di root repo & sisa APK lama agar /download-app Production selalu terbaru
+          if (Test-Path "apk-releases") {
+            Remove-Item -Recurse -Force "apk-releases" -ErrorAction SilentlyContinue
+          }
           Get-ChildItem "server\apk-releases" -Filter "*.apk*" -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notin @("System-QGate.apk", "release.json") } |
             Remove-Item -Force -ErrorAction SilentlyContinue

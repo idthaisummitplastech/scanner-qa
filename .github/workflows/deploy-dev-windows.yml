@@ -224,7 +224,10 @@ jobs:
           git reset --hard $newCommit
           if ($LASTEXITCODE -ne 0) { throw "git reset gagal - file terkunci" }
 
-          # Hapus sisa APK lama yang tidak ter-track agar /download-app selalu menyajikan APK terbaru
+          # Hapus folder apk-releases legacy di root repo & sisa APK lama di server\apk-releases
+          if (Test-Path "apk-releases") {
+            Remove-Item -Recurse -Force "apk-releases" -ErrorAction SilentlyContinue
+          }
           Get-ChildItem "server\apk-releases" -Filter "*.apk*" -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notin @("System-QGate.apk", "release.json") } |
             Remove-Item -Force -ErrorAction SilentlyContinue
