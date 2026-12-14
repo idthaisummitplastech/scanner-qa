@@ -11,6 +11,7 @@ import {
     X,
 } from 'lucide-react';
 import { ApiError, apiRequest } from '../utils/api';
+import { triggerNotificationsRefresh } from '../utils/notifications';
 import { generateUuid } from '../utils/browser';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { toFriendlyErrorMessage } from '../utils/friendlyError';
@@ -526,6 +527,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                     method: 'POST',
                     body: hasNewPhotos ? buildMultipart(reqPayload) : JSON.stringify(reqPayload),
                 });
+                triggerNotificationsRefresh();
                 onSaved(
                     `Pengajuan perubahan untuk ${batch.receipt_code} dikirim ke antrean approval Supervisor. Data aktif tetap utuh hingga disetujui.`
                 );
@@ -538,6 +540,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                     method: 'PUT',
                     body: hasNewPhotos ? buildMultipart(directPayload) : JSON.stringify(directPayload),
                 });
+                triggerNotificationsRefresh();
                 onSaved(`Data inspeksi ${batch.receipt_code} berhasil diperbarui langsung.`);
             }
         } catch (err) {
@@ -899,7 +902,7 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                             <span>Mode SME Check: cukup unggah 1–3 foto (maks. 1 MB/foto), Qty OK/NG bernilai 0.</span>
                                         </div>
                                     ) : (
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                                                 Total OK
@@ -976,23 +979,6 @@ export const InspectionEditModal: React.FC<InspectionEditModalProps> = ({
                                                     {getLineError(lineIndex, 'total_instant_repair')}
                                                 </p>
                                             )}
-                                        </div>
-                                        <div className="space-y-1">
-                                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                                Catatan Part
-                                            </label>
-                                            <input
-                                                type="text"
-                                                maxLength={500}
-                                                value={line.remarks}
-                                                onChange={(e) =>
-                                                    updateLine(lineIndex, (prev) => ({
-                                                        ...prev,
-                                                        remarks: e.target.value,
-                                                    }))
-                                                }
-                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                                            />
                                         </div>
                                     </div>
                                     )}

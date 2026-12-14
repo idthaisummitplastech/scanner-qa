@@ -33,6 +33,8 @@ import { NetworkStatusWidget } from './NetworkStatusWidget';
 import { DropdownMenu, DropdownItem } from './DropdownMenu';
 import { useTheme } from '../context/ThemeContext';
 import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
+import { NOTIFICATIONS_UPDATED_EVENT } from '../utils/notifications';
+import { App as CapacitorApp } from '@capacitor/app';
 import { hapticTap } from '../utils/haptics';
 
 interface EditNotificationItem {
@@ -84,10 +86,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
   const notifContainerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
+  const loadNotifRef = useRef<(() => Promise<void>) | null>(null);
+
   useEffect(() => {
     if (!isAuthenticated || !user) {
       setNotif({ enabled: false, pending_count: 0, items: [] });
       setIsNotifOpen(false);
+      loadNotifRef.current = null;
       return;
     }
     let alive = true;
@@ -105,16 +110,35 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
         /* ignore transient poll error */
       }
     };
+    loadNotifRef.current = loadNotif;
     void loadNotif();
-    const timer = window.setInterval(() => void loadNotif(), 45000);
+    const timer = window.setInterval(() => void loadNotif(), 15000);
     const onFocus = () => void loadNotif();
+    const onVisibility = () => {
+      if (!document.hidden) void loadNotif();
+    };
+    const onUpdated = () => void loadNotif();
     window.addEventListener('focus', onFocus);
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, onUpdated);
+    document.addEventListener('visibilitychange', onVisibility);
+    let appListenerPromise: Promise<{ remove: () => Promise<void> }> | null = null;
+    if (nativeAndroid) {
+      appListenerPromise = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) void loadNotif();
+      });
+    }
     return () => {
       alive = false;
+      loadNotifRef.current = null;
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onUpdated);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (appListenerPromise) {
+        void appListenerPromise.then((h) => h.remove()).catch(() => {});
+      }
     };
-  }, [isAuthenticated, user?.id]);
+  }, [isAuthenticated, user?.id, nativeAndroid]);
 
   useEffect(() => {
     const onOpenServerModal = () => setIsServerModalOpen(true);
@@ -392,7 +416,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                   type="button"
                   onClick={() => {
                     hapticTap();
-                    setIsNotifOpen((prev) => !prev);
+                    setIsNotifOpen((prev) => {
+                      const next = !prev;
+                      if (next && loadNotifRef.current) void loadNotifRef.current();
+                      return next;
+                    });
                   }}
                   aria-expanded={isNotifOpen}
                   aria-label={`Notifikasi edit operator (${notif.pending_count} tertunda)`}

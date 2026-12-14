@@ -47,6 +47,30 @@ interface EscapePos {
   w: number;
 }
 
+const REMEMBER_USERNAME_KEY = 'qgate_remembered_username';
+
+async function offerBrowserPasswordSave(username: string, password: string, displayName?: string): Promise<void> {
+  try {
+    if (typeof window === 'undefined' || !('PasswordCredential' in window) || !navigator.credentials?.store) {
+      return;
+    }
+    const PasswordCredCtor = (
+      window as unknown as {
+        PasswordCredential?: new (init: { id: string; password: string; name?: string }) => Credential;
+      }
+    ).PasswordCredential;
+    if (!PasswordCredCtor) return;
+    const cred = new PasswordCredCtor({
+      id: username,
+      password,
+      name: displayName || username,
+    });
+    await navigator.credentials.store(cred);
+  } catch {
+    /* ignore unsupported browser / HTTP context */
+  }
+}
+
 function distToRect(px: number, py: number, rect: DOMRect): number {
   const dx = Math.max(rect.left - px, 0, px - rect.right);
   const dy = Math.max(rect.top - py, 0, py - rect.bottom);
@@ -76,7 +100,20 @@ export const Login: React.FC = () => {
   const [serverOrigin, setServerOriginState] = useState(() => getServerOrigin());
   const [isServerModalOpen, setIsServerModalOpen] = useState(false);
 
-  const [username, setUsername] = useState('');
+  const [rememberUsername, setRememberUsername] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(REMEMBER_USERNAME_KEY) !== null || true;
+    } catch {
+      return true;
+    }
+  });
+  const [username, setUsername] = useState(() => {
+    try {
+      return localStorage.getItem(REMEMBER_USERNAME_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -252,9 +289,31 @@ export const Login: React.FC = () => {
     [nativeAndroid]
   );
 
+  // Sync browser/Google Password Manager autofill values into React state so Catch-button stops dodging
+  const syncAutofilledDomValues = useCallback(() => {
+    const domU = usernameInputRef.current?.value;
+    const domP = passwordInputRef.current?.value;
+    if (typeof domU === 'string' && domU !== stateRef.current.username) {
+      setUsername(domU);
+    }
+    if (typeof domP === 'string' && domP !== stateRef.current.password) {
+      setPassword(domP);
+    }
+  }, []);
+
+  useEffect(() => {
+    const t1 = window.setTimeout(syncAutofilledDomValues, 150);
+    const t2 = window.setTimeout(syncAutofilledDomValues, 650);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [syncAutofilledDomValues]);
+
   // Persistent cross-browser 2D proximity radar (Chrome, Edge, Firefox, Safari, & Android APK touch-chase)
   useEffect(() => {
     const checkProximity = (clientX: number, clientY: number, isTouch: boolean) => {
+      syncAutofilledDomValues();
       const cur = stateRef.current;
       if (cur.isCredentialsReady || cur.isLoading || cur.step !== 'credentials') return;
       const btn = buttonRef.current;
@@ -324,6 +383,17 @@ export const Login: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ username: resolvedUsername, password: resolvedPassword }),
       });
+
+      try {
+        if (rememberUsername) {
+          localStorage.setItem(REMEMBER_USERNAME_KEY, resolvedUsername);
+        } else {
+          localStorage.removeItem(REMEMBER_USERNAME_KEY);
+        }
+      } catch {
+        /* ignore storage quota */
+      }
+      void offerBrowserPasswordSave(resolvedUsername, resolvedPassword, res.user?.name);
 
       if (res.mfa_required && res.temp_token) {
         hapticSuccess();
@@ -549,7 +619,7 @@ export const Login: React.FC = () => {
         )}
 
         {step === 'credentials' ? (
-          <form onSubmit={handleCredentialsSubmit} noValidate className="space-y-4">
+          <form action="/api/auth/login" method="post" onSubmit={handleCredentialsSubmit} noValidate className="space-y-4">
             <div ref={inputsZoneRef} className="space-y-4">
             <div className="space-y-1.5">
               <label
@@ -564,13 +634,18 @@ export const Login: React.FC = () => {
                 </div>
                 <input
                   id="login-username"
+                  name="username"
                   ref={usernameInputRef}
                   type="text"
-                  autoFocus
+                  autoFocus={!username}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   autoComplete="username"
                   placeholder="Contoh: 1530.09.26 atau admin"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
+                  onInput={(e) => setUsername((e.target as HTMLInputElement).value)}
                   className={`w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-900 border rounded-xl text-slate-900 dark:text-white text-sm font-mono transition focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 ${
                     highlightMissing && !username.trim()
                       ? 'border-amber-500 dark:border-amber-400 animate-catch-shake'
@@ -596,12 +671,14 @@ export const Login: React.FC = () => {
                 </div>
                 <input
                   id="login-password"
+                  name="password"
                   ref={passwordInputRef}
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   placeholder="Masukkan password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  onInput={(e) => setPassword((e.target as HTMLInputElement).value)}
                   className={`w-full pl-10 pr-10 py-2.5 bg-white dark:bg-slate-900 border rounded-xl text-slate-900 dark:text-white text-sm transition focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 ${
                     highlightMissing && !password.trim()
                       ? 'border-amber-500 dark:border-amber-400 animate-catch-shake'
@@ -657,6 +734,33 @@ export const Login: React.FC = () => {
                   Siap masuk
                 </span>
               )}
+            </div>
+
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberUsername}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRememberUsername(checked);
+                    if (!checked) {
+                      try {
+                        localStorage.removeItem(REMEMBER_USERNAME_KEY);
+                      } catch {
+                        /* ignore */
+                      }
+                    }
+                  }}
+                  className="rounded border-slate-300 dark:border-slate-700 text-teal-600 focus:ring-teal-500"
+                />
+                <span>Ingat NIK / Username di perangkat ini</span>
+              </label>
+              <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed pl-6">
+                {nativeAndroid
+                  ? 'Password tidak disimpan mentah di APK demi keamanan. Gunakan Autofill / Pengelola Sandi Google di Setelan Android bila aktif.'
+                  : 'Penyimpanan password dikelola aman & terenkripsi oleh Google Password Manager / browser Anda.'}
+              </p>
             </div>
 
             {/* Interactive 2D Radar Catch-Button (Desktop + Firefox + Android APK Touch) */}

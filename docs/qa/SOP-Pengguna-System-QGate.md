@@ -36,6 +36,7 @@ Setiap pengguna hanya melihat menu sesuai tugasnya agar tampilan tetap rapi dan 
 ### 3.1 Login di Komputer / Browser HP
 1. Buka alamat aplikasi System-QGate melalui Chrome, Microsoft Edge, atau Firefox.
 2. Masukkan **Username / NIK** dan **Password** Anda.
+   - *Ingat Username & Autofill Aman:* Centang **Ingat NIK / Username** agar NIK/Username langsung terisi pada kunjungan berikutnya. Penyimpanan sandi dikelola aman & terenkripsi melalui **Google Password Manager / Pengelola Sandi Browser** (di Chrome/Edge HTTPS atau Autofill Android), tidak pernah disimpan sebagai teks mentah oleh aplikasi.
    - *Catatan:* Tombol **Masuk** baru dapat diklik setelah Username dan Password terisi lengkap.
 3. Jika akun Anda mengaktifkan keamanan 2 langkah (MFA), masukkan kode 6 angka dari aplikasi Authenticator ke **6 kotak Domino interaktif** (mendukung pindah kotak otomatis dan tempel/paste langsung 6 digit).
 
@@ -74,13 +75,12 @@ Menu: **Input Inspeksi** (`/inspections/new`)
 1. Setelah **Location** dan **Area Kerja** terisi:
    - Daftar dan pencarian **Part Number** otomatis hanya menampilkan part dari **Plant** milik Location tersebut (**KIIC** hanya menampilkan part KIIC; **GIIC** hanya menampilkan part GIIC).
    - **Scan Langsung Tanpa Klik Ulang (Honeywell Laser / Kamera):** Begitu Location & Area terisi, Anda cukup **langsung tembakkan laser scanner ke barcode Part** (tanpa perlu menekan tombol/kotak input Part terlebih dahulu), atau jika memakai modal kamera HP, kamera tetap terbuka otomatis untuk langsung memindai barcode Part lalu menutup sendiri begitu Part terpilih.
-2. **Pengaman Urutan Input:** Sebelum Part Number dipilih, kolom **Cara Pemeriksaan, Total OK, Total NG, Catatan Part, dan Rincian NG** akan terkunci otomatis agar tidak pernah terjadi input tanpa Part Number.
+2. **Pengaman Urutan Input:** Sebelum Part Number dipilih, kolom **Cara Pemeriksaan, Total OK, Total NG, dan Rincian NG** akan terkunci otomatis agar tidak pernah terjadi input tanpa Part Number.
 
 ### Langkah 3 — Isi Hasil Pemeriksaan
 - **Pemeriksaan Reguler (Visual / Dimensional / dll.):**
   1. Masukkan **Total OK** (jumlah part bagus).
-  2. Masukkan **Total NG** (jumlah part cacat).
-  3. Isi **Catatan Part (Opsional)** bila diperlukan *(kolom OK Setelah Perbaikan terpisah sudah dihapus karena otomatis dihitung dari **Repair OK** di setiap rincian NG)*.
+  2. Masukkan **Total NG** (jumlah part cacat). *(Kolom Catatan Part opsional dan OK Setelah Perbaikan terpisah sudah disederhanakan; catatan posisi NG cukup diisi pada kolom **Remark** di dalam rincian NG).*
 - **Pemeriksaan SME Check:**
   1. Pilih Cara Pemeriksaan **SME Check**.
   2. Kolom jumlah OK/NG tidak perlu diisi (otomatis `0`); cukup unggah **1 sampai 3 foto** (maks. **1 MB per foto**) lewat tombol **Kamera** atau **Galeri**.

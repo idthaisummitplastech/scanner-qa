@@ -32,7 +32,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { DropdownMenu } from '../components/DropdownMenu';
 import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
-import { ApiError, apiRequest, downloadAuthenticatedFile, saveOrDownloadBlob } from '../utils/api';
+import { ApiError, apiRequest, downloadAuthenticatedFile, isNativeAndroid, saveOrDownloadBlob } from '../utils/api';
+import { triggerNotificationsRefresh } from '../utils/notifications';
+import { App as CapacitorApp } from '@capacitor/app';
 import { toFriendlyErrorMessage } from '../utils/friendlyError';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import type { IrqOptionsPayload } from './InspectionForm';
@@ -471,6 +473,31 @@ export const InspectionHistory: React.FC = () => {
         void fetchEditRequests();
     }, [fetchEditRequests]);
 
+    // Auto-refresh history & approval queue when app/tab returns to foreground (APK & Web)
+    useEffect(() => {
+        const refreshAll = () => {
+            void fetchList();
+            void fetchEditRequests();
+            triggerNotificationsRefresh();
+        };
+        const onVis = () => {
+            if (!document.hidden) refreshAll();
+        };
+        document.addEventListener('visibilitychange', onVis);
+        let appHandlePromise: Promise<{ remove: () => Promise<void> }> | null = null;
+        if (isNativeAndroid()) {
+            appHandlePromise = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+                if (isActive) refreshAll();
+            });
+        }
+        return () => {
+            document.removeEventListener('visibilitychange', onVis);
+            if (appHandlePromise) {
+                void appHandlePromise.then((h) => h.remove()).catch(() => {});
+            }
+        };
+    }, [fetchList, fetchEditRequests]);
+
     const openDetail = async (id: number, targetMode?: 'request_edit' | 'direct_edit') => {
         setLoadingDetail(true);
         try {
@@ -623,6 +650,7 @@ export const InspectionHistory: React.FC = () => {
                 text: 'Perubahan disetujui. Data aktif inspeksi dan audit log berhasil diperbarui.',
             });
             await Promise.all([fetchEditRequests(), fetchList()]);
+            triggerNotificationsRefresh();
         } catch (err) {
             setBanner({
                 type: 'error',
@@ -658,6 +686,7 @@ export const InspectionHistory: React.FC = () => {
             setRejectNote('');
             setModalError(null);
             await Promise.all([fetchEditRequests(), fetchList()]);
+            triggerNotificationsRefresh();
         } catch (err) {
             setModalError(err instanceof Error ? err.message : 'Gagal menolak pengajuan.');
         } finally {

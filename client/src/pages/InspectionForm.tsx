@@ -3284,7 +3284,7 @@ export const InspectionForm: React.FC = () => {
                                         </div>
                                     </div>
                                 ) : (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div
                                             data-error-key={`line-${lineIndex}-total_ok`}
                                             className={`space-y-1.5 ${errorHighlightClass(`line-${lineIndex}-total_ok`)}`}
@@ -3347,26 +3347,6 @@ export const InspectionForm: React.FC = () => {
                                                     {getLineError(lineIndex, 'total_ng')}
                                                 </p>
                                             )}
-                                        </div>
-
-                                        <div className="space-y-1.5">
-                                            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                                Catatan Part (Opsional)
-                                            </label>
-                                            <input
-                                                type="text"
-                                                maxLength={500}
-                                                disabled={!hasSelectedPart}
-                                                value={line.remarks}
-                                                onChange={(e) =>
-                                                    updateLine(lineIndex, (prev) => ({
-                                                        ...prev,
-                                                        remarks: e.target.value,
-                                                    }))
-                                                }
-                                                placeholder="Catatan khusus part..."
-                                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-55 disabled:cursor-not-allowed"
-                                            />
                                         </div>
                                     </div>
                                 )}

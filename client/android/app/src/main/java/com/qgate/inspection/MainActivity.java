@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -105,7 +106,12 @@ public class MainActivity extends BridgeActivity {
 
         // Expose JS bridge so Web UI can detect Honeywell hardware & trigger top 2D laser via button
         if (bridge != null && bridge.getWebView() != null) {
-            bridge.getWebView().addJavascriptInterface(new HoneywellJsBridge(), "QGateHoneywell");
+            WebView webView = bridge.getWebView();
+            webView.addJavascriptInterface(new HoneywellJsBridge(), "QGateHoneywell");
+            webView.getSettings().setSaveFormData(true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+            }
         }
 
         // Proactively request Android runtime CAMERA permission for WebView camera scanning

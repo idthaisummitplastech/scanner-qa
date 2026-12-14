@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.10",
-  "versionCode": 12,
-  "notes": "APK System-QGate v2.0.10: Perbaikan reset otomatis seluruh isian form & ID pengiriman baru segera setelah Kirim berhasil (menjaga Location & Area Kerja tetap terpasang sampai scan Location baru), penanda error otomatis di dekat tombol Kirim serta auto-scroll & sorot merah ke kolom yang kurang, plus update in-place tanpa uninstall."
+  "versionName": "2.0.11",
+  "versionCode": 13,
+  "notes": "APK System-QGate v2.0.11: Refresh instan ikon notifikasi Supervisor seketika setelah approve/reject maupun saat APK kembali aktif dari latar belakang, dukungan simpan NIK/Username & Autofill Google Password Manager yang aman saat login, serta penghapusan kolom Catatan Part (Opsional) agar input reguler fokus pada Total OK dan Total NG."
 }
