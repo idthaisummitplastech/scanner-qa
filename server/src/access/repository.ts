@@ -88,6 +88,11 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
                 user.menus.push(reqMenu);
             }
         }
+    } else {
+        user.permissions = (Array.isArray(user.permissions) ? user.permissions : []).filter(
+            (p: string) => p !== 'server.config'
+        );
+        user.menus = user.menus.filter((m: AccessMenu) => m.key !== 'app.server_config');
     }
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));
     user.landing_route = user.must_change_password ? '/profile' : user.menus.find((menu: AccessMenu) => !parentKeys.has(menu.key))?.route || '/profile';

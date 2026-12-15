@@ -140,7 +140,7 @@ export async function apiRequest<T = unknown>(
 ): Promise<T> {
   if (isNativeAndroid() && !getServerOrigin()) {
     throw new ApiError(
-      'Alamat server belum diatur. Tekan tombol "Server" untuk memasukkan IP Wi-Fi pabrik atau URL Cloudflare.',
+      'Alamat server belum diatur. Hubungi Super Admin untuk konfigurasi server aplikasi.',
       0
     );
   }
@@ -173,14 +173,14 @@ export async function apiRequest<T = unknown>(
         });
       } catch {
         throw new ApiError(
-          'Gagal terhubung ke server Wi-Fi pabrik maupun cadangan internet. Periksa jaringan HP atau tekan "Atur Server".',
+          'Gagal terhubung ke server Wi-Fi pabrik maupun cadangan internet. Periksa jaringan HP atau hubungi Super Admin.',
           0
         );
       }
     } else {
       throw new ApiError(
         isNativeAndroid()
-          ? 'Gagal terhubung ke server. Periksa Wi-Fi pabrik / internet atau tekan tombol "Atur Server".'
+          ? 'Gagal terhubung ke server. Periksa koneksi Wi-Fi pabrik atau internet.'
           : 'Gagal terhubung ke server backend.',
         0
       );

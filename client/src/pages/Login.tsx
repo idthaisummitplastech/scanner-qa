@@ -3,10 +3,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useStation } from '../context/StationContext';
-import { apiRequest, getServerOrigin, isNativeAndroid } from '../utils/api';
+import { apiRequest, isNativeAndroid } from '../utils/api';
 import { hapticDodge, hapticSuccess, hapticTap } from '../utils/haptics';
-import { ServerUrlModal } from '../components/ServerUrlModal';
 import { OtpDominoInput } from '../components/OtpDominoInput';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -17,7 +15,6 @@ import {
   AlertCircle,
   Loader2,
   ArrowRight,
-  Server,
   Smartphone,
   Eye,
   EyeOff,
@@ -92,13 +89,10 @@ function rectsOverlap(
 
 export const Login: React.FC = () => {
   const { login } = useAuth();
-  const { detectStationByIp, fetchStations } = useStation();
   const navigate = useNavigate();
   const prefersReduced = useReducedMotion();
 
   const nativeAndroid = isNativeAndroid();
-  const [serverOrigin, setServerOriginState] = useState(() => getServerOrigin());
-  const [isServerModalOpen, setIsServerModalOpen] = useState(false);
 
   const [rememberUsername, setRememberUsername] = useState<boolean>(() => {
     try {
@@ -578,35 +572,6 @@ export const Login: React.FC = () => {
           </div>
         </div>
 
-        {/* Server selector for Native Android APK */}
-        {nativeAndroid && (
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <span className="text-[10px] uppercase font-semibold tracking-wider text-slate-500 dark:text-slate-400 block">
-                Server Tujuan
-              </span>
-              <span
-                className={`text-xs font-mono truncate block ${
-                  serverOrigin ? 'text-teal-700 dark:text-teal-300' : 'text-amber-600 dark:text-amber-300'
-                }`}
-              >
-                {serverOrigin || 'Belum diatur (Wi-Fi / Cloudflare)'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                hapticTap();
-                setIsServerModalOpen(true);
-              }}
-              className="neu-pill px-3 py-1.5 rounded-xl text-teal-700 dark:text-teal-300 text-xs font-semibold flex items-center gap-1.5 shrink-0"
-            >
-              <Server className="w-3.5 h-3.5" />
-              <span>Atur Server</span>
-            </button>
-          </div>
-        )}
-
         {/* Error alert */}
         {errorMsg && (
           <div
@@ -867,17 +832,6 @@ export const Login: React.FC = () => {
           )}
         </div>
       </div>
-
-      <ServerUrlModal
-        isOpen={isServerModalOpen}
-        onClose={() => setIsServerModalOpen(false)}
-        requireConfig={false}
-        onSaved={(origin) => {
-          setServerOriginState(origin);
-          void detectStationByIp();
-          void fetchStations();
-        }}
-      />
     </div>
   );
 };

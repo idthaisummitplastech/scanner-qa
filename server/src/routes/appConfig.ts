@@ -5,7 +5,7 @@ import { pool } from '../db';
 import { requireAuth, requirePermission } from '../middleware/auth';
 import { stationLimiter } from '../middleware/rateLimit';
 import { audit, errorResponse, fail } from '../access/administration';
-import { cleanText } from '../irq/validation';
+import { cleanText, isSystemSuperAdmin } from '../irq/validation';
 import { ensureTroubleBootstrap } from '../irq/troubleBootstrap';
 import { findLatestApkRelease } from './appRelease';
 
@@ -190,12 +190,20 @@ router.get('/endpoint', stationLimiter, async (_req: Request, res: Response) => 
     }
 });
 
+async function assertSuperAdminActor(roleId: number): Promise<void> {
+    const isSuper = await isSystemSuperAdmin(roleId, pool);
+    if (!isSuper) {
+        fail(403, 'Hanya Super Admin yang diizinkan mengakses atau mengubah konfigurasi server APK.');
+    }
+}
+
 router.get(
     '/',
     requireAuth,
     requirePermission('server.config', 'app.server_config'),
-    async (_req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
         try {
+            await assertSuperAdminActor(req.user!.role_id);
             await ensureTroubleBootstrap(pool);
             const cfg = await readRuntimeConfig();
             const effectiveUrl = computeEffectiveUrl(cfg);
@@ -229,6 +237,7 @@ router.put(
     async (req: Request, res: Response) => {
         const client: PoolClient = await pool.connect();
         try {
+            await assertSuperAdminActor(req.user!.role_id);
             await ensureTroubleBootstrap(pool);
             const actor = req.user!;
             const before = await readRuntimeConfig();
@@ -331,6 +340,7 @@ router.post(
     requirePermission('server.config', 'app.server_config'),
     async (req: Request, res: Response) => {
         try {
+            await assertSuperAdminActor(req.user!.role_id);
             const targetOrigin = validateOriginUrl(req.body?.url, false);
             const started = Date.now();
             const controller = new AbortController();

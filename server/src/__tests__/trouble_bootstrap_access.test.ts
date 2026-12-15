@@ -95,4 +95,51 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
         expect(executedSql.some((s) => s.includes("lower(r.name) = 'super admin'"))).toBe(true);
         expect(executedSql.some((s) => s.includes("('admin qc', 'supervisor', 'leader')"))).toBe(true);
     });
+
+    it('strips server.config and app.server_config from non-Super-Admin users even if granted in DB', async () => {
+        vi.spyOn(accessPool, 'query').mockResolvedValueOnce({
+            rows: [
+                {
+                    id: 7,
+                    username: 'qa.qc',
+                    email: 'qa.qc@qa.local',
+                    name: 'QA Admin QC',
+                    role: 'admin',
+                    plant: 'KIIC',
+                    role_id: 2,
+                    role_name: 'Admin QC',
+                    workstation_bound: false,
+                    requires_employee_id: false,
+                    must_change_password: false,
+                    permissions: ['master.manage', 'server.config'],
+                    menus: [
+                        {
+                            key: 'app.server_config',
+                            label: 'Server & APK Config',
+                            route: '/server-config',
+                            parent_key: null,
+                            required_permission: 'server.config',
+                            selected: true,
+                            has_children: false,
+                        },
+                        {
+                            key: 'master',
+                            label: 'Data Master',
+                            route: '/master',
+                            parent_key: null,
+                            required_permission: 'master.manage',
+                            selected: true,
+                            has_children: false,
+                        },
+                    ],
+                },
+            ],
+        } as never);
+
+        const user = await getAccessUser(7);
+        expect(user).not.toBeNull();
+        expect(user!.permissions).not.toContain('server.config');
+        expect(user!.menus.some((m) => m.key === 'app.server_config')).toBe(false);
+        expect(user!.menus.some((m) => m.key === 'master')).toBe(true);
+    });
 });

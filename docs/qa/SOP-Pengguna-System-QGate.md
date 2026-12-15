@@ -50,7 +50,7 @@ Setiap pengguna hanya melihat menu sesuai tugasnya agar tampilan tetap rapi dan 
    - Pada perangkat **Honeywell EDA52**, modul laser 2D di ujung atas berbagi jalur hardware dengan kamera belakang HP. Jika fitur **Kamera HP** sedang aktif, laser bawaan otomatis terkunci oleh sistem Android sampai kamera ditutup.
    - Karena itu, pada APK **System-QGate v2.0.4+** mode **Scanner Mode** otomatis memakai mode **Scanner (Laser)** (kamera HP dimatikan) dan jendela scan otomatis mengutamakan **Laser Honeywell**. Gunakan kamera HP hanya saat memang tidak memakai laser.
    - Jika Anda mengakses aplikasi melalui **Browser Chrome / PWA** (bukan APK), browser Android tidak dapat mengakses API Intent Honeywell langsung. Pastikan pengaturan **Honeywell Settings -> Scanning -> Internal Scanner -> Default profile -> Data Processing Settings -> Wedge** dalam keadaan **ON (Aktif)** dan kursor fokus pada kotak input agar hasil tembakan laser langsung masuk.
-7. Jika nanti alamat server berpindah ke domain Internet (`https://...`), APK akan **otomatis berpindah** mengikuti pengaturan dari Super Admin, atau Anda juga bisa menekan **Atur Server -> Scan QR Config** untuk memindai QR konfigurasi dari Super Admin (mendukung laser Honeywell EDA52 maupun kamera).
+7. Jika nanti alamat server berpindah ke domain Internet (`https://...`), APK akan **otomatis berpindah** mengikuti pengaturan dari Super Admin. **Tidak ada menu ubah server tanpa login**, dan perubahan alamat server secara manual maupun terpusat (**Server & APK Config** / **Atur URL Server Perangkat**) **hanya dapat diakses oleh Super Admin setelah login**.
 
 ---
 

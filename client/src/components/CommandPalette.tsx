@@ -233,7 +233,11 @@ export const CommandPalette: React.FC = () => {
       });
     }
 
-    if (isNativeAndroid()) {
+    const isSuperAdmin = Boolean(
+      isAuthenticated &&
+        user?.role_name?.trim().toLowerCase() === 'super admin'
+    );
+    if (isNativeAndroid() && isSuperAdmin) {
       list.push({
         id: 'act-server-modal',
         label: 'Atur Alamat Server Aplikasi',
@@ -246,7 +250,7 @@ export const CommandPalette: React.FC = () => {
     }
 
     return list;
-  }, [user?.menus, isAuthenticated, activePlant, canSwitchPlants, switchPlant, navigate, theme, toggleTheme]);
+  }, [user?.menus, user?.role_name, isAuthenticated, activePlant, canSwitchPlants, switchPlant, navigate, theme, toggleTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

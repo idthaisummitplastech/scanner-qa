@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.16",
-  "versionCode": 18,
-  "notes": "APK System-QGate v2.0.16: Menjamin halaman & menu Server & APK Config (/server-config), Monitoring User Aktif, API Studio, serta Trouble Registration selalu tampil & dapat diakses Super Admin (self-healing), ditambah pintasan Server & APK Config di menu akun, plus update in-place tanpa uninstall."
+  "versionName": "2.0.17",
+  "versionCode": 19,
+  "notes": "APK System-QGate v2.0.17: Menghapus menu ubah server tanpa login di layar Login & Navbar publik, serta mengunci seluruh pengaturan ganti server APK (/server-config & Atur URL Server Perangkat) agar hanya dapat diakses oleh Super Admin setelah login, plus update in-place tanpa uninstall."
 }

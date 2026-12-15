@@ -128,7 +128,7 @@ export const DownloadApp: React.FC = () => {
     },
     {
       title: 'Login & mulai inspeksi',
-      body: 'Buka aplikasi, login memakai NIK / Username Anda, atau tekan Atur Server (mendukung Scan QR Config) jika ingin pindah server secara manual.',
+      body: 'Buka aplikasi lalu langsung login memakai NIK / Username Anda. Perubahan alamat server hanya dapat dilakukan oleh Super Admin setelah login.',
     },
   ];
 
