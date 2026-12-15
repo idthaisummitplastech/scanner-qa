@@ -266,7 +266,7 @@ export const SopPortalPage: React.FC = () => {
             ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                     {/* Left: SOP Document Selector + Download Cards */}
-                    <div className="lg:col-span-4 space-y-3">
+                    <div className="lg:col-span-4 space-y-3 lg:sticky lg:top-20 lg:self-start">
                         {docs.map((doc) => {
                             const active = doc.id === selectedId;
                             return (
@@ -356,7 +356,14 @@ export const SopPortalPage: React.FC = () => {
                             </div>
                         </div>
 
-                        <div className="p-5 sm:p-6 overflow-y-auto max-h-[72vh] space-y-2 text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200">
+                        <div
+                            id="sop-reader-content"
+                            data-lenis-prevent
+                            data-lenis-prevent-wheel
+                            data-lenis-prevent-touch
+                            tabIndex={0}
+                            className="p-5 sm:p-6 overflow-y-auto overscroll-contain max-h-[72vh] space-y-2 text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200 focus:outline-none"
+                        >
                             {loadingDoc ? (
                                 <div role="status" aria-busy="true" className="space-y-4 py-2">
                                     <span className="sr-only">Membuka dokumen SOP...</span>
@@ -474,7 +481,12 @@ export const SopPortalPage: React.FC = () => {
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
-                        <div className="mt-2 max-h-[82vh] overflow-auto rounded-lg bg-slate-100 dark:bg-slate-950">
+                        <div
+                            data-lenis-prevent
+                            data-lenis-prevent-wheel
+                            data-lenis-prevent-touch
+                            className="mt-2 max-h-[82vh] overflow-auto overscroll-contain rounded-lg bg-slate-100 dark:bg-slate-950"
+                        >
                             <img
                                 src={previewImage.url}
                                 alt={previewImage.caption}

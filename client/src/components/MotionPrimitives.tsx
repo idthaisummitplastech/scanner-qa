@@ -24,8 +24,20 @@ export const SmoothScrollProvider: React.FC<{ children: React.ReactNode }> = ({ 
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
       smoothWheel: true,
       touchMultiplier: 1.4,
-      prevent: (node) =>
-        Boolean(node.closest('[data-lenis-prevent], [role="dialog"], .no-lenis')),
+      prevent: (node) => {
+        if (node.closest('[data-lenis-prevent], [role="dialog"], .no-lenis')) {
+          return true;
+        }
+        let cur: HTMLElement | null = node;
+        while (cur && cur !== document.body && cur !== document.documentElement && cur.id !== 'root') {
+          const oy = window.getComputedStyle(cur).overflowY;
+          if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 2) {
+            return true;
+          }
+          cur = cur.parentElement;
+        }
+        return false;
+      },
     });
 
     lenisRef.current = lenis;
