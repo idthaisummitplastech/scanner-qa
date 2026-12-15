@@ -38,6 +38,9 @@ const marginX = 16;
 const contentW = pageW - marginX * 2;
 let y = 16;
 
+const versionMatch = rawMd.match(/\*\*Versi Dokumen:\*\*\s*([^\n\r]+)/i);
+const docVersionLabel = versionMatch ? cleanInline(versionMatch[1]) : '2.0';
+
 // Brand Header Banner
 doc.setFillColor(15, 118, 110);
 doc.roundedRect(marginX, 12, contentW, 24, 3, 3, 'F');
@@ -49,7 +52,7 @@ doc.setFont('helvetica', 'normal');
 doc.setFontSize(9);
 doc.text('Panduan Resmi Web, PWA & Aplikasi Android APK (Honeywell EDA52) · KIIC / GIIC / Customer', marginX + 6, 29);
 doc.setFontSize(8);
-doc.text(`Versi 2.0 · Diperbarui ${new Date().toISOString().slice(0, 10)}`, marginX + 6, 33.5);
+doc.text(`Versi ${docVersionLabel} · Diperbarui ${new Date().toISOString().slice(0, 10)}`, marginX + 6, 33.5);
 y = 43;
 
 function ensureSpace(neededMm) {
@@ -161,6 +164,57 @@ while (i < lines.length) {
         doc.setTextColor(30, 41, 59);
         doc.text(wrapped, marginX + 5, y + 0.8);
         y += boxH + 2;
+        i++;
+        continue;
+    }
+
+    // Markdown Image: ![caption](images/filename.png)
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    if (imgMatch) {
+        const caption = cleanInline(imgMatch[1]);
+        const relImg = imgMatch[2].trim();
+        const docsQaDir = path.dirname(mdPath);
+        const imgAbs = path.resolve(docsQaDir, relImg);
+        if (imgAbs.startsWith(docsQaDir + path.sep) && fs.existsSync(imgAbs)) {
+            const imgBuf = fs.readFileSync(imgAbs);
+            const isPng = imgBuf.length > 24 && imgBuf[0] === 0x89 && imgBuf[1] === 0x50;
+            const pxW = isPng ? imgBuf.readUInt32BE(16) : 1440;
+            const pxH = isPng ? imgBuf.readUInt32BE(20) : 980;
+            const maxImgW = contentW;
+            const maxImgH = 124;
+            let drawW = maxImgW;
+            let drawH = (drawW * pxH) / Math.max(1, pxW);
+            if (drawH > maxImgH) {
+                drawH = maxImgH;
+                drawW = (drawH * pxW) / Math.max(1, pxH);
+            }
+            const xOffset = marginX + (contentW - drawW) / 2;
+            const captionH = caption ? 5.5 : 0;
+            ensureSpace(drawH + captionH + 8);
+            doc.setDrawColor(203, 213, 225);
+            doc.setFillColor(248, 250, 252);
+            doc.roundedRect(xOffset - 0.6, y - 0.6, drawW + 1.2, drawH + 1.2, 1.2, 1.2, 'FD');
+            doc.addImage(
+                imgBuf.toString('base64'),
+                isPng ? 'PNG' : 'JPEG',
+                xOffset,
+                y,
+                drawW,
+                drawH,
+                undefined,
+                'FAST'
+            );
+            y += drawH + 4;
+            if (caption) {
+                doc.setFont('helvetica', 'italic');
+                doc.setFontSize(8);
+                doc.setTextColor(71, 85, 105);
+                doc.text(`Gambar: ${caption}`, marginX + contentW / 2, y, { align: 'center' });
+                y += 5;
+            } else {
+                y += 1.5;
+            }
+        }
         i++;
         continue;
     }

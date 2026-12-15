@@ -1,6 +1,6 @@
 # SOP Pengguna System-QGate (Web & APK Android)
 
-**Versi Dokumen:** 2.0.7 (Terbaru)  
+**Versi Dokumen:** 2.0.19 (Terbaru · Panduan Bergambar)  
 **Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer  
 **Perangkat:** Browser Komputer/HP (Chrome, Edge, Firefox), PWA, dan Aplikasi Android APK (Honeywell EDA52)
 
@@ -13,6 +13,15 @@
 System-QGate adalah aplikasi resmi pencatatan inspeksi kualitas harian (IRQ), pemutaran video SOP kerja, pencetakan label barcode/QR, pelacakan masalah kualitas (**Trouble Registration**), dan pemantauan kinerja kualitas secara langsung.
 
 Seluruh tampilan aplikasi mendukung **Mode Terang** dan **Mode Gelap**, menampilkan **Indikator Koneksi & Kecepatan Jaringan** di bagian atas layar, **Pencarian Menu Cepat (`Ctrl+K` / tombol `Cari Cepat`)**, **Bilah Bawah Efek Kaca Mengambang (*Floating Bottom Dock*)** di HP/APK, serta memakai **Navigasi Kiri Dua Tingkat otomatis tersembunyi (*auto-hide*)** di komputer — arahkan kursor atau klik ikon kategori di bilah tipis kiri untuk membuka daftar menu, dan panel menu akan menutup kembali otomatis begitu halaman dipilih atau kursor menjauh agar area kerja tetap lega.
+
+![Navigasi Utama, Side Nav Auto-Hide, Bilah Atas & Lonceng Notifikasi](images/02-navigasi-utama.png)
+
+**Keterangan Angka pada Gambar:**
+1. **Kategori Side Nav (Ops, Plant, Admin):** Arahkan kursor atau klik ikon untuk membuka daftar menu.
+2. **Panel Menu Melayang:** Daftar menu lengkap per kategori yang otomatis tertutup setelah dipilih.
+3. **Shortcut Bilah Atas:** Akses 1-klik ke **Input Inspeksi** dan **Trouble Registration** (Leader ke atas).
+4. **Status Jaringan & Lonceng Notifikasi:** Memantau kecepatan koneksi real-time dan notifikasi pengajuan edit Supervisor.
+5. **Menu Akun Kanan Atas:** Buka Portal SOP (khusus Super Admin), ganti kata sandi, atau keluar sesi.
 
 ---
 
@@ -39,6 +48,10 @@ Setiap pengguna hanya melihat menu sesuai tugasnya agar tampilan tetap rapi dan 
    - *Ingat Username & Autofill Aman:* Centang **Ingat NIK / Username** agar NIK/Username langsung terisi pada kunjungan berikutnya. Penyimpanan sandi dikelola aman & terenkripsi melalui **Google Password Manager / Pengelola Sandi Browser** (di Chrome/Edge HTTPS atau Autofill Android), tidak pernah disimpan sebagai teks mentah oleh aplikasi.
    - *Catatan:* Tombol **Masuk** baru dapat diklik setelah Username dan Password terisi lengkap.
 3. Jika akun Anda mengaktifkan keamanan 2 langkah (MFA), masukkan kode 6 angka dari aplikasi Authenticator ke **6 kotak Domino interaktif** (mendukung pindah kotak otomatis dan tempel/paste langsung 6 digit).
+
+![Halaman Login System-QGate](images/01-login-screen.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Kolom NIK/Username, `(2)` Kolom Password, `(3)` Centang **Ingat NIK / Username**, `(4)` Tombol **Masuk**.
 
 ### 3.2 Memasang & Menggunakan APK di Honeywell EDA52 / HP Android
 1. Buka halaman **Unduh Aplikasi Android** dari menu akun atau langsung ke `/download-app`, lalu unduh file **System-QGate.apk** (atau pindai QR Code di halaman tersebut).
@@ -77,6 +90,10 @@ Menu: **Input Inspeksi** (`/inspections/new`)
    - **Scan Langsung Tanpa Klik Ulang (Honeywell Laser / Kamera):** Begitu Location & Area terisi, Anda cukup **langsung tembakkan laser scanner ke barcode Part** (tanpa perlu menekan tombol/kotak input Part terlebih dahulu), atau jika memakai modal kamera HP, kamera tetap terbuka otomatis untuk langsung memindai barcode Part lalu menutup sendiri begitu Part terpilih.
 2. **Pengaman Urutan Input:** Sebelum Part Number dipilih, kolom **Cara Pemeriksaan, Total OK, Total NG, dan Rincian NG** akan terkunci otomatis agar tidak pernah terjadi input tanpa Part Number.
 
+![Input Inspeksi: Scan Location, Area Kerja Otomatis & Scan/Cari Part Number](images/03-input-inspeksi-location-part.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Tombol **Scan Kamera** / penerima laser EDA52, `(2)` Kolom **Location**, `(3)` Kolom **Area Kerja** otomatis terisi dari Location, `(4)` Kolom **Cari / Scan Part Number**.
+
 ### Langkah 3 — Isi Hasil Pemeriksaan
 - **Pemeriksaan Reguler (Visual / Dimensional / dll.):**
   1. Masukkan **Total OK** (jumlah part bagus).
@@ -96,6 +113,10 @@ Apabila **Total NG > 0**, bagian **Rincian Jenis NG** akan muncul otomatis:
 5. Jika masih ada part lain yang diperiksa pada batch yang sama, klik **+ Tambah Part**. Setelah lengkap, tekan **Kirim Data Inspeksi**:
    - Jika ada kolom yang belum diisi atau jumlah belum sesuai, layar **otomatis bergulir tepat ke kolom yang bermasalah** dan ringkasan error muncul di dekat tombol **Kirim Data Inspeksi** agar langsung terlihat.
    - Begitu pengiriman **berhasil**, seluruh isian part dan jumlah **langsung di-reset otomatis** (siap untuk batch berikutnya dengan ID pengiriman baru), sementara **Location & Area Kerja tetap dipertahankan** sampai Anda scan atau memilih Location/Area baru.
+
+![Rincian Jenis NG, Spesifik Part NG, Upload Maksimal 3 Foto per Detail NG & Tombol Kirim](images/04-input-inspeksi-detail-ng-foto.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Pilih **Jenis NG**, `(2)` Pilih **Spesifik Part NG**, `(3)` Unggah maks. **3 Foto Bukti** khusus Detail NG ini (maks. 1 MB/foto), `(4)` Klik **Kirim Data Inspeksi**.
 
 ---
 
@@ -134,6 +155,10 @@ Menu: **Riwayat Input** (`/inspections`)
 3. **Ajukan Perubahan (Operator):** Dalam **24 jam** setelah input, operator dapat menekan **Ajukan Ubah**, memperbaiki angka/Spesifik Part NG/foto NG, lalu mengisi alasan perubahan.
 4. **Notifikasi Supervisor:** Setiap pengajuan edit dari operator langsung memunculkan angka merah pada **ikon Lonceng (Notifikasi)** di bagian atas layar Supervisor/Admin. Supervisor dapat membandingkan data *Sebelum vs Sesudah* lalu memilih **Setujui** atau **Tolak**.
 
+![Riwayat Input: Ekspor Laporan, Tab Antrean Approval, Filter Status Trouble & Tombol Tandai Trouble](images/05-riwayat-dan-trouble-toggle.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Tombol **Ekspor** (Excel / CSV / PDF), `(2)` Tab **Antrean Approval** perubahan data, `(3)` Filter **Plant, Area & Status Trouble**, `(4)` Tombol checklist **Tandai Trouble** (Leader ke atas).
+
 ---
 
 ## 8. Trouble Registration (Khusus Leader ke Atas)
@@ -154,6 +179,10 @@ Menu: **Trouble Registration** (`/trouble-registration`) — *dapat dibuka lewat
 3. **Hapus Massal (Bulk Delete):** Centang kotak di sebelah kiri baris yang ingin dihapus, lalu klik **Hapus Terpilih**. *(Menghapus dari Trouble Registration tidak menghapus data asli di Riwayat Input).*
 4. **Ekspor Laporan:** Klik tombol **Ekspor** untuk mengunduh daftar Trouble Registration ke **Excel (.xlsx)**, **CSV (.csv)**, atau **PDF (.pdf)**.
 
+![Halaman Trouble Registration: Ringkasan Kasus, Hapus Massal, Kelola Kasus & Ekspor](images/06-trouble-registration.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Kartu ringkasan status kasus, `(2)` Tombol **Ekspor** Excel/CSV/PDF, `(3)` Checkbox pilih baris untuk **Hapus Terpilih**, `(4)` Tombol **Kelola** untuk memperbarui Status, PIC, Root Cause & Countermeasure.
+
 ---
 
 ## 9. Dashboard Inspeksi & Deteksi NG Berulang (Repeat NG)
@@ -165,6 +194,10 @@ Menu: **Dashboard Inspeksi** (`/inspection-dashboard`) — *menu utama untuk GM,
    - Secara otomatis menyorot setiap **Part Number + Spesifik Part NG** yang mengalami NG berulang minimal **2 batch** dalam periode terpilih, lengkap dengan label tingkat kewaspadaan (**KRITIS >= 5x**, **TINGGI >= 3x**, **PANTAU 2x**).
    - **Klik grafik atau baris mana saja** untuk membuka **Popup Detail NG Berulang** yang menampilkan seluruh kronologi kejadian (tanggal, shift, plant, Location, area kerja, inspector, jumlah NG, status Trouble, serta **thumbnail foto NG** yang dapat diklik untuk diperbesar).
 3. Gunakan tombol **Unduh Excel** untuk mengunduh ringkasan KPI, Pareto, dan rincian baris.
+
+![Dashboard Inspeksi: Filter Plant & Periode, Unduh Excel & Deteksi NG Berulang](images/07-dashboard-repeat-ng.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Filter **Plant (KIIC / GIIC / Customer)** & rentang tanggal, `(2)` Tombol **Unduh Excel** laporan dashboard, `(3)` Panel interaktif **Deteksi NG Berulang** (klik item/grafik untuk membuka popup kronologi & foto NG).
 
 ---
 
@@ -187,6 +220,10 @@ Menu: **Cetak Barcode** (`/barcodes/kiic` atau `/barcodes/giic`)
 1. Pilih kategori (**Part Master**, **Area Kerja**, **Spesifik Part NG**, **Location**, **Jenis NG**, atau **Referensi**).
 2. Centang item yang ingin dicetak (bisa dicampur antar kategori), pilih ukuran label per lembar A4, lalu klik **Cetak Langsung** atau **Unduh PDF**.
 3. Tempelkan label **Location** di masing-masing gerbang/pos inspeksi agar operator cukup melakukan scan 1 kali saat mulai bekerja.
+
+![Data Master KIIC/GIIC: Tab Kategori, Cetak Barcode A4, Impor Excel & Salin Antar Plant](images/08-data-master-dan-barcode.png)
+
+**Keterangan Angka pada Gambar:** `(1)` 6 Tab **Data Master**, `(2)` Menu **Cetak Barcode & QR Code A4**, `(3)` Tombol **Impor Excel** (otomatis buat folder `/videos`), `(4)` Tombol **Salin ke GIIC/KIIC** & **Hapus Terpilih**.
 
 ---
 
@@ -215,6 +252,19 @@ Menu: **Server & APK Config** (`/server-config`)
   2. Masukkan alamat **URL Internet Publik (`https://...`)**, lalu klik **Tes URL Internet** untuk memastikan server dapat dijangkau.
   3. Centang **Sinkronisasi & Migrasi Otomatis Semua APK Android**, lalu klik **Simpan & Terapkan Konfigurasi**.
   4. Seluruh APK yang sedang aktif akan otomatis menguji dan berpindah ke alamat baru. Untuk perangkat baru di luar jaringan pabrik, cukup pindai **QR Code Konfigurasi Server** yang muncul di kanan layar dari tombol **Atur Server -> Scan QR Config** di APK.
+
+![Menu Admin Side Nav, Server & APK Config, dan QR Code Konfigurasi APK](images/09-admin-server-dan-sop.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Kategori **Admin** pada Side Nav, `(2)` Menu **Panduan & SOP** (khusus Super Admin), `(3)` Tombol **Simpan & Terapkan Konfigurasi**, `(4)` **QR Code Konfigurasi Cepat APK** (dipindai setelah login Super Admin di APK).
+
+### 11.4 Panduan & Unduh SOP Pengguna (Khusus Super Admin)
+Menu: **Panduan & SOP** (`/sop`)
+- Dokumen SOP ini **hanya dapat dilihat dan diunduh oleh peran Super Admin** agar panduan operasional internal terjaga.
+- Klik **Unduh PDF** untuk mendapatkan file PDF bergambar siap cetak/dibagikan kepada tim pabrik, atau **Versi Teks (.md)** untuk arsip dokumentasi. Setiap gambar di portal ini juga dapat diklik untuk diperbesar (*zoom*).
+
+![Portal Panduan & Unduh SOP PDF/Markdown Khusus Super Admin](images/10-portal-unduh-sop.png)
+
+**Keterangan Angka pada Gambar:** `(1)` Tombol **Unduh PDF**, `(2)` Tombol **Versi Teks (.md)**, `(3)` Kotak pencarian cepat langkah atau kata kunci di dalam dokumen SOP.
 
 ---
 

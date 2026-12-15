@@ -116,6 +116,27 @@ router.get('/content/:docId', (req: Request, res: Response) => {
     });
 });
 
+router.get('/asset/:filename', (req: Request, res: Response) => {
+    const filename = String(req.params.filename || '').trim();
+    if (!/^[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp)$/i.test(filename)) {
+        return res.status(400).json({ success: false, message: 'Nama file gambar SOP tidak valid.' });
+    }
+    const abs = resolveDocFile(`qa/images/${filename}`);
+    if (!abs) {
+        return res.status(404).json({ success: false, message: 'Gambar panduan SOP tidak ditemukan.' });
+    }
+    const ext = path.extname(filename).toLowerCase();
+    const mime =
+        ext === '.png'
+            ? 'image/png'
+            : ext === '.webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.sendFile(abs);
+});
+
 router.get('/download/:docId', (req: Request, res: Response) => {
     const doc = SOP_CATALOG.find((d) => d.id === req.params.docId);
     if (!doc) {

@@ -7,8 +7,10 @@ import {
     FileText,
     Loader2,
     Search,
+    X,
+    ZoomIn,
 } from 'lucide-react';
-import { apiRequest, downloadAuthenticatedFile } from '../utils/api';
+import { apiRequest, buildClientHeaders, downloadAuthenticatedFile, resolveApiUrl } from '../utils/api';
 import { toFriendlyErrorMessage } from '../utils/friendlyError';
 import { DetailCardsSkeleton, Skeleton } from '../components/Skeleton';
 
@@ -32,6 +34,111 @@ function formatSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function renderInlineMarkdown(text: string): React.ReactNode {
+    const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+    return tokens.map((tok, idx) => {
+        if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+            return (
+                <strong key={idx} className="font-semibold text-slate-900 dark:text-white">
+                    {tok.slice(2, -2)}
+                </strong>
+            );
+        }
+        if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+            return (
+                <code
+                    key={idx}
+                    className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-teal-700 dark:text-teal-300"
+                >
+                    {tok.slice(1, -1)}
+                </code>
+            );
+        }
+        if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+            return (
+                <em key={idx} className="italic">
+                    {tok.slice(1, -1)}
+                </em>
+            );
+        }
+        return tok;
+    });
+}
+
+const SopAnnotatedImage: React.FC<{
+    alt: string;
+    srcPath: string;
+    onPreview: (url: string, caption: string) => void;
+}> = ({ alt, srcPath, onPreview }) => {
+    const [blobUrl, setBlobUrl] = useState<string | null>(null);
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => {
+        const cleanName = srcPath.replace(/^images\//i, '').trim();
+        if (!cleanName || cleanName.includes('/') || cleanName.includes('..')) {
+            setFailed(true);
+            return;
+        }
+        let cancelled = false;
+        let objectUrl = '';
+
+        fetch(resolveApiUrl(`/sop/asset/${encodeURIComponent(cleanName)}`), {
+            headers: buildClientHeaders(),
+        })
+            .then((res) => {
+                if (!res.ok) throw new Error('Asset error');
+                return res.blob();
+            })
+            .then((blob) => {
+                if (cancelled) return;
+                objectUrl = URL.createObjectURL(blob);
+                setBlobUrl(objectUrl);
+            })
+            .catch(() => {
+                if (!cancelled) setFailed(true);
+            });
+
+        return () => {
+            cancelled = true;
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [srcPath]);
+
+    if (failed) {
+        return null;
+    }
+
+    return (
+        <figure className="my-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-2.5 shadow-sm">
+            {blobUrl ? (
+                <button
+                    type="button"
+                    onClick={() => onPreview(blobUrl, alt)}
+                    className="group relative block w-full overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    title="Klik untuk memperbesar gambar SOP"
+                >
+                    <img
+                        src={blobUrl}
+                        alt={alt}
+                        loading="lazy"
+                        className="w-full h-auto block transition-transform duration-200 group-hover:scale-[1.01]"
+                    />
+                    <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                        <ZoomIn className="w-3.5 h-3.5" /> Perbesar
+                    </span>
+                </button>
+            ) : (
+                <Skeleton className="h-56 w-full rounded-lg" />
+            )}
+            {alt && (
+                <figcaption className="mt-2 text-center text-xs italic text-slate-600 dark:text-slate-400">
+                    Gambar: {alt}
+                </figcaption>
+            )}
+        </figure>
+    );
+};
+
 export const SopPortalPage: React.FC = () => {
     const [docs, setDocs] = useState<SopDocSummary[]>([]);
     const [selectedId, setSelectedId] = useState<string>('');
@@ -41,6 +148,7 @@ export const SopPortalPage: React.FC = () => {
     const [downloading, setDownloading] = useState<string | null>(null);
     const [searchQ, setSearchQ] = useState('');
     const [error, setError] = useState<string | null>(null);
+    const [previewImage, setPreviewImage] = useState<{ url: string; caption: string } | null>(null);
 
     const loadList = useCallback(async () => {
         setLoadingList(true);
@@ -267,31 +375,42 @@ export const SopPortalPage: React.FC = () => {
                                 </div>
                             ) : (
                                 renderedLines.map((line, i) => {
+                                    const imgMatch = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+                                    if (imgMatch) {
+                                        return (
+                                            <SopAnnotatedImage
+                                                key={i}
+                                                alt={imgMatch[1]}
+                                                srcPath={imgMatch[2]}
+                                                onPreview={(url, caption) => setPreviewImage({ url, caption })}
+                                            />
+                                        );
+                                    }
                                     if (line.startsWith('# ')) {
                                         return (
                                             <h1 key={i} className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white pt-2 pb-1 border-b border-slate-200 dark:border-slate-800">
-                                                {line.slice(2)}
+                                                {renderInlineMarkdown(line.slice(2))}
                                             </h1>
                                         );
                                     }
                                     if (line.startsWith('## ')) {
                                         return (
                                             <h2 key={i} className="text-base font-bold text-teal-700 dark:text-teal-300 pt-4">
-                                                {line.slice(3)}
+                                                {renderInlineMarkdown(line.slice(3))}
                                             </h2>
                                         );
                                     }
                                     if (line.startsWith('### ')) {
                                         return (
                                             <h3 key={i} className="text-sm font-bold text-slate-900 dark:text-white pt-2.5">
-                                                {line.slice(4)}
+                                                {renderInlineMarkdown(line.slice(4))}
                                             </h3>
                                         );
                                     }
                                     if (line.startsWith('> ')) {
                                         return (
                                             <div key={i} className="rounded-lg border-l-4 border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 px-3 py-2 text-slate-800 dark:text-slate-200">
-                                                {line.slice(2)}
+                                                {renderInlineMarkdown(line.slice(2))}
                                             </div>
                                         );
                                     }
@@ -299,21 +418,21 @@ export const SopPortalPage: React.FC = () => {
                                         return (
                                             <div key={i} className="pl-4 relative">
                                                 <span className="absolute left-1 text-teal-600 dark:text-teal-400">•</span>
-                                                <span>{line.slice(2)}</span>
+                                                <span>{renderInlineMarkdown(line.slice(2))}</span>
                                             </div>
                                         );
                                     }
                                     if (/^\d+\.\s/.test(line)) {
                                         return (
-                                            <div key={i} className="pl-2 font-medium">
-                                                {line}
+                                            <div key={i} className="pl-2">
+                                                {renderInlineMarkdown(line)}
                                             </div>
                                         );
                                     }
                                     if (line.startsWith('|')) {
                                         return (
                                             <div key={i} className="font-mono text-[11px] bg-slate-50 dark:bg-slate-900 px-2 py-1 rounded overflow-x-auto">
-                                                {line}
+                                                {renderInlineMarkdown(line)}
                                             </div>
                                         );
                                     }
@@ -323,9 +442,44 @@ export const SopPortalPage: React.FC = () => {
                                     if (!line.trim()) {
                                         return <div key={i} className="h-1" />;
                                     }
-                                    return <p key={i}>{line}</p>;
+                                    return <p key={i}>{renderInlineMarkdown(line)}</p>;
                                 })
                             )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {previewImage && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
+                    onClick={() => setPreviewImage(null)}
+                >
+                    <div
+                        className="relative max-w-6xl w-full rounded-2xl border border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+                            <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                {previewImage.caption || 'Pratinjau Gambar SOP'}
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => setPreviewImage(null)}
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                aria-label="Tutup pratinjau"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <div className="mt-2 max-h-[82vh] overflow-auto rounded-lg bg-slate-100 dark:bg-slate-950">
+                            <img
+                                src={previewImage.url}
+                                alt={previewImage.caption}
+                                className="w-full h-auto block"
+                            />
                         </div>
                     </div>
                 </div>

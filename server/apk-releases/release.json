@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.18",
-  "versionCode": 20,
-  "notes": "APK System-QGate v2.0.18: Menempatkan menu Panduan & Unduh SOP (/sop) di kategori Admin dan mengunci akses unduh SOP khusus hanya untuk Super Admin (self-healing di backend), plus update in-place tanpa uninstall."
+  "versionName": "2.0.19",
+  "versionCode": 21,
+  "notes": "APK System-QGate v2.0.19: Portal SOP Pengguna khusus Super Admin kini menampilkan gambar tangkapan layar UI beranotasi (lingkar merah/oranye bernomor) lengkap dengan fitur perbesar gambar, render Markdown rapi, serta PDF SOP bergambar 14 halaman (tetap mendukung update in-place tanpa uninstall)."
 }
