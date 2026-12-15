@@ -63,6 +63,22 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
               return true;
           });
     user.menus = visibleMenus(plantScopedCatalog, user.permissions);
+    // Guarantee Super Admin always keeps Trouble Registration permissions & menu even on un-migrated dev DBs
+    if (typeof user.role_name === 'string' && user.role_name.trim().toLowerCase() === 'super admin') {
+        const currentPerms = Array.isArray(user.permissions) ? user.permissions : [];
+        for (const reqPerm of ['trouble.view', 'trouble.manage', 'trouble.export']) {
+            if (!currentPerms.includes(reqPerm)) currentPerms.push(reqPerm);
+        }
+        user.permissions = currentPerms;
+        if (!user.menus.some((m: AccessMenu) => m.key === 'trouble.registration')) {
+            user.menus.push({
+                key: 'trouble.registration',
+                label: 'Trouble Registration',
+                route: '/trouble-registration',
+                parent_key: null,
+            });
+        }
+    }
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));
     user.landing_route = user.must_change_password ? '/profile' : user.menus.find((menu: AccessMenu) => !parentKeys.has(menu.key))?.route || '/profile';
     return user;

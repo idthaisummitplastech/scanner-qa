@@ -3,7 +3,8 @@ import cors from "cors";
 import helmet from "helmet";
 import dotenv from "dotenv";
 import path from "path";
-import { initDb, UPLOAD_DIR } from "./db";
+import { initDb, pool, UPLOAD_DIR } from "./db";
+import { ensureTroubleBootstrap } from "./irq/troubleBootstrap";
 
 import authRouter from "./routes/auth";
 import scanRouter from "./routes/scan";
@@ -189,6 +190,7 @@ async function startServer() {
     }
 
     await initDb();
+    await ensureTroubleBootstrap(pool);
     app.listen(PORT, () => {
       console.log(`=================================================`);
       console.log(`🚀 System-QGate Server running on http://localhost:${PORT}`);

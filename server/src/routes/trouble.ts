@@ -12,9 +12,14 @@ import {
     validateIsoDateString,
 } from '../irq/validation';
 import { normalizePlacementPlantFilter } from '../irq/masters';
+import { ensureTroubleBootstrap } from '../irq/troubleBootstrap';
 
 const router = Router();
 router.use(requireAuth);
+router.use(async (_req, _res, next) => {
+    await ensureTroubleBootstrap(pool);
+    next();
+});
 
 const VALID_STATUSES = ['open', 'investigating', 'countermeasure', 'closed'] as const;
 const VALID_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
