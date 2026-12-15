@@ -6,6 +6,7 @@ import { requireAuth, requirePermission } from '../middleware/auth';
 import { stationLimiter } from '../middleware/rateLimit';
 import { audit, errorResponse, fail } from '../access/administration';
 import { cleanText } from '../irq/validation';
+import { ensureTroubleBootstrap } from '../irq/troubleBootstrap';
 import { findLatestApkRelease } from './appRelease';
 
 const router = Router();
@@ -195,6 +196,7 @@ router.get(
     requirePermission('server.config', 'app.server_config'),
     async (_req: Request, res: Response) => {
         try {
+            await ensureTroubleBootstrap(pool);
             const cfg = await readRuntimeConfig();
             const effectiveUrl = computeEffectiveUrl(cfg);
             const qrPayload = `QGATE_SERVER::${effectiveUrl}`;
@@ -227,6 +229,7 @@ router.put(
     async (req: Request, res: Response) => {
         const client: PoolClient = await pool.connect();
         try {
+            await ensureTroubleBootstrap(pool);
             const actor = req.user!;
             const before = await readRuntimeConfig();
 

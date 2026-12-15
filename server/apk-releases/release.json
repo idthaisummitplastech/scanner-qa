@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.15",
-  "versionCode": 17,
-  "notes": "APK System-QGate v2.0.15: Sinkron penuh dengan perbaikan self-healing Trouble Registration (Super Admin, Leader, Supervisor, Admin QC), shortcut bar atas & tab Trouble mobile, kunci geofence GPS Operator KIIC/GIIC (pengecualian Customer/Supplier), serta update in-place tanpa uninstall."
+  "versionName": "2.0.16",
+  "versionCode": 18,
+  "notes": "APK System-QGate v2.0.16: Menjamin halaman & menu Server & APK Config (/server-config), Monitoring User Aktif, API Studio, serta Trouble Registration selalu tampil & dapat diakses Super Admin (self-healing), ditambah pintasan Server & APK Config di menu akun, plus update in-place tanpa uninstall."
 }

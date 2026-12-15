@@ -269,6 +269,17 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
         icon: <KeyRound className="w-4 h-4 text-slate-400" />,
         onClick: () => setIsPasswordModalOpen(true),
       },
+      ...(menuKeys.has('app.server_config')
+        ? [
+            {
+              id: 'server-config-page',
+              label: 'Server & APK Config',
+              description: 'Atur URL LAN / Internet untuk seluruh APK',
+              icon: <Server className="w-4 h-4 text-teal-500" />,
+              onClick: () => navigate('/server-config'),
+            },
+          ]
+        : []),
       nativeAndroid
         ? {
             id: 'server',

@@ -63,20 +63,30 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
               return true;
           });
     user.menus = visibleMenus(plantScopedCatalog, user.permissions);
-    // Guarantee Super Admin always keeps Trouble Registration permissions & menu even on un-migrated dev DBs
+    // Guarantee Super Admin always keeps Trouble Registration & APK Server Config menus/permissions even on un-migrated dev DBs
     if (typeof user.role_name === 'string' && user.role_name.trim().toLowerCase() === 'super admin') {
         const currentPerms = Array.isArray(user.permissions) ? user.permissions : [];
-        for (const reqPerm of ['trouble.view', 'trouble.manage', 'trouble.export']) {
+        for (const reqPerm of [
+            'trouble.view',
+            'trouble.manage',
+            'trouble.export',
+            'session.monitor',
+            'api.studio',
+            'server.config',
+        ]) {
             if (!currentPerms.includes(reqPerm)) currentPerms.push(reqPerm);
         }
         user.permissions = currentPerms;
-        if (!user.menus.some((m: AccessMenu) => m.key === 'trouble.registration')) {
-            user.menus.push({
-                key: 'trouble.registration',
-                label: 'Trouble Registration',
-                route: '/trouble-registration',
-                parent_key: null,
-            });
+        const requiredSuperMenus: AccessMenu[] = [
+            { key: 'trouble.registration', label: 'Trouble Registration', route: '/trouble-registration', parent_key: null },
+            { key: 'active.users', label: 'Monitoring User Aktif', route: '/active-users', parent_key: null },
+            { key: 'api.studio', label: 'API Studio (IT)', route: '/api-studio', parent_key: null },
+            { key: 'app.server_config', label: 'Server & APK Config', route: '/server-config', parent_key: null },
+        ];
+        for (const reqMenu of requiredSuperMenus) {
+            if (!user.menus.some((m: AccessMenu) => m.key === reqMenu.key)) {
+                user.menus.push(reqMenu);
+            }
         }
     }
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));

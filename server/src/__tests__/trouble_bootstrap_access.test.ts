@@ -42,11 +42,19 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
         const user = await getAccessUser(1);
         expect(user).not.toBeNull();
         expect(user!.permissions).toEqual(
-            expect.arrayContaining(['trouble.view', 'trouble.manage', 'trouble.export'])
+            expect.arrayContaining([
+                'trouble.view',
+                'trouble.manage',
+                'trouble.export',
+                'server.config',
+                'session.monitor',
+                'api.studio',
+            ])
         );
         expect(user!.menus.some((m) => m.key === 'trouble.registration' && m.route === '/trouble-registration')).toBe(
             true
         );
+        expect(user!.menus.some((m) => m.key === 'app.server_config' && m.route === '/server-config')).toBe(true);
     });
 
     it('idempotently creates trouble_registrations and seeds Super Admin / Leader / Supervisor / Admin QC when missing', async () => {
@@ -70,7 +78,7 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
                         ],
                     };
                 }
-                if (sql.includes("FROM menu_registry WHERE key = 'trouble.registration'")) {
+                if (sql.includes("WHERE key IN ('trouble.registration'")) {
                     return { rowCount: 0, rows: [] };
                 }
                 if (sql.includes('SELECT COUNT(*)::int AS cnt')) {
@@ -82,7 +90,8 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
 
         await ensureTroubleBootstrap(mockDb);
         expect(executedSql.some((s) => s.includes('CREATE TABLE IF NOT EXISTS trouble_registrations'))).toBe(true);
-        expect(executedSql.some((s) => s.includes("VALUES ('trouble.registration'"))).toBe(true);
+        expect(executedSql.some((s) => s.includes('CREATE TABLE IF NOT EXISTS app_runtime_config'))).toBe(true);
+        expect(executedSql.some((s) => s.includes("'app.server_config'"))).toBe(true);
         expect(executedSql.some((s) => s.includes("lower(r.name) = 'super admin'"))).toBe(true);
         expect(executedSql.some((s) => s.includes("('admin qc', 'supervisor', 'leader')"))).toBe(true);
     });
