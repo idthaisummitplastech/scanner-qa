@@ -50,7 +50,6 @@ const OPS_KEYS = new Set([
   'inspection.history',
   'trouble.registration',
   'inspection.dashboard',
-  'sop.guide',
 ]);
 const PLANT_PARENT_KEYS = new Set([
   'videos',
@@ -66,6 +65,7 @@ const ADMIN_KEYS = new Set([
   'active.users',
   'api.studio',
   'app.server_config',
+  'sop.guide',
   'audit.log',
 ]);
 

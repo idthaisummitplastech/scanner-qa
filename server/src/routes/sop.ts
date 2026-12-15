@@ -1,10 +1,26 @@
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { requireAuth } from '../middleware/auth';
+import { pool } from '../db';
+import { requireAuth, requirePermission } from '../middleware/auth';
+import { isSystemSuperAdmin } from '../irq/validation';
 
 const router = Router();
-router.use(requireAuth);
+router.use(requireAuth, requirePermission('sop.view', 'sop.guide'));
+router.use(async (req, res, next) => {
+    try {
+        const isSuper = await isSystemSuperAdmin(req.user!.role_id, pool);
+        if (!isSuper) {
+            return res.status(403).json({
+                success: false,
+                message: 'Halaman dan unduhan SOP hanya tersedia untuk Super Admin.',
+            });
+        }
+        return next();
+    } catch {
+        return res.status(503).json({ success: false, message: 'Gagal memverifikasi akses Super Admin.' });
+    }
+});
 
 interface SopDocEntry {
     id: string;

@@ -4,7 +4,7 @@
 **Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer  
 **Perangkat:** Browser Komputer/HP (Chrome, Edge, Firefox), PWA, dan Aplikasi Android APK (Honeywell EDA52)
 
-> **Cara Mengunduh SOP Ini:** Buka menu **Panduan & SOP** di bilah kiri aplikasi (atau klik nama akun di kanan atas -> **Panduan & Unduh SOP**), lalu klik tombol **Unduh PDF**.
+> **Cara Mengunduh SOP Ini (Khusus Super Admin):** Buka kategori **Admin** di navigasi kiri -> **Panduan & SOP** (atau klik nama akun di kanan atas -> **Panduan & Unduh SOP**), lalu klik tombol **Unduh PDF**.
 
 ---
 
@@ -22,12 +22,12 @@ Setiap pengguna hanya melihat menu sesuai tugasnya agar tampilan tetap rapi dan 
 
 | Peran (Role) | Menu Utama yang Dapat Diakses | Hak Khusus |
 | :--- | :--- | :--- |
-| **Operator** | Scanner Mode, Input Inspeksi, Riwayat Input (milik sendiri), Panduan & SOP | **Terkunci ketat sesuai penempatan Plant akun & lokasi GPS:** Operator **KIIC** hanya bisa input di **KIIC** (otomatis terblokir bila GPS mendeteksi berada di **GIIC** atau memindai data GIIC); Operator **GIIC** hanya bisa input di **GIIC**; pengecualian untuk Operator penempatan **Customer / Supplier** (di luar KIIC & GIIC). Dapat ajukan edit (maks. 24 jam). |
-| **Leader** | Scanner Mode, Input Inspeksi, Riwayat Input, **Trouble Registration**, Dashboard Inspeksi, Panduan & SOP | Dapat melihat riwayat area & **menandai / mengelola / mengekspor Trouble Registration**. |
+| **Operator** | Scanner Mode, Input Inspeksi, Riwayat Input (milik sendiri) | **Terkunci ketat sesuai penempatan Plant akun & lokasi GPS:** Operator **KIIC** hanya bisa input di **KIIC** (otomatis terblokir bila GPS mendeteksi berada di **GIIC** atau memindai data GIIC); Operator **GIIC** hanya bisa input di **GIIC**; pengecualian untuk Operator penempatan **Customer / Supplier** (di luar KIIC & GIIC). Dapat ajukan edit (maks. 24 jam). |
+| **Leader** | Scanner Mode, Input Inspeksi, Riwayat Input, **Trouble Registration**, Dashboard Inspeksi | Dapat melihat riwayat area & **menandai / mengelola / mengekspor Trouble Registration**. |
 | **Supervisor** | Semua menu Operasional + persetujuan edit operator + akses pantau KIIC & GIIC | Menerima **notifikasi lonceng** saat operator mengajukan perubahan, edit langsung, dan kelola Trouble Registration. |
 | **Admin QC** | Data Master (KIIC & GIIC), Cetak Barcode A4, Import Excel, Manajemen User, Trouble Registration, Dashboard, Folders & Videos | Menambah/mengatur akun operator (termasuk penempatan KIIC, GIIC, atau Customer), mengelola master data & cetak barcode. |
 | **GM (General Manager)** | **Dashboard Inspeksi saja** | Tampilan ringkas khusus eksekutif: KPI kualitas, tren NG Rate, Pareto, dan **Deteksi NG Berulang** lintas plant. |
-| **Super Admin** | Seluruh menu + Manajemen Role + Audit Log + **Monitor User Aktif** + **API Studio** + **Server & APK Config** | Memantau semua pengguna aktif di Web/APK, membuat endpoint API baca-saja untuk IT eksternal, serta mengatur alamat server LAN / domain internet untuk seluruh APK Android. |
+| **Super Admin** | Seluruh menu + Manajemen Role + Audit Log + **Monitor User Aktif** + **API Studio** + **Server & APK Config** + **Panduan & Unduh SOP** | Memantau semua pengguna aktif di Web/APK, membuat endpoint API baca-saja untuk IT eksternal, mengatur alamat server LAN / domain internet untuk APK Android, serta **satu-satunya peran yang dapat mengakses & mengunduh dokumen SOP**. |
 
 ---
 

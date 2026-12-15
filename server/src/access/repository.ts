@@ -73,6 +73,7 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
             'session.monitor',
             'api.studio',
             'server.config',
+            'sop.view',
         ]) {
             if (!currentPerms.includes(reqPerm)) currentPerms.push(reqPerm);
         }
@@ -82,6 +83,7 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
             { key: 'active.users', label: 'Monitoring User Aktif', route: '/active-users', parent_key: null },
             { key: 'api.studio', label: 'API Studio (IT)', route: '/api-studio', parent_key: null },
             { key: 'app.server_config', label: 'Server & APK Config', route: '/server-config', parent_key: null },
+            { key: 'sop.guide', label: 'Panduan & SOP', route: '/sop', parent_key: null },
         ];
         for (const reqMenu of requiredSuperMenus) {
             if (!user.menus.some((m: AccessMenu) => m.key === reqMenu.key)) {
@@ -90,9 +92,11 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
         }
     } else {
         user.permissions = (Array.isArray(user.permissions) ? user.permissions : []).filter(
-            (p: string) => p !== 'server.config'
+            (p: string) => p !== 'server.config' && p !== 'sop.view'
         );
-        user.menus = user.menus.filter((m: AccessMenu) => m.key !== 'app.server_config');
+        user.menus = user.menus.filter(
+            (m: AccessMenu) => m.key !== 'app.server_config' && m.key !== 'sop.guide'
+        );
     }
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));
     user.landing_route = user.must_change_password ? '/profile' : user.menus.find((menu: AccessMenu) => !parentKeys.has(menu.key))?.route || '/profile';

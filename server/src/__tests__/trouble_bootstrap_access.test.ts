@@ -49,12 +49,14 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
                 'server.config',
                 'session.monitor',
                 'api.studio',
+                'sop.view',
             ])
         );
         expect(user!.menus.some((m) => m.key === 'trouble.registration' && m.route === '/trouble-registration')).toBe(
             true
         );
         expect(user!.menus.some((m) => m.key === 'app.server_config' && m.route === '/server-config')).toBe(true);
+        expect(user!.menus.some((m) => m.key === 'sop.guide' && m.route === '/sop')).toBe(true);
     });
 
     it('idempotently creates trouble_registrations and seeds Super Admin / Leader / Supervisor / Admin QC when missing', async () => {
@@ -111,7 +113,7 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
                     workstation_bound: false,
                     requires_employee_id: false,
                     must_change_password: false,
-                    permissions: ['master.manage', 'server.config'],
+                    permissions: ['master.manage', 'server.config', 'sop.view'],
                     menus: [
                         {
                             key: 'app.server_config',
@@ -119,6 +121,15 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
                             route: '/server-config',
                             parent_key: null,
                             required_permission: 'server.config',
+                            selected: true,
+                            has_children: false,
+                        },
+                        {
+                            key: 'sop.guide',
+                            label: 'Panduan & SOP',
+                            route: '/sop',
+                            parent_key: null,
+                            required_permission: 'sop.view',
                             selected: true,
                             has_children: false,
                         },
@@ -139,7 +150,9 @@ describe('Trouble Registration Super Admin self-healing & bootstrap', () => {
         const user = await getAccessUser(7);
         expect(user).not.toBeNull();
         expect(user!.permissions).not.toContain('server.config');
+        expect(user!.permissions).not.toContain('sop.view');
         expect(user!.menus.some((m) => m.key === 'app.server_config')).toBe(false);
+        expect(user!.menus.some((m) => m.key === 'sop.guide')).toBe(false);
         expect(user!.menus.some((m) => m.key === 'master')).toBe(true);
     });
 });

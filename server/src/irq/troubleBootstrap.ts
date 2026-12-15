@@ -94,7 +94,7 @@ async function runBootstrap(database: Pick<Pool, 'query'> | PoolClient): Promise
             const existingMenus = await database.query(
                 `SELECT key, is_active, is_available
                  FROM menu_registry
-                 WHERE key IN ('trouble.registration', 'app.server_config', 'active.users', 'api.studio')`
+                 WHERE key IN ('trouble.registration', 'app.server_config', 'active.users', 'api.studio', 'sop.guide')`
             );
             const activeMenuSet = new Set(
                 (existingMenus.rows as Array<{ key: string; is_active: boolean; is_available: boolean }>)
@@ -105,7 +105,8 @@ async function runBootstrap(database: Pick<Pool, 'query'> | PoolClient): Promise
                 !activeMenuSet.has('trouble.registration') ||
                 !activeMenuSet.has('app.server_config') ||
                 !activeMenuSet.has('active.users') ||
-                !activeMenuSet.has('api.studio');
+                !activeMenuSet.has('api.studio') ||
+                !activeMenuSet.has('sop.guide');
 
             if (menuMissingOrDisabled) {
                 await database.query(
@@ -115,7 +116,8 @@ async function runBootstrap(database: Pick<Pool, 'query'> | PoolClient): Promise
                       ('trouble.export', 'Ekspor data Trouble Registration (Excel/CSV/PDF)', 'trouble'),
                       ('session.monitor', 'Memantau user aktif Web & APK secara real-time', 'administration'),
                       ('api.studio', 'Mengelola API Studio & API Key integrasi IT eksternal', 'administration'),
-                      ('server.config', 'Mengelola URL Server & Konfigurasi APK Android', 'administration')
+                      ('server.config', 'Mengelola URL Server & Konfigurasi APK Android', 'administration'),
+                      ('sop.view', 'Membaca dan mengunduh SOP Pengguna (khusus Super Admin)', 'administration')
                      ON CONFLICT (key) DO UPDATE
                      SET label = EXCLUDED.label,
                          permission_group = EXCLUDED.permission_group`
@@ -125,7 +127,8 @@ async function runBootstrap(database: Pick<Pool, 'query'> | PoolClient): Promise
                       ('trouble.registration', 'Trouble Registration', NULL, '/trouble-registration', 66, 'trouble.view', true, true),
                       ('active.users', 'Monitoring User Aktif', NULL, '/active-users', 135, 'session.monitor', true, true),
                       ('api.studio', 'API Studio (IT)', NULL, '/api-studio', 136, 'api.studio', true, true),
-                      ('app.server_config', 'Server & APK Config', NULL, '/server-config', 137, 'server.config', true, true)
+                      ('app.server_config', 'Server & APK Config', NULL, '/server-config', 137, 'server.config', true, true),
+                      ('sop.guide', 'Panduan & SOP', NULL, '/sop', 140, 'sop.view', true, true)
                      ON CONFLICT (key) DO UPDATE
                      SET label = EXCLUDED.label,
                          parent_key = EXCLUDED.parent_key,
@@ -142,7 +145,7 @@ async function runBootstrap(database: Pick<Pool, 'query'> | PoolClient): Promise
                 `INSERT INTO role_permissions (role_id, permission_id)
                  SELECT r.id, p.id
                  FROM roles r
-                 JOIN permissions p ON p.key IN ('trouble.view', 'trouble.manage', 'trouble.export', 'session.monitor', 'api.studio', 'server.config')
+                 JOIN permissions p ON p.key IN ('trouble.view', 'trouble.manage', 'trouble.export', 'session.monitor', 'api.studio', 'server.config', 'sop.view')
                  WHERE lower(r.name) = 'super admin'
                  ON CONFLICT DO NOTHING`
             );
@@ -150,7 +153,7 @@ async function runBootstrap(database: Pick<Pool, 'query'> | PoolClient): Promise
                 `INSERT INTO role_menus (role_id, menu_key)
                  SELECT r.id, m.key
                  FROM roles r
-                 JOIN menu_registry m ON m.key IN ('trouble.registration', 'active.users', 'api.studio', 'app.server_config')
+                 JOIN menu_registry m ON m.key IN ('trouble.registration', 'active.users', 'api.studio', 'app.server_config', 'sop.guide')
                  WHERE lower(r.name) = 'super admin'
                  ON CONFLICT DO NOTHING`
             );

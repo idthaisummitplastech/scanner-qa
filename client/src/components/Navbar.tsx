@@ -225,12 +225,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
         icon: <UserIcon className="w-4 h-4 text-slate-400" />,
         onClick: () => navigate('/profile'),
       },
-      ...(menuKeys.has('sop.guide')
+      ...(isSuperAdmin && menuKeys.has('sop.guide')
         ? [
             {
               id: 'sop',
               label: 'Panduan & Unduh SOP',
-              description: 'SOP resmi Web & APK (PDF)',
+              description: 'SOP resmi Web & APK (PDF · Super Admin)',
               icon: <BookOpen className="w-4 h-4 text-teal-500" />,
               onClick: () => navigate('/sop'),
             },

@@ -595,8 +595,16 @@ describe.skipIf(!url)('Phase 2 Features: Per-NG Photos, Spesifik Part NG, Offlin
         expect(logsRes.body.items[0].endpoint_slug).toBe('ng-rate-harian');
     });
 
-    it('9. SOP Portal API lists and serves User SOP Markdown & PDF cleanly', async () => {
-        const listRes = await request(app).get('/api/sop/list').set('Authorization', `Bearer ${opToken}`);
+    it('9. SOP Portal API restricts SOP listing and download strictly to Super Admin', async () => {
+        const deniedList = await request(app).get('/api/sop/list').set('Authorization', `Bearer ${opToken}`);
+        expect(deniedList.status).toBe(403);
+
+        const deniedPdf = await request(app)
+            .get('/api/sop/download/sop-pengguna?format=pdf')
+            .set('Authorization', `Bearer ${opToken}`);
+        expect(deniedPdf.status).toBe(403);
+
+        const listRes = await request(app).get('/api/sop/list').set('Authorization', `Bearer ${saToken}`);
         expect(listRes.status).toBe(200);
         const userSop = (listRes.body.items as Array<{ id: string; has_pdf: boolean; has_markdown: boolean }>).find(
             (d) => d.id === 'sop-pengguna'
@@ -607,7 +615,7 @@ describe.skipIf(!url)('Phase 2 Features: Per-NG Photos, Spesifik Part NG, Offlin
 
         const pdfRes = await request(app)
             .get('/api/sop/download/sop-pengguna?format=pdf')
-            .set('Authorization', `Bearer ${opToken}`);
+            .set('Authorization', `Bearer ${saToken}`);
         expect(pdfRes.status).toBe(200);
         expect(pdfRes.headers['content-type']).toContain('application/pdf');
     });
