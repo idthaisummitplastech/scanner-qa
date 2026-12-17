@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlignLeft,
   ArrowDown,
   ArrowUp,
   Calendar,
+  CheckCircle2,
   CheckSquare,
   Copy,
+  Eye,
+  FileCheck2,
   GripVertical,
   Hash,
   Heading,
@@ -17,6 +20,7 @@ import {
   Table as TableIcon,
   Trash2,
   Type,
+  X,
 } from 'lucide-react';
 import { apiRequest } from '../utils/api';
 import { hapticSuccess, hapticTap } from '../utils/haptics';
@@ -94,16 +98,343 @@ interface CarsTemplateBuilderProps {
   templates: CarsTemplateRecord[];
   onRefresh: () => Promise<void>;
   onNotice: (type: 'success' | 'error', text: string) => void;
+  onUseTemplate?: (tpl: {
+    id: number;
+    template_type: CarsTemplateType;
+    name: string;
+    schema_json: TemplateFieldDef[];
+  }) => void;
 }
 
 function makeFieldId(type: TemplateFieldType) {
   return `${type}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+type PreviewMode = 'form' | 'document';
+
+const PreviewItem: React.FC<{
+  prefersReduced: boolean | null;
+  className?: string;
+  children: React.ReactNode;
+}> = ({ prefersReduced, className, children }) => (
+  <motion.div
+    layout={!prefersReduced}
+    initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+    animate={{ opacity: 1, y: 0 }}
+    exit={prefersReduced ? undefined : { opacity: 0, y: -8 }}
+    transition={
+      prefersReduced
+        ? { duration: 0 }
+        : { type: 'spring', stiffness: 380, damping: 30 }
+    }
+    className={className}
+  >
+    {children}
+  </motion.div>
+);
+
+interface TemplatePreviewBodyProps {
+  mode: PreviewMode;
+  schema: TemplateFieldDef[];
+  values: Record<string, unknown>;
+  setValues: React.Dispatch<React.SetStateAction<Record<string, unknown>>>;
+  templateType: CarsTemplateType;
+  templateName: string;
+  prefersReduced: boolean | null;
+}
+
+const TemplatePreviewBody: React.FC<TemplatePreviewBodyProps> = ({
+  mode,
+  schema,
+  values,
+  setValues,
+  templateType,
+  templateName,
+  prefersReduced,
+}) => {
+  const setVal = (fieldId: string, v: unknown) =>
+    setValues((prev) => ({ ...prev, [fieldId]: v }));
+
+  if (schema.length === 0) {
+    return (
+      <p className="py-10 text-center text-slate-500 dark:text-slate-400">
+        Belum ada elemen di dalam template ini.
+      </p>
+    );
+  }
+
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      {mode === 'document' ? (
+        <motion.div
+          key="document"
+          initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+          transition={{ duration: prefersReduced ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden shadow-xs"
+        >
+          <div className="bg-teal-700 text-white px-5 py-3 flex items-center justify-between gap-2">
+            <div>
+              <p className="text-[10px] uppercase tracking-wider font-bold opacity-85">
+                System-QGate Document Preview
+              </p>
+              <h4 className="text-sm font-extrabold">{templateName || 'Template Tanpa Nama'}</h4>
+            </div>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/15 shrink-0">
+              {templateType === 'release_cars' ? 'CARS-YYYYMMDD-XXXX' : 'SRT-YYYYMMDD-XXXX'}
+            </span>
+          </div>
+          <div className="p-4 space-y-3">
+            <AnimatePresence initial={false}>
+              {schema.map((field) => {
+                if (field.type === 'section') {
+                  return (
+                    <PreviewItem
+                      key={field.id}
+                      prefersReduced={prefersReduced}
+                      className="pt-2 pb-1 border-b-2 border-teal-600/40 text-xs font-extrabold uppercase text-teal-700 dark:text-teal-300"
+                    >
+                      {field.label}
+                    </PreviewItem>
+                  );
+                }
+                if (field.type === 'table') {
+                  const cols = field.columns?.length ? field.columns : ['Item', 'Nilai'];
+                  return (
+                    <PreviewItem key={field.id} prefersReduced={prefersReduced} className="space-y-1">
+                      <p className="font-bold text-slate-700 dark:text-slate-200">{field.label}</p>
+                      <table className="w-full border border-slate-300 dark:border-slate-700 text-[11px]">
+                        <thead>
+                          <tr className="bg-slate-100 dark:bg-slate-800">
+                            {cols.map((c) => (
+                              <th key={c} className="border border-slate-300 dark:border-slate-700 px-2 py-1 text-left">
+                                {c}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            {cols.map((c) => (
+                              <td key={c} className="border border-slate-300 dark:border-slate-700 px-2 py-2 text-slate-400">
+                                -
+                              </td>
+                            ))}
+                          </tr>
+                        </tbody>
+                      </table>
+                    </PreviewItem>
+                  );
+                }
+                const rawVal = values[field.id];
+                const displayVal = Array.isArray(rawVal)
+                  ? rawVal.join(', ')
+                  : String(rawVal || field.placeholder || '(Belum diisi)');
+                return (
+                  <PreviewItem
+                    key={field.id}
+                    prefersReduced={prefersReduced}
+                    className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-800 py-1.5"
+                  >
+                    <span className="col-span-4 font-bold text-slate-700 dark:text-slate-300">
+                      {field.label}
+                      {field.required && <span className="text-rose-500 ml-0.5">*</span>}
+                    </span>
+                    <span className="col-span-8 text-slate-800 dark:text-slate-200">{displayVal}</span>
+                  </PreviewItem>
+                );
+              })}
+            </AnimatePresence>
+          </div>
+        </motion.div>
+      ) : (
+        <motion.div
+          key="form"
+          initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+          transition={{ duration: prefersReduced ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-4"
+        >
+          <AnimatePresence initial={false}>
+            {schema.map((field) => {
+              const val = values[field.id];
+              if (field.type === 'section') {
+                return (
+                  <PreviewItem
+                    key={field.id}
+                    prefersReduced={prefersReduced}
+                    className="pt-2 pb-1 border-b border-slate-200 dark:border-slate-800 text-xs font-extrabold uppercase tracking-wider text-teal-700 dark:text-teal-300"
+                  >
+                    {field.label}
+                  </PreviewItem>
+                );
+              }
+              if (field.type === 'textarea') {
+                return (
+                  <PreviewItem key={field.id} prefersReduced={prefersReduced}>
+                    <label className="block space-y-1">
+                      <span className="font-bold text-slate-700 dark:text-slate-200">
+                        {field.label} {field.required && <span className="text-rose-500">*</span>}
+                      </span>
+                      <textarea
+                        rows={2}
+                        placeholder={field.placeholder || ''}
+                        value={String(val ?? '')}
+                        onChange={(e) => setVal(field.id, e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                      />
+                    </label>
+                  </PreviewItem>
+                );
+              }
+              if (field.type === 'select') {
+                return (
+                  <PreviewItem key={field.id} prefersReduced={prefersReduced}>
+                    <label className="block space-y-1">
+                      <span className="font-bold text-slate-700 dark:text-slate-200">
+                        {field.label} {field.required && <span className="text-rose-500">*</span>}
+                      </span>
+                      <select
+                        value={String(val ?? '')}
+                        onChange={(e) => setVal(field.id, e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="">-- Pilih {field.label} --</option>
+                        {(field.options || []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </PreviewItem>
+                );
+              }
+              if (field.type === 'checkbox_group') {
+                const selectedArr = Array.isArray(val) ? (val as string[]) : [];
+                return (
+                  <PreviewItem key={field.id} prefersReduced={prefersReduced} className="space-y-1.5">
+                    <span className="font-bold text-slate-700 dark:text-slate-200 block">
+                      {field.label}
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {(field.options || []).map((opt) => {
+                        const checked = selectedArr.includes(opt);
+                        return (
+                          <label
+                            key={opt}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                              checked
+                                ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
+                                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setVal(
+                                  field.id,
+                                  checked
+                                    ? selectedArr.filter((x) => x !== opt)
+                                    : [...selectedArr, opt]
+                                )
+                              }
+                              className="rounded border-slate-400 text-teal-600"
+                            />
+                            <span>{opt}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </PreviewItem>
+                );
+              }
+              if (field.type === 'table') {
+                const cols = field.columns?.length ? field.columns : ['Item', 'Nilai'];
+                const rows = Array.isArray(val) ? (val as Array<Record<string, string>>) : [{}];
+                return (
+                  <PreviewItem key={field.id} prefersReduced={prefersReduced} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-700 dark:text-slate-200">
+                        {field.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setVal(field.id, [...rows, {}])}
+                        className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+                      >
+                        + Tambah Baris
+                      </button>
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-slate-300 dark:border-slate-700">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-100 dark:bg-slate-900 text-[10px] uppercase text-slate-600 dark:text-slate-400">
+                            {cols.map((c) => (
+                              <th key={c} className="py-1.5 px-2 border-b border-slate-200 dark:border-slate-800">
+                                {c}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((r, rIdx) => (
+                            <tr key={rIdx} className="border-b border-slate-100 dark:border-slate-800">
+                              {cols.map((c) => (
+                                <td key={c} className="p-1">
+                                  <input
+                                    type="text"
+                                    value={r[c] || ''}
+                                    onChange={(e) => {
+                                      const next = rows.map((row, idx) =>
+                                        idx === rIdx ? { ...row, [c]: e.target.value } : row
+                                      );
+                                      setVal(field.id, next);
+                                    }}
+                                    className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2 py-1 text-xs text-slate-900 dark:text-white"
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </PreviewItem>
+                );
+              }
+              return (
+                <PreviewItem key={field.id} prefersReduced={prefersReduced}>
+                  <label className="block space-y-1">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      {field.label} {field.required && <span className="text-rose-500">*</span>}
+                    </span>
+                    <input
+                      type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+                      placeholder={field.placeholder || ''}
+                      value={String(val ?? '')}
+                      onChange={(e) => setVal(field.id, e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                    />
+                  </label>
+                </PreviewItem>
+              );
+            })}
+          </AnimatePresence>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
 export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
   templates,
   onRefresh,
   onNotice,
+  onUseTemplate,
 }) => {
   const prefersReduced = useReducedMotion();
   const [templateType, setTemplateType] = useState<CarsTemplateType>('release_cars');
@@ -120,6 +451,46 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverCanvas, setDragOverCanvas] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [lastSavedTemplate, setLastSavedTemplate] = useState<{
+    id: number;
+    template_type: CarsTemplateType;
+    name: string;
+    description: string;
+    schema_json: TemplateFieldDef[];
+  } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    id: number | null;
+    template_type: CarsTemplateType;
+    name: string;
+    description: string;
+    schema_json: TemplateFieldDef[];
+  } | null>(null);
+  const [previewMode, setPreviewMode] = useState<'form' | 'document'>('form');
+  const [previewValues, setPreviewValues] = useState<Record<string, unknown>>({});
+  const [liveMode, setLiveMode] = useState<PreviewMode>('form');
+  const [liveValues, setLiveValues] = useState<Record<string, unknown>>({});
+
+  useEffect(() => {
+    if (!previewTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewTarget(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewTarget]);
+
+  const openTemplatePreview = (target: {
+    id: number | null;
+    template_type: CarsTemplateType;
+    name: string;
+    description: string;
+    schema_json: TemplateFieldDef[];
+  }) => {
+    hapticTap();
+    setPreviewMode('form');
+    setPreviewValues({});
+    setPreviewTarget(target);
+  };
 
   const filteredTemplates = templates.filter((t) => t.template_type === templateType);
 
@@ -135,11 +506,14 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
       : [];
     setFields(cloned);
     setSelectedIdx(cloned.length > 0 ? 0 : null);
+    setLiveValues({});
   };
 
   const startNewTemplate = (type: CarsTemplateType) => {
     hapticTap();
     setEditingId(null);
+    setLastSavedTemplate(null);
+    setLiveValues({});
     setTemplateType(type);
     setName(
       type === 'release_cars'
@@ -244,6 +618,7 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
     }
     setSaving(true);
     try {
+      let savedId = editingId;
       if (editingId) {
         await apiRequest(`/cars/templates/${editingId}`, {
           method: 'PUT',
@@ -266,8 +641,20 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
             is_default: isDefault,
           }),
         });
-        if (res.item?.id) setEditingId(res.item.id);
+        if (res.item?.id) {
+          setEditingId(res.item.id);
+          savedId = res.item.id;
+        }
         onNotice('success', `Template baru "${name.trim()}" berhasil disimpan.`);
+      }
+      if (savedId) {
+        setLastSavedTemplate({
+          id: savedId,
+          template_type: templateType,
+          name: name.trim(),
+          description: description.trim(),
+          schema_json: fields.map((f) => ({ ...f })),
+        });
       }
       hapticSuccess();
       await onRefresh();
@@ -353,6 +740,22 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() =>
+                  openTemplatePreview({
+                    id: tpl.id,
+                    template_type: tpl.template_type,
+                    name: tpl.name,
+                    description: tpl.description || '',
+                    schema_json: Array.isArray(tpl.schema_json) ? tpl.schema_json : [],
+                  })
+                }
+                title={`Preview template ${tpl.name}`}
+                className="p-0.5 text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleDeleteTemplate(tpl)}
                 title="Hapus template"
                 className="p-0.5 text-rose-500 hover:text-rose-700 cursor-pointer"
@@ -431,7 +834,7 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -442,16 +845,76 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
               Jadikan template default untuk{' '}
               {templateType === 'release_cars' ? 'Release CARS' : 'Shorting Report'}
             </label>
-            <button
-              type="button"
-              onClick={() => void handleSaveTemplate()}
-              disabled={saving}
-              className="neu-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{saving ? 'Menyimpan...' : editingId ? 'Update Template' : 'Simpan Template'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  openTemplatePreview({
+                    id: editingId,
+                    template_type: templateType,
+                    name: name.trim() || 'Pratinjau Template',
+                    description: description.trim(),
+                    schema_json: fields,
+                  })
+                }
+                disabled={fields.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-xs font-bold disabled:opacity-40 cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Preview</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveTemplate()}
+                disabled={saving}
+                className="neu-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'Menyimpan...' : editingId ? 'Update Template' : 'Simpan Template'}</span>
+              </button>
+            </div>
           </div>
+
+          <AnimatePresence>
+            {lastSavedTemplate && (
+              <motion.div
+                initial={prefersReduced ? false : { opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="rounded-xl border border-emerald-400/60 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    Template <strong>{lastSavedTemplate.name}</strong> tersimpan ({lastSavedTemplate.schema_json.length} elemen).
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openTemplatePreview(lastSavedTemplate)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Preview Template
+                  </button>
+                  {onUseTemplate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap();
+                        onUseTemplate(lastSavedTemplate);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer"
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5" />
+                      Pakai Buat Laporan
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Drop Zone Canvas */}
           <div
@@ -721,6 +1184,254 @@ export const CarsTemplateBuilder: React.FC<CarsTemplateBuilderProps> = ({
           )}
         </div>
       </div>
+
+      {/* Live Preview Panel: real-time from unsaved editor state */}
+      <motion.section
+        aria-label="Pratinjau langsung template"
+        initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: prefersReduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
+        className="glass-card rounded-2xl p-4 sm:p-5 space-y-3.5"
+      >
+        <div className="flex flex-wrap items-start sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="relative flex w-8 h-8 rounded-xl items-center justify-center bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 shrink-0">
+              <Eye className="w-4 h-4" />
+              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900">
+                {!prefersReduced && (
+                  <motion.span
+                    className="absolute inset-0 rounded-full bg-emerald-400"
+                    animate={{ scale: [1, 2.3], opacity: [0.7, 0] }}
+                    transition={{ duration: 1.6, repeat: Infinity, ease: 'easeOut' }}
+                  />
+                )}
+              </span>
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                Pratinjau Langsung Template
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                  Real-time
+                </span>
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Perubahan label, tipe, opsi, kolom, dan urutan field langsung tampil di sini sebelum disimpan.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Mode pratinjau langsung"
+              className="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900/80 border border-slate-300/60 dark:border-slate-800"
+            >
+              {([
+                { id: 'form', label: 'Simulasi Form' },
+                { id: 'document', label: 'Tampilan Dokumen' },
+              ] as const).map((m) => {
+                const active = liveMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      hapticTap();
+                      setLiveMode(m.id);
+                    }}
+                    className={`relative px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      active
+                        ? 'text-white'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="cars-live-preview-mode"
+                        transition={
+                          prefersReduced
+                            ? { duration: 0 }
+                            : { type: 'spring', stiffness: 420, damping: 32 }
+                        }
+                        className="absolute inset-0 rounded-lg bg-teal-600 shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                openTemplatePreview({
+                  id: editingId,
+                  template_type: templateType,
+                  name: name.trim() || 'Pratinjau Template',
+                  description: description.trim(),
+                  schema_json: fields,
+                })
+              }
+              disabled={fields.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Perbesar</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="max-h-[560px] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3 sm:p-4 text-xs"
+          data-lenis-prevent
+        >
+          <TemplatePreviewBody
+            mode={liveMode}
+            schema={fields}
+            values={liveValues}
+            setValues={setLiveValues}
+            templateType={templateType}
+            templateName={name.trim() || 'Template Tanpa Nama'}
+            prefersReduced={prefersReduced}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <span>
+            {fields.length} elemen &middot;{' '}
+            {templateType === 'release_cars' ? 'Release CARS' : 'Shorting Report'}
+            {editingId ? ' · mode edit' : ' · draf belum disimpan'}
+          </span>
+          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Tersinkron otomatis dengan editor
+          </span>
+        </div>
+      </motion.section>
+
+      {/* Live Template Preview Modal */}
+      <AnimatePresence>
+        {previewTarget && (
+          <div
+            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Preview Template ${previewTarget.name}`}
+            onClick={() => setPreviewTarget(null)}
+          >
+            <motion.div
+              initial={prefersReduced ? false : { opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-3xl max-h-[92vh] flex flex-col rounded-2xl glass-modal shadow-2xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                      Preview {previewTarget.template_type === 'release_cars' ? 'Release CARS' : 'Shorting Report'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {previewTarget.schema_json.length} elemen
+                    </span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white mt-1">
+                    {previewTarget.name}
+                  </h3>
+                  {previewTarget.description && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{previewTarget.description}</p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-300/60 dark:border-slate-800">
+                    {([
+                      { id: 'form', label: 'Simulasi Form' },
+                      { id: 'document', label: 'Tampilan Dokumen' },
+                    ] as const).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPreviewMode(m.id)}
+                        className={`relative px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          previewMode === m.id
+                            ? 'bg-teal-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTarget(null)}
+                    aria-label="Tutup preview"
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs overscroll-contain" data-lenis-prevent>
+                <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 px-3.5 py-2 text-[11px] text-indigo-800 dark:text-indigo-200 font-medium">
+                  Mode pratinjau interaktif — Anda dapat menguji pengisian kolom di bawah sebelum memakai template untuk laporan resmi.
+                </div>
+                <TemplatePreviewBody
+                  mode={previewMode}
+                  schema={previewTarget.schema_json}
+                  values={previewValues}
+                  setValues={setPreviewValues}
+                  templateType={previewTarget.template_type}
+                  templateName={previewTarget.name}
+                  prefersReduced={prefersReduced}
+                />
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {previewTarget.id
+                    ? 'Template tersimpan & siap digunakan.'
+                    : 'Simpan template terlebih dahulu agar tersedia permanen di daftar.'}
+                </span>
+                <div className="flex items-center gap-2">
+                  {previewTarget.id && onUseTemplate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = previewTarget;
+                        setPreviewTarget(null);
+                        onUseTemplate({
+                          id: target.id!,
+                          template_type: target.template_type,
+                          name: target.name,
+                          schema_json: target.schema_json,
+                        });
+                      }}
+                      className="neu-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5" />
+                      Pakai Template Ini &rarr; Buat Laporan
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTarget(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    Tutup Preview
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

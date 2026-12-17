@@ -918,25 +918,25 @@ export const ReoccurrencePage: React.FC = () => {
                     </span>
                   </div>
                   <div className="grid grid-cols-4 gap-2 text-center">
-                    <div className="rounded-xl bg-slate-100/80 dark:bg-slate-900/70 p-2">
+                    <div className="rounded-xl bg-slate-100/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-2">
                       <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Part</p>
                       <p className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
                         {pl.reoccurrence_parts}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-slate-100/80 dark:bg-slate-900/70 p-2">
+                    <div className="rounded-xl bg-slate-100/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-2">
                       <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Kombinasi</p>
                       <p className="text-base font-extrabold text-teal-700 dark:text-teal-300 tabular-nums">
                         {pl.combinations}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-slate-100/80 dark:bg-slate-900/70 p-2">
+                    <div className="rounded-xl bg-slate-100/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-2">
                       <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Jenis NG</p>
                       <p className="text-base font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums">
                         {pl.unique_ng_types}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-slate-100/80 dark:bg-slate-900/70 p-2">
+                    <div className="rounded-xl bg-slate-100/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-2">
                       <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Spesifik</p>
                       <p className="text-base font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
                         {pl.unique_spesifik_parts}

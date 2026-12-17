@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  Eye,
   FileCheck2,
   FileSpreadsheet,
   FileText,
@@ -106,6 +107,9 @@ export const CarsPage: React.FC = () => {
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
   const [savingReport, setSavingReport] = useState(false);
 
+  // Preview saved report modal
+  const [previewReport, setPreviewReport] = useState<CarsReportRecord | null>(null);
+
   // Document Upload State (CARS Answer & Investigation Report)
   const [docCategory, setDocCategory] = useState<'cars_answer' | 'investigation_report'>('cars_answer');
   const [docPlant, setDocPlant] = useState<'KIIC' | 'GIIC' | 'CUSTOMER'>('KIIC');
@@ -143,10 +147,26 @@ export const CarsPage: React.FC = () => {
     void loadAll();
   }, [loadAll]);
 
-  const openCreateReport = (type: CarsTemplateType) => {
+  useEffect(() => {
+    if (!previewReport) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewReport(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewReport]);
+
+  const openCreateReport = (
+    type: CarsTemplateType,
+    overrideTpl?: { id: number; name?: string; schema_json: TemplateFieldDef[] }
+  ) => {
     hapticTap();
     const matching = templates.filter((t) => t.template_type === type);
-    const chosen = matching.find((t) => t.is_default) || matching[0] || null;
+    const chosen =
+      overrideTpl ||
+      matching.find((t) => t.is_default) ||
+      matching[0] ||
+      null;
     setEditingReportId(null);
     setFormType(type);
     setSelectedTemplateId(chosen ? chosen.id : null);
@@ -739,6 +759,14 @@ export const CarsPage: React.FC = () => {
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
+                            onClick={() => setPreviewReport(rep)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="Preview isi laporan"
+                          >
+                            <Eye className="w-3 h-3" /> Preview
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEditReport(rep)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 text-teal-700 dark:text-teal-300 font-bold hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer"
                           >
@@ -1015,7 +1043,182 @@ export const CarsPage: React.FC = () => {
           templates={templates}
           onRefresh={loadAll}
           onNotice={(type, text) => setNotice({ type, text })}
+          onUseTemplate={(tpl) => {
+            setActiveTab(tpl.template_type);
+            openCreateReport(tpl.template_type, {
+              id: tpl.id,
+              name: tpl.name,
+              schema_json: tpl.schema_json,
+            });
+          }}
         />
+      )}
+
+      {/* Saved Report Preview Modal */}
+      {previewReport && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview laporan ${previewReport.report_number}`}
+          onClick={() => setPreviewReport(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[92vh] flex flex-col rounded-2xl glass-modal shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-extrabold text-teal-700 dark:text-teal-300">
+                    {previewReport.report_number}
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+                    {previewReport.plant}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${STATUS_BADGE[previewReport.status]}`}
+                  >
+                    {previewReport.status.replace('_', ' ')}
+                  </span>
+                </div>
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
+                  {previewReport.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewReport(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tutup preview laporan"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs overscroll-contain" data-lenis-prevent>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">Template</span>
+                  <strong className="text-slate-900 dark:text-white">
+                    {previewReport.template_name_snapshot || 'Standar'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">Part Number</span>
+                  <strong className="font-mono text-slate-900 dark:text-white">
+                    {previewReport.part_number || '-'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">Part Name</span>
+                  <strong className="text-slate-900 dark:text-white">
+                    {previewReport.part_name || '-'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">Dibuat Oleh</span>
+                  <strong className="text-slate-900 dark:text-white">
+                    {previewReport.created_by_name}
+                  </strong>
+                </div>
+              </div>
+
+              {(Array.isArray(previewReport.template_schema_snapshot)
+                ? previewReport.template_schema_snapshot
+                : []
+              ).map((field) => {
+                if (field.type === 'section') {
+                  return (
+                    <div
+                      key={field.id}
+                      className="pt-2 pb-1 border-b-2 border-teal-600/35 text-xs font-extrabold uppercase text-teal-700 dark:text-teal-300"
+                    >
+                      {field.label}
+                    </div>
+                  );
+                }
+                const val = previewReport.values_json?.[field.id];
+                if (field.type === 'table') {
+                  const cols = field.columns?.length ? field.columns : ['Item', 'Nilai'];
+                  const rows = Array.isArray(val) ? (val as Array<Record<string, string>>) : [];
+                  return (
+                    <div key={field.id} className="space-y-1">
+                      <p className="font-bold text-slate-700 dark:text-slate-200">{field.label}</p>
+                      <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                        <table className="w-full text-left border-collapse text-[11px]">
+                          <thead>
+                            <tr className="bg-slate-100 dark:bg-slate-900">
+                              {cols.map((c) => (
+                                <th key={c} className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800">
+                                  {c}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.length === 0 ? (
+                              <tr>
+                                <td colSpan={cols.length} className="px-2.5 py-2 text-slate-400">
+                                  Tidak ada baris data.
+                                </td>
+                              </tr>
+                            ) : (
+                              rows.map((r, idx) => (
+                                <tr key={idx} className="border-b border-slate-100 dark:border-slate-800">
+                                  {cols.map((c) => (
+                                    <td key={c} className="px-2.5 py-1.5">
+                                      {r[c] || '-'}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                }
+                const display = Array.isArray(val)
+                  ? val.join(', ')
+                  : val !== undefined && val !== null && String(val).trim()
+                    ? String(val)
+                    : '-';
+                return (
+                  <div
+                    key={field.id}
+                    className="grid grid-cols-12 border-b border-slate-200/70 dark:border-slate-800 py-1.5"
+                  >
+                    <span className="col-span-4 font-bold text-slate-600 dark:text-slate-400">
+                      {field.label}
+                    </span>
+                    <span className="col-span-8 text-slate-900 dark:text-white whitespace-pre-wrap">
+                      {display}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void exportReportPdf(previewReport)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-bold text-white cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" /> Unduh PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewReport(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Dynamic Report Create/Edit Modal */}

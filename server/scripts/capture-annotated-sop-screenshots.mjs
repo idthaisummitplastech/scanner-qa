@@ -19,6 +19,11 @@ const BASE_URL = process.env.SOP_BASE_URL || 'http://127.0.0.1:3012';
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const VIEWPORT = { width: 1440, height: 920 };
 const SCALE = 1.5; // crisp 2160px retina PNG, lightweight for A4 PDF
+const SOP_ONLY = String(process.env.SOP_ONLY || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+const isSelectedShot = (filename) => SOP_ONLY.length === 0 || SOP_ONLY.some((token) => filename.startsWith(token));
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -43,6 +48,7 @@ async function getSuperAdminId() {
  * each numbered step without any overlap or truncated labels.
  */
 async function annotateAndCapture(page, compositorPage, filename, callouts, customWidth = VIEWPORT.width) {
+    if (!isSelectedShot(filename)) return;
     await page.waitForTimeout(450);
 
     const results = await page.evaluate((specs) => {
@@ -209,7 +215,9 @@ async function annotateAndCapture(page, compositorPage, filename, callouts, cust
             const height = Math.max(18, bottom - top);
 
             const color = spec.color || '#dc2626';
-            const fillColor = color === '#d97706' ? 'rgba(245, 158, 11, 0.08)' : 'rgba(239, 68, 68, 0.08)';
+            const fillColor = spec.fill === 'none'
+                ? 'none'
+                : color === '#d97706' ? 'rgba(245, 158, 11, 0.08)' : 'rgba(239, 68, 68, 0.08)';
             const radius = spec.shape === 'oval'
                 ? Math.min(999, Math.min(width, height) / 2)
                 : Math.min(16, Math.min(width, height) / 4);
@@ -250,6 +258,11 @@ async function annotateAndCapture(page, compositorPage, filename, callouts, cust
                 { x: left + width / 2 - badgeSize / 2, y: top - 16 },
                 { x: right + 6, y: top + height / 2 - badgeSize / 2 },
             ];
+            if (spec.preferCorner === 'bottom-left') {
+                cornerCandidates.unshift({ x: left - 12, y: bottom - badgeSize + 12 });
+            } else if (spec.preferCorner === 'bottom-right') {
+                cornerCandidates.unshift({ x: right - badgeSize + 12, y: bottom - badgeSize + 12 });
+            }
             let bx = cornerCandidates[0].x;
             let by = cornerCandidates[0].y;
             for (const cand of cornerCandidates) {
@@ -814,12 +827,19 @@ async function run() {
                 num: 3,
                 unionSelectors: [{ selector: 'main .reocc-kpi-card' }],
                 label: 'Kartu KPI Manajemen (jumlah Part, Kombinasi Part+NG+Spesifik, Jenis NG & Spesifik)',
+                fill: 'none',
             },
             {
                 num: 4,
                 selector: 'header button[aria-label*="Notifikasi"]',
                 label: 'Lonceng Alert Re-Occurrence (>= 2x/hari) & Approval Edit untuk Non-Operator',
                 color: '#d97706',
+            },
+            {
+                num: 5,
+                unionSelectors: [{ selector: 'main button.glass-card' }],
+                label: 'Tile ringkasan per Plant (KIIC / GIIC / Customer) tampil sebagai kartu putih ber-border jelas di Mode Terang',
+                fill: 'none',
             },
         ]);
 
@@ -844,7 +864,7 @@ async function run() {
         await page.goto(`${BASE_URL}/trouble-registration`, { waitUntil: 'networkidle' });
         await page.waitForTimeout(650);
         let kelolaBtn = page.locator('main button:visible', { hasText: 'Kelola' }).first();
-        if (!(await kelolaBtn.isVisible().catch(() => false))) {
+        if (!(await kelolaBtn.isVisible().catch(() => false)) && isSelectedShot('20-trouble-4m-action-plan.png')) {
             // If no trouble record exists yet, register first active batch so modal can be demonstrated
             const firstBatchRes = await pool.query("SELECT id FROM inspection_batches WHERE status = 'active' ORDER BY id DESC LIMIT 1");
             if (firstBatchRes.rows[0]?.id) {
@@ -888,12 +908,19 @@ async function run() {
         }
 
         // 21. Modul CARS, Shorting Reports & Drag-and-Drop Template Builder (/cars)
+        if (isSelectedShot('21-cars-template-builder.png')) {
+            await page.setViewportSize({ width: VIEWPORT.width, height: 1250 });
+        }
         await page.goto(`${BASE_URL}/cars`, { waitUntil: 'networkidle' });
         await page.waitForTimeout(650);
         const builderTab = page.locator('main button', { hasText: 'Template Builder' }).first();
         if (await builderTab.isVisible().catch(() => false)) {
             await builderTab.click();
             await page.waitForTimeout(500);
+        }
+        if (isSelectedShot('21-cars-template-builder.png')) {
+            await page.evaluate(() => window.scrollTo(0, 170));
+            await page.waitForTimeout(350);
         }
         await annotateAndCapture(page, compositorPage, '21-cars-template-builder.png', [
             {
@@ -904,11 +931,13 @@ async function run() {
                     { selector: 'main button', textIncludes: 'CARS Answer' },
                     { selector: 'main button', textIncludes: 'Template Builder' },
                 ],
-                label: '4 tab utama: Release CARS, Shorting Reports, Upload CARS Answer/Investigation & Builder',
+                label: '4 tab utama: Release CARS, Shorting Reports, CARS Answer & Investigation, Template Builder',
             },
-            { num: 2, selector: 'main h3', textIncludes: 'Palet Elemen Form', closest: 'div.glass-card', label: 'Tarik (drag) atau klik elemen dari Palet untuk menambahkan field ke template', color: '#d97706' },
-            { num: 3, selector: 'main button', textIncludes: 'Simpan Template', label: 'Simpan template kustom untuk dipakai saat membuat Release CARS atau Shorting Report' },
-            { num: 4, selector: 'main h3', textIncludes: 'Properti Elemen Terpilih', closest: 'div.glass-card', label: 'Ubah label, opsi pilihan, kolom tabel, dan status wajib isi untuk elemen terpilih' },
+            { num: 2, selector: 'main h3', textIncludes: 'Palet Elemen Form', closest: 'div.glass-card', label: 'Palet Elemen Form: tarik (drag) atau klik elemen untuk menambah field ke kanvas', color: '#d97706', fill: 'none' },
+            { num: 3, selector: 'main h3', textIncludes: 'Properti Elemen Terpilih', closest: 'div.glass-card', label: 'Properti Elemen Terpilih: ubah tipe, label, placeholder, opsi, kolom tabel & status wajib isi', fill: 'none' },
+            { num: 4, selector: '[aria-label="Pratinjau langsung template"]', label: 'Pratinjau Langsung Template (Real-Time): tab Simulasi Form & Tampilan Dokumen langsung mengikuti perubahan', color: '#d97706', fill: 'none' },
+            { num: 5, selector: 'main button', textIncludes: 'Simpan Template', label: 'Simpan Template / Update Template untuk menyimpan draf & mengatur template default', preferCorner: 'bottom-left' },
+            { num: 6, selector: 'main button', textIncludes: 'Preview', label: 'Tombol Preview (atau Perbesar di panel pratinjau) membuka modal Preview Template interaktif', preferCorner: 'bottom-left' },
         ]);
 
         await authCtx.close();
