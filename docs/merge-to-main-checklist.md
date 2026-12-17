@@ -3,11 +3,11 @@
 Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari branch `development` ke branch `main` (production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`).
 
 > **Panduan SQL Lengkap Production (Anti-Error):**  
-> Untuk query SQL lengkap Pre-Flight Audit, normalisasi `001`–`002`, migrasi `003`–`017`, `GRANT`, verifikasi 8 langkah, dan rollback database, lihat **[`docs/prod-sql-migration-guide.md`](./prod-sql-migration-guide.md)**.
+> Untuk query SQL lengkap Pre-Flight Audit, normalisasi `001`–`002`, migrasi `003`–`018`, `GRANT`, verifikasi 9 langkah, dan rollback database, lihat **[`docs/prod-sql-migration-guide.md`](./prod-sql-migration-guide.md)**.
 
 > **PERINGATAN KRUSIAL:**  
-> Workflow produksi ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) hanya melakukan build, sync `node_modules`, dan restart PM2—**TIDAK menjalankan migrasi database `003`–`017` secara otomatis**.  
-> Aplikasi hasil merge `development` **wajib** memakai database yang sudah dimigrasi hingga `017_app_server_config`. Jangan membiarkan build baru berjalan terhadap skema database produksi lama.
+> Workflow produksi ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) hanya melakukan build, sync `node_modules`, dan restart PM2—**TIDAK menjalankan migrasi database `003`–`018` secara otomatis**.  
+> Aplikasi hasil merge `development` **wajib** memakai database yang sudah dimigrasi hingga `018_reoccurrence_temp_action_4m_cars`. Jangan membiarkan build baru berjalan terhadap skema database produksi lama.
 
 ---
 
@@ -20,7 +20,10 @@ Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari 
    - Data Master (`/master/kiic`, `/master/giic`) termasuk penautan Part ↔ Subpart ↔ Jenis NG ↔ Area Kerja lewat pencarian & scan QR/Barcode
    - Cetak Barcode & QR Code A4 (`/barcodes/kiic`, `/barcodes/giic`) — cetak langsung & unduh PDF A4
    - Input Inspeksi (`/inspections/new`): scan barcode Area Kerja hands-free, **QGate wajib dipilih**, Subpart per Part, upload foto (<=1 MB, maks. 3 foto), mode **SME Check**, auto-tanggal/shift WIB, dan mode Operator **Customer**
-   - Riwayat & Approval Edit (`/inspections`) + notifikasi Supervisor + export Excel/CSV/PDF
+   - Riwayat & Approval Edit (`/inspections`) + tombol **Temporary Action** mandiri (Non-Operator) + notifikasi lonceng (**Re-Occurrence >= 2x** & Approval Edit) + export Excel/CSV/PDF
+   - **Re-Occurrence Problem** (`/reoccurrence`): KPI per Plant (KIIC/GIIC/Customer), Exploded Doughnut Chart, Animated Bar Chart, Last Occurred Date, Master Quality Report & export Excel/CSV/PDF
+   - **Trouble Registration** (`/trouble-registration`): modal Kelola terpadu dengan 4M Analysis, Kind of Problem, Containment (+24H), CARS Return (+3D), Countermeasure Adoption (+3D), Lesson & Learned, Yokotenkai, Document Review, Effectiveness 3 Bulan, dan Status
+   - **CARS & Shorting Reports** (`/cars`): Drag & Drop Template Builder, formulir dinamis Release CARS & Shorting Reports + cetak PDF, dan unggah dokumen CARS Answer / Investigation Report (PDF/Excel/Word)
    - Import Excel Riwayat (`/imports/kiic`, `/imports/giic`), Dashboard Inspeksi (`/inspection-dashboard`), Audit Log (`/audit`) dengan filter KIIC/GIIC/Customer
 2. **Audit diff & kebersihan branch `development`:**
    ```powershell
@@ -81,7 +84,7 @@ Lakukan langkah ini di **server Windows** sebelum push/merge ke `main`:
 
 ---
 
-## Fase 3 — Migrasi Database Production (`003` s.d. `017`) Sebelum Start Build Baru
+## Fase 3 — Migrasi Database Production (`003` s.d. `018`) Sebelum Start Build Baru
 
 Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** saat `system-qgate` masih dalam kondisi `stop`.  
 *(Bisa dijalankan dari checkout source `development` yang sudah punya dependency `tsx`, misalnya `D:\itsp-scanner-qa-dev\server` atau checkout temp di server, dengan target `MIGRATION_DATABASE_URL` ke DB **produksi `system_qgate`**.)*
@@ -106,7 +109,7 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
    - Jika `003` menampilkan akun pada `"unknown"`, selesaikan dulu mapping `role` akun legacy tersebut sebelum `apply`.
    - Jika `004` melaporkan `"ready": false` beserta daftar `conflicts`, rapikan dulu duplikat kapitalisasi identifier di tabel `users` sebelum `apply`.
 
-3. **Apply seluruh migrasi `003`–`017` secara berurutan:**
+3. **Apply seluruh migrasi `003`–`018` secara berurutan:**
    ```powershell
    $migrations = @(
      "scripts/migrations/run.ts",
@@ -123,7 +126,8 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
      "scripts/migrations/run-defect-trouble-roles.ts",
      "scripts/migrations/run-live-presence-api-studio.ts",
      "scripts/migrations/run-operator-migrasi-inspection.ts",
-     "scripts/migrations/run-app-server-config.ts"
+     "scripts/migrations/run-app-server-config.ts",
+     "scripts/migrations/run-phase3-quality.ts"
    )
 
    foreach ($mig in $migrations) {
@@ -150,7 +154,7 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
 5. **Verifikasi read-only hasil migrasi di `system_qgate`:**
    ```sql
    SELECT id, applied_at FROM qgate_schema_migrations ORDER BY id;
-   -- Harus berisi 15 baris: 003_access_foundation s.d. 017_app_server_config
+   -- Harus berisi 16 baris: 003_access_foundation s.d. 018_reoccurrence_temp_action_4m_cars
 
    SELECT key, parent_key, route, is_available FROM menu_registry ORDER BY sort_order, key;
    -- Semua menu termasuk subnav KIIC/GIIC (videos, scan_logs, workstations, master, import.excel, barcodes) harus is_available = true

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -60,6 +61,152 @@ interface TroubleRow {
     total_ng: number;
     total_instant_repair: number;
     photo_count: number;
+    occurance_place?: string;
+    occurance_process?: string;
+    production_date?: string;
+    production_shift?: string;
+    prod_operator_name?: string;
+    prod_operator_position?: string;
+    finding_inspector_name?: string;
+    finding_inspector_soy?: string;
+    outflow_inspector_name?: string;
+    outflow_inspector_soy?: string;
+    repeated_claim_count?: number;
+    repeated_problem_count?: number;
+    kind_of_problem?: string[];
+    kind_of_problem_etc?: string;
+    four_m_factors?: string[];
+    four_m_etc?: string;
+    containment_target_at?: string;
+    containment_target_date?: string;
+    containment_actual_date?: string | null;
+    cars_return_target_date?: string;
+    cars_return_actual_date?: string | null;
+    cm_adoption_target_date?: string;
+    cm_adoption_actual_date?: string | null;
+    lesson_learned_target_date?: string | null;
+    lesson_learned_actual_date?: string | null;
+    yokotenkai_notes?: string;
+    doc_updates?: string[];
+    doc_updates_other?: string;
+    effectiveness_checks?: string[];
+    effectiveness_notes?: string;
+}
+
+interface TroubleEditFormState {
+    id: number;
+    receipt_code: string;
+    part_summary: string;
+    status: TroubleStatus;
+    severity: TroubleSeverity;
+    title: string;
+    root_cause: string;
+    countermeasure: string;
+    pic_name: string;
+    due_date: string;
+    occurance_place: string;
+    occurance_process: string;
+    production_date: string;
+    production_shift: string;
+    prod_operator_name: string;
+    prod_operator_position: string;
+    finding_inspector_name: string;
+    finding_inspector_soy: string;
+    outflow_inspector_name: string;
+    outflow_inspector_soy: string;
+    repeated_claim_count: number;
+    repeated_problem_count: number;
+    kind_of_problem: string[];
+    kind_of_problem_etc: string;
+    four_m_factors: string[];
+    four_m_etc: string;
+    containment_target_date: string;
+    containment_actual_date: string;
+    cars_return_target_date: string;
+    cars_return_actual_date: string;
+    cm_adoption_target_date: string;
+    cm_adoption_actual_date: string;
+    lesson_learned_target_date: string;
+    lesson_learned_actual_date: string;
+    yokotenkai_notes: string;
+    doc_updates: string[];
+    doc_updates_other: string;
+    effectiveness_checks: string[];
+    effectiveness_notes: string;
+}
+
+const KIND_OF_PROBLEM_OPTIONS = [
+    { key: 'appr', label: 'Appr. (Appearance)' },
+    { key: 'dim', label: 'Dim. (Dimension)' },
+    { key: 'etc', label: 'Etc. (Lainnya)' },
+] as const;
+
+const FOUR_M_OPTIONS = [
+    { key: 'man', label: 'Man' },
+    { key: 'machine', label: 'Machine' },
+    { key: 'material', label: 'Material' },
+    { key: 'method', label: 'Method' },
+    { key: 'etc', label: 'Etc. (Lainnya)' },
+] as const;
+
+const DOC_UPDATE_OPTIONS = [
+    { key: 'fmea', label: 'FMEA' },
+    { key: 'control_plan', label: 'Control Plan' },
+    { key: 'insp_std', label: 'Insp. Std' },
+    { key: 'wi_qpoint', label: 'WI / Q-Point' },
+    { key: 'other', label: 'Other' },
+] as const;
+
+const EFFECTIVENESS_OPTIONS = [
+    { key: 'effective', label: 'Effective (Tidak Terulang)' },
+    { key: 'monitoring', label: 'Perlu Monitoring Lanjut' },
+    { key: 'not_effective', label: 'Not Effective (Re-Action)' },
+] as const;
+
+function buildEditStateFromRow(r: TroubleRow): TroubleEditFormState {
+    return {
+        id: r.id,
+        receipt_code: r.receipt_code,
+        part_summary: r.part_summary,
+        status: r.status,
+        severity: r.severity,
+        title: r.title || '',
+        root_cause: r.root_cause || '',
+        countermeasure: r.countermeasure || '',
+        pic_name: r.pic_name || '',
+        due_date: r.due_date || '',
+        occurance_place:
+            r.occurance_place ||
+            [r.qgate_name, r.working_area_name].filter(Boolean).join(' · '),
+        occurance_process: r.occurance_process || '',
+        production_date: r.production_date || r.working_date || '',
+        production_shift: r.production_shift || r.shift_name || '',
+        prod_operator_name: r.prod_operator_name || '',
+        prod_operator_position: r.prod_operator_position || '',
+        finding_inspector_name: r.finding_inspector_name || '',
+        finding_inspector_soy: r.finding_inspector_soy || '',
+        outflow_inspector_name: r.outflow_inspector_name || '',
+        outflow_inspector_soy: r.outflow_inspector_soy || '',
+        repeated_claim_count: Number(r.repeated_claim_count || 0),
+        repeated_problem_count: Number(r.repeated_problem_count || 0),
+        kind_of_problem: Array.isArray(r.kind_of_problem) ? r.kind_of_problem : [],
+        kind_of_problem_etc: r.kind_of_problem_etc || '',
+        four_m_factors: Array.isArray(r.four_m_factors) ? r.four_m_factors : [],
+        four_m_etc: r.four_m_etc || '',
+        containment_target_date: r.containment_target_date || '',
+        containment_actual_date: r.containment_actual_date || '',
+        cars_return_target_date: r.cars_return_target_date || '',
+        cars_return_actual_date: r.cars_return_actual_date || '',
+        cm_adoption_target_date: r.cm_adoption_target_date || '',
+        cm_adoption_actual_date: r.cm_adoption_actual_date || '',
+        lesson_learned_target_date: r.lesson_learned_target_date || '',
+        lesson_learned_actual_date: r.lesson_learned_actual_date || '',
+        yokotenkai_notes: r.yokotenkai_notes || '',
+        doc_updates: Array.isArray(r.doc_updates) ? r.doc_updates : [],
+        doc_updates_other: r.doc_updates_other || '',
+        effectiveness_checks: Array.isArray(r.effectiveness_checks) ? r.effectiveness_checks : [],
+        effectiveness_notes: r.effectiveness_notes || '',
+    };
 }
 
 interface TroubleSummary {
@@ -111,6 +258,7 @@ const SEVERITY_META: Record<TroubleSeverity, { label: string; cls: string }> = {
 
 export const TroubleRegistrationPage: React.FC = () => {
     const navigate = useNavigate();
+    const prefersReduced = useReducedMotion();
 
     const [items, setItems] = useState<TroubleRow[]>([]);
     const [summary, setSummary] = useState<TroubleSummary>({
@@ -139,19 +287,13 @@ export const TroubleRegistrationPage: React.FC = () => {
     const [deleteConfirmIds, setDeleteConfirmIds] = useState<number[] | null>(null);
     const [deleting, setDeleting] = useState(false);
 
-    // Edit Modal
-    const [editModal, setEditModal] = useState<{
-        id: number;
-        receipt_code: string;
-        part_summary: string;
-        status: TroubleStatus;
-        severity: TroubleSeverity;
-        title: string;
-        root_cause: string;
-        countermeasure: string;
-        pic_name: string;
-        due_date: string;
-    } | null>(null);
+    // Edit Modal (Unified Kelola: Detail Kejadian + 4M + Action Plan + Status)
+    const [editModal, setEditModal] = useState<TroubleEditFormState | null>(null);
+    const [activeSectionTab, setActiveSectionTab] = useState<'incident' | 'fourm' | 'action'>('incident');
+    const modalScrollRef = useRef<HTMLDivElement>(null);
+    const secIncidentRef = useRef<HTMLDivElement>(null);
+    const secFourMRef = useRef<HTMLDivElement>(null);
+    const secActionRef = useRef<HTMLDivElement>(null);
     const [saving, setSaving] = useState(false);
     const [exportBusy, setExportBusy] = useState<'xlsx' | 'csv' | 'pdf' | null>(null);
     const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -223,6 +365,31 @@ export const TroubleRegistrationPage: React.FC = () => {
         setSelectedIds(allSelected ? [] : allIds);
     };
 
+    const toggleChecklistValue = (
+        field: 'kind_of_problem' | 'four_m_factors' | 'doc_updates' | 'effectiveness_checks',
+        value: string
+    ) => {
+        setEditModal((prev) => {
+            if (!prev) return prev;
+            const current = prev[field];
+            const next = current.includes(value)
+                ? current.filter((v) => v !== value)
+                : [...current, value];
+            return { ...prev, [field]: next };
+        });
+    };
+
+    const scrollModalToSection = (sec: 'incident' | 'fourm' | 'action') => {
+        setActiveSectionTab(sec);
+        const target =
+            sec === 'incident'
+                ? secIncidentRef.current
+                : sec === 'fourm'
+                  ? secFourMRef.current
+                  : secActionRef.current;
+        target?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' });
+    };
+
     const handleSaveEdit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!editModal || saving) return;
@@ -239,6 +406,28 @@ export const TroubleRegistrationPage: React.FC = () => {
                     countermeasure: editModal.countermeasure,
                     pic_name: editModal.pic_name,
                     due_date: editModal.due_date || null,
+                    prod_operator_name: editModal.prod_operator_name,
+                    prod_operator_position: editModal.prod_operator_position,
+                    finding_inspector_name: editModal.finding_inspector_name,
+                    finding_inspector_soy: editModal.finding_inspector_soy,
+                    outflow_inspector_name: editModal.outflow_inspector_name,
+                    outflow_inspector_soy: editModal.outflow_inspector_soy,
+                    repeated_claim_count: editModal.repeated_claim_count,
+                    repeated_problem_count: editModal.repeated_problem_count,
+                    kind_of_problem: editModal.kind_of_problem,
+                    kind_of_problem_etc: editModal.kind_of_problem_etc,
+                    four_m_factors: editModal.four_m_factors,
+                    four_m_etc: editModal.four_m_etc,
+                    containment_actual_date: editModal.containment_actual_date || null,
+                    cars_return_actual_date: editModal.cars_return_actual_date || null,
+                    cm_adoption_actual_date: editModal.cm_adoption_actual_date || null,
+                    lesson_learned_target_date: editModal.lesson_learned_target_date || null,
+                    lesson_learned_actual_date: editModal.lesson_learned_actual_date || null,
+                    yokotenkai_notes: editModal.yokotenkai_notes,
+                    doc_updates: editModal.doc_updates,
+                    doc_updates_other: editModal.doc_updates_other,
+                    effectiveness_checks: editModal.effectiveness_checks,
+                    effectiveness_notes: editModal.effectiveness_notes,
                 }),
             });
             setBanner({
@@ -722,23 +911,13 @@ export const TroubleRegistrationPage: React.FC = () => {
                                     <div className="flex gap-2 pt-1">
                                         <button
                                             type="button"
-                                            onClick={() =>
-                                                setEditModal({
-                                                    id: r.id,
-                                                    receipt_code: r.receipt_code,
-                                                    part_summary: r.part_summary,
-                                                    status: r.status,
-                                                    severity: r.severity,
-                                                    title: r.title || '',
-                                                    root_cause: r.root_cause || '',
-                                                    countermeasure: r.countermeasure || '',
-                                                    pic_name: r.pic_name || '',
-                                                    due_date: r.due_date || '',
-                                                })
-                                            }
+                                            onClick={() => {
+                                                setActiveSectionTab('incident');
+                                                setEditModal(buildEditStateFromRow(r));
+                                            }}
                                             className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-teal-600 hover:bg-teal-500 py-1.5 text-xs font-semibold text-white"
                                         >
-                                            <Edit3 className="w-3.5 h-3.5" /> Update Tindak Lanjut
+                                            <Edit3 className="w-3.5 h-3.5" /> Kelola (4M &amp; Action)
                                         </button>
                                         <button
                                             type="button"
@@ -880,21 +1059,11 @@ export const TroubleRegistrationPage: React.FC = () => {
                                                 <div className="inline-flex items-center gap-1.5">
                                                     <button
                                                         type="button"
-                                                        onClick={() =>
-                                                            setEditModal({
-                                                                id: r.id,
-                                                                receipt_code: r.receipt_code,
-                                                                part_summary: r.part_summary,
-                                                                status: r.status,
-                                                                severity: r.severity,
-                                                                title: r.title || '',
-                                                                root_cause: r.root_cause || '',
-                                                                countermeasure: r.countermeasure || '',
-                                                                pic_name: r.pic_name || '',
-                                                                due_date: r.due_date || '',
-                                                            })
-                                                        }
-                                                        className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 px-2.5 py-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                                                        onClick={() => {
+                                                            setActiveSectionTab('incident');
+                                                            setEditModal(buildEditStateFromRow(r));
+                                                        }}
+                                                        className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 px-2.5 py-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer"
                                                     >
                                                         <Edit3 className="w-3 h-3" /> Kelola
                                                     </button>
@@ -942,134 +1111,710 @@ export const TroubleRegistrationPage: React.FC = () => {
                 </div>
             </div>
 
-            {/* Edit Modal */}
+            {/* Unified Kelola Modal: Detail Kejadian + Evaluasi + Kind of Problem + 4M + Action Plan + Status */}
             {editModal && (
-                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
                     <div
                         ref={editRef}
                         role="dialog"
                         aria-modal="true"
                         tabIndex={-1}
-                        className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-2xl overflow-hidden focus:outline-none"
+                        className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-2xl overflow-hidden focus:outline-none"
                     >
-                        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                            <div>
-                                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                                    Tindak Lanjut Trouble · TRB-{String(editModal.id).padStart(4, '0')}
-                                </h2>
-                                <p className="text-xs text-slate-500">
-                                    {editModal.receipt_code} · {editModal.part_summary}
-                                </p>
+                        {/* Modal Header + Quick-Jump Segmented Pills */}
+                        <div className="px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
+                            <div className="flex items-start justify-between gap-3">
+                                <div>
+                                    <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                                        Kelola Trouble Registration &middot; TRB-{String(editModal.id).padStart(4, '0')}
+                                    </h2>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        {editModal.receipt_code} &middot; {editModal.part_summary}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setEditModal(null)}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                    aria-label="Tutup modal"
+                                >
+                                    <X className="w-5 h-5" />
+                                </button>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => setEditModal(null)}
-                                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            >
-                                <X className="w-5 h-5" />
-                            </button>
+
+                            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                                {([
+                                    { id: 'incident', label: '1. Kejadian & Evaluasi' },
+                                    { id: 'fourm', label: '2. Problem & 4M Analysis' },
+                                    { id: 'action', label: '3. Action Plan & Status' },
+                                ] as const).map((tab) => (
+                                    <button
+                                        key={tab.id}
+                                        type="button"
+                                        onClick={() => scrollModalToSection(tab.id)}
+                                        className={`relative py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                            activeSectionTab === tab.id
+                                                ? 'text-white'
+                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        {activeSectionTab === tab.id && (
+                                            <motion.span
+                                                layoutId="trouble-modal-tab"
+                                                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                                                className="absolute inset-0 rounded-lg bg-teal-600 shadow-sm"
+                                            />
+                                        )}
+                                        <span className="relative z-10">{tab.label}</span>
+                                    </button>
+                                ))}
+                            </div>
                         </div>
-                        <form onSubmit={(e) => void handleSaveEdit(e)} className="p-5 space-y-4 text-xs">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <label className="space-y-1">
-                                    <span className="font-semibold text-slate-700 dark:text-slate-200">Status Kasus</span>
-                                    <select
-                                        value={editModal.status}
-                                        onChange={(e) =>
-                                            setEditModal({ ...editModal, status: e.target.value as TroubleStatus })
-                                        }
-                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                                    >
-                                        <option value="open">Open</option>
-                                        <option value="investigating">Investigasi</option>
-                                        <option value="countermeasure">Countermeasure</option>
-                                        <option value="closed">Closed (Selesai)</option>
-                                    </select>
-                                </label>
-                                <label className="space-y-1">
-                                    <span className="font-semibold text-slate-700 dark:text-slate-200">Tingkat Keparahan</span>
-                                    <select
-                                        value={editModal.severity}
-                                        onChange={(e) =>
-                                            setEditModal({ ...editModal, severity: e.target.value as TroubleSeverity })
-                                        }
-                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                                    >
-                                        <option value="low">Low</option>
-                                        <option value="medium">Medium</option>
-                                        <option value="high">High</option>
-                                        <option value="critical">Critical</option>
-                                    </select>
-                                </label>
+
+                        <form
+                            onSubmit={(e) => void handleSaveEdit(e)}
+                            className="flex-1 flex flex-col min-h-0 text-xs"
+                        >
+                            <div
+                                ref={modalScrollRef}
+                                className="flex-1 overflow-y-auto p-5 space-y-6 overscroll-contain"
+                                data-lenis-prevent
+                            >
+                                {/* SECTION 1: Auto-filled Occurrence Info + Production & Inspector Evaluation */}
+                                <section ref={secIncidentRef} className="space-y-3.5">
+                                    <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                                            1. Data Kejadian (Otomatis dari Inspeksi) &amp; Evaluasi Personel
+                                        </h3>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 p-3">
+                                        <div>
+                                            <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                                                Occurance Place (Auto)
+                                            </span>
+                                            <span className="font-semibold text-slate-900 dark:text-white">
+                                                {editModal.occurance_place || '-'}
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                                                Occurance Process (Auto)
+                                            </span>
+                                            <span className="font-semibold text-slate-900 dark:text-white">
+                                                {editModal.occurance_process || '-'}
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                                                Production Date (Auto)
+                                            </span>
+                                            <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                                                {editModal.production_date || '-'}
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                                                Production Shift (Auto)
+                                            </span>
+                                            <span className="font-semibold text-slate-900 dark:text-white">
+                                                {editModal.production_shift || '-'}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <label className="block space-y-1">
+                                        <span className="font-semibold text-slate-700 dark:text-slate-200">Judul Masalah</span>
+                                        <input
+                                            type="text"
+                                            maxLength={200}
+                                            value={editModal.title}
+                                            onChange={(e) => setEditModal({ ...editModal, title: e.target.value })}
+                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                        />
+                                    </label>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <p className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">
+                                                Production Operator
+                                            </p>
+                                            <input
+                                                type="text"
+                                                placeholder="Operator Name / ID"
+                                                value={editModal.prod_operator_name}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, prod_operator_name: e.target.value })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-slate-900 dark:text-white"
+                                            />
+                                            <input
+                                                type="text"
+                                                placeholder="Position Operator"
+                                                value={editModal.prod_operator_position}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, prod_operator_position: e.target.value })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-slate-900 dark:text-white"
+                                            />
+                                        </div>
+
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <p className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">
+                                                Quality Inspector (Founding)
+                                            </p>
+                                            <input
+                                                type="text"
+                                                placeholder="Inspector Name / ID"
+                                                value={editModal.finding_inspector_name}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, finding_inspector_name: e.target.value })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-slate-900 dark:text-white"
+                                            />
+                                            <input
+                                                type="text"
+                                                placeholder="SOY of Inspector (Founding)"
+                                                value={editModal.finding_inspector_soy}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, finding_inspector_soy: e.target.value })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-slate-900 dark:text-white"
+                                            />
+                                        </div>
+
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <p className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">
+                                                Quality Inspector (Outflow)
+                                            </p>
+                                            <input
+                                                type="text"
+                                                placeholder="Inspector Name / ID (Outflow)"
+                                                value={editModal.outflow_inspector_name}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, outflow_inspector_name: e.target.value })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-slate-900 dark:text-white"
+                                            />
+                                            <input
+                                                type="text"
+                                                placeholder="SOY of Inspector (Outflow)"
+                                                value={editModal.outflow_inspector_soy}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, outflow_inspector_soy: e.target.value })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-slate-900 dark:text-white"
+                                            />
+                                        </div>
+
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <p className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">
+                                                Inspector Evaluation
+                                            </p>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <label className="space-y-1">
+                                                    <span className="text-[10px] text-slate-500">Repeated Claim</span>
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        value={editModal.repeated_claim_count}
+                                                        onChange={(e) =>
+                                                            setEditModal({
+                                                                ...editModal,
+                                                                repeated_claim_count: Math.max(0, Number(e.target.value) || 0),
+                                                            })
+                                                        }
+                                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-slate-900 dark:text-white"
+                                                    />
+                                                </label>
+                                                <label className="space-y-1">
+                                                    <span className="text-[10px] text-slate-500">Repeated Problem</span>
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        value={editModal.repeated_problem_count}
+                                                        onChange={(e) =>
+                                                            setEditModal({
+                                                                ...editModal,
+                                                                repeated_problem_count: Math.max(0, Number(e.target.value) || 0),
+                                                            })
+                                                        }
+                                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-slate-900 dark:text-white"
+                                                    />
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                {/* SECTION 2: Kind of Problem & 4M Analysis */}
+                                <section ref={secFourMRef} className="space-y-4">
+                                    <div className="border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                                            2. Kind of Problem &amp; 4M Analysis
+                                        </h3>
+                                    </div>
+
+                                    {/* Kind of Problem */}
+                                    <div className="space-y-2">
+                                        <span className="font-bold text-slate-700 dark:text-slate-200 block">
+                                            Kind of Problem (Checklist)
+                                        </span>
+                                        <div className="flex flex-wrap gap-2">
+                                            {KIND_OF_PROBLEM_OPTIONS.map((opt) => {
+                                                const checked = editModal.kind_of_problem.includes(opt.key);
+                                                return (
+                                                    <label
+                                                        key={opt.key}
+                                                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                                                            checked
+                                                                ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
+                                                                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => toggleChecklistValue('kind_of_problem', opt.key)}
+                                                            className="rounded border-slate-400 text-teal-600 focus:ring-teal-500"
+                                                        />
+                                                        <span>{opt.label}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        <AnimatePresence initial={false}>
+                                            {editModal.kind_of_problem.includes('etc') && (
+                                                <motion.div
+                                                    initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+                                                    animate={{ opacity: 1, height: 'auto' }}
+                                                    exit={prefersReduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                                                    className="overflow-hidden"
+                                                >
+                                                    <textarea
+                                                        rows={2}
+                                                        value={editModal.kind_of_problem_etc}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, kind_of_problem_etc: e.target.value })
+                                                        }
+                                                        placeholder="Jelaskan Kind of Problem lainnya (Etc.)..."
+                                                        className="mt-1 w-full rounded-xl border border-teal-400 dark:border-teal-600 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                                    />
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
+
+                                    {/* 4M Analysis */}
+                                    <div className="space-y-2">
+                                        <span className="font-bold text-slate-700 dark:text-slate-200 block">
+                                            4M Analysis (Checklist)
+                                        </span>
+                                        <div className="flex flex-wrap gap-2">
+                                            {FOUR_M_OPTIONS.map((opt) => {
+                                                const checked = editModal.four_m_factors.includes(opt.key);
+                                                return (
+                                                    <label
+                                                        key={opt.key}
+                                                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                                                            checked
+                                                                ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200'
+                                                                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => toggleChecklistValue('four_m_factors', opt.key)}
+                                                            className="rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
+                                                        />
+                                                        <span>{opt.label}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        <AnimatePresence initial={false}>
+                                            {editModal.four_m_factors.includes('etc') && (
+                                                <motion.div
+                                                    initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+                                                    animate={{ opacity: 1, height: 'auto' }}
+                                                    exit={prefersReduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                                                    className="overflow-hidden"
+                                                >
+                                                    <textarea
+                                                        rows={2}
+                                                        value={editModal.four_m_etc}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, four_m_etc: e.target.value })
+                                                        }
+                                                        placeholder="Jelaskan faktor 4M lainnya (Etc.)..."
+                                                        className="mt-1 w-full rounded-xl border border-indigo-400 dark:border-indigo-600 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                                    />
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <label className="block space-y-1">
+                                            <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                                Akar Masalah (Root Cause)
+                                            </span>
+                                            <textarea
+                                                rows={3}
+                                                value={editModal.root_cause}
+                                                onChange={(e) => setEditModal({ ...editModal, root_cause: e.target.value })}
+                                                placeholder="Jelaskan hasil analisis penyebab terjadinya NG..."
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                            />
+                                        </label>
+                                        <label className="block space-y-1">
+                                            <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                                Tindakan Perbaikan (Countermeasure)
+                                            </span>
+                                            <textarea
+                                                rows={3}
+                                                value={editModal.countermeasure}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, countermeasure: e.target.value })
+                                                }
+                                                placeholder="Tuliskan tindakan perbaikan & pencegahan agar tidak terulang..."
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                            />
+                                        </label>
+                                    </div>
+                                </section>
+
+                                {/* SECTION 3: Action Schedule (langsung di bawah 4M Analysis), Yokotenkai, Document Update, Effectiveness & Status */}
+                                <section ref={secActionRef} className="space-y-4">
+                                    <div className="border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                                            3. Jadwal Tindakan (Auto-Target), Dokumen, Efektivitas &amp; Status
+                                        </h3>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        {/* Containment 24H */}
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                                    Containment (24H)
+                                                </span>
+                                                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 font-bold">
+                                                    Auto +24 Jam
+                                                </span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Target (Otomatis)</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.containment_target_date}
+                                                        disabled
+                                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 px-2.5 py-1.5 text-slate-600 dark:text-slate-400 cursor-not-allowed"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Actual (Manual)</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.containment_actual_date}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, containment_actual_date: e.target.value })
+                                                        }
+                                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-slate-900 dark:text-white"
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Document CARS Return 3 Days */}
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                                    Document CARS Return (3 Days)
+                                                </span>
+                                                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 font-bold">
+                                                    Auto +3 Hari
+                                                </span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Target (Otomatis)</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.cars_return_target_date}
+                                                        disabled
+                                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 px-2.5 py-1.5 text-slate-600 dark:text-slate-400 cursor-not-allowed"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Actual (Manual)</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.cars_return_actual_date}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, cars_return_actual_date: e.target.value })
+                                                        }
+                                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-slate-900 dark:text-white"
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Countermeasure Adoption 3 Days */}
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                                    Countermeasure Adoption (3 Days)
+                                                </span>
+                                                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 font-bold">
+                                                    Auto +3 Hari
+                                                </span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Target (Otomatis)</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.cm_adoption_target_date}
+                                                        disabled
+                                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 px-2.5 py-1.5 text-slate-600 dark:text-slate-400 cursor-not-allowed"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Actual (Manual)</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.cm_adoption_actual_date}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, cm_adoption_actual_date: e.target.value })
+                                                        }
+                                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-slate-900 dark:text-white"
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Lesson & Learned */}
+                                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                                    Lesson &amp; Learned
+                                                </span>
+                                                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold">
+                                                    Manual
+                                                </span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Target</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.lesson_learned_target_date}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, lesson_learned_target_date: e.target.value })
+                                                        }
+                                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-slate-900 dark:text-white"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <span className="text-[10px] text-slate-500 block mb-0.5">Actual</span>
+                                                    <input
+                                                        type="date"
+                                                        value={editModal.lesson_learned_actual_date}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, lesson_learned_actual_date: e.target.value })
+                                                        }
+                                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-slate-900 dark:text-white"
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Yokotenkai */}
+                                    <label className="block space-y-1">
+                                        <span className="font-bold text-slate-700 dark:text-slate-200">
+                                            Yokotenkai (Proses / Produk)
+                                        </span>
+                                        <textarea
+                                            rows={2}
+                                            value={editModal.yokotenkai_notes}
+                                            onChange={(e) =>
+                                                setEditModal({ ...editModal, yokotenkai_notes: e.target.value })
+                                            }
+                                            placeholder="Tuliskan horizontal deployment ke proses / produk sejenis..."
+                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                        />
+                                    </label>
+
+                                    {/* Review / Update Document */}
+                                    <div className="space-y-2">
+                                        <span className="font-bold text-slate-700 dark:text-slate-200 block">
+                                            Review / Update Document
+                                        </span>
+                                        <div className="flex flex-wrap gap-2">
+                                            {DOC_UPDATE_OPTIONS.map((opt) => {
+                                                const checked = editModal.doc_updates.includes(opt.key);
+                                                return (
+                                                    <label
+                                                        key={opt.key}
+                                                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                                                            checked
+                                                                ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                                                                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => toggleChecklistValue('doc_updates', opt.key)}
+                                                            className="rounded border-slate-400 text-amber-600 focus:ring-amber-500"
+                                                        />
+                                                        <span>{opt.label}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        <AnimatePresence initial={false}>
+                                            {editModal.doc_updates.includes('other') && (
+                                                <motion.div
+                                                    initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+                                                    animate={{ opacity: 1, height: 'auto' }}
+                                                    exit={prefersReduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                                                    className="overflow-hidden"
+                                                >
+                                                    <textarea
+                                                        rows={2}
+                                                        value={editModal.doc_updates_other}
+                                                        onChange={(e) =>
+                                                            setEditModal({ ...editModal, doc_updates_other: e.target.value })
+                                                        }
+                                                        placeholder="Sebutkan dokumen lainnya yang direview/diperbarui..."
+                                                        className="mt-1 w-full rounded-xl border border-amber-400 dark:border-amber-600 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                                    />
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
+
+                                    {/* Effectiveness (After 3 Month) */}
+                                    <div className="space-y-2">
+                                        <span className="font-bold text-slate-700 dark:text-slate-200 block">
+                                            Effectiveness (After 3 Month)
+                                        </span>
+                                        <div className="flex flex-wrap gap-2">
+                                            {EFFECTIVENESS_OPTIONS.map((opt) => {
+                                                const checked = editModal.effectiveness_checks.includes(opt.key);
+                                                return (
+                                                    <label
+                                                        key={opt.key}
+                                                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                                                            checked
+                                                                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                                                                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() =>
+                                                                toggleChecklistValue('effectiveness_checks', opt.key)
+                                                            }
+                                                            className="rounded border-slate-400 text-emerald-600 focus:ring-emerald-500"
+                                                        />
+                                                        <span>{opt.label}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        <input
+                                            type="text"
+                                            value={editModal.effectiveness_notes}
+                                            onChange={(e) =>
+                                                setEditModal({ ...editModal, effectiveness_notes: e.target.value })
+                                            }
+                                            placeholder="Catatan verifikasi efektivitas setelah 3 bulan (opsional)..."
+                                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                        />
+                                    </div>
+
+                                    {/* PIC, Due Date, Severity & Status (renamed from Status Kasus -> Status) */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                                        <label className="space-y-1">
+                                            <span className="font-bold text-slate-700 dark:text-slate-200">Status</span>
+                                            <select
+                                                value={editModal.status}
+                                                onChange={(e) =>
+                                                    setEditModal({ ...editModal, status: e.target.value as TroubleStatus })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-semibold text-slate-900 dark:text-white"
+                                            >
+                                                <option value="open">Open</option>
+                                                <option value="investigating">Investigasi</option>
+                                                <option value="countermeasure">Countermeasure</option>
+                                                <option value="closed">Closed (Selesai)</option>
+                                            </select>
+                                        </label>
+                                        <label className="space-y-1">
+                                            <span className="font-bold text-slate-700 dark:text-slate-200">Severity</span>
+                                            <select
+                                                value={editModal.severity}
+                                                onChange={(e) =>
+                                                    setEditModal({
+                                                        ...editModal,
+                                                        severity: e.target.value as TroubleSeverity,
+                                                    })
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-semibold text-slate-900 dark:text-white"
+                                            >
+                                                <option value="low">Low</option>
+                                                <option value="medium">Medium</option>
+                                                <option value="high">High</option>
+                                                <option value="critical">Critical</option>
+                                            </select>
+                                        </label>
+                                        <label className="space-y-1">
+                                            <span className="font-bold text-slate-700 dark:text-slate-200">PIC</span>
+                                            <input
+                                                type="text"
+                                                maxLength={120}
+                                                placeholder="Nama PIC"
+                                                value={editModal.pic_name}
+                                                onChange={(e) => setEditModal({ ...editModal, pic_name: e.target.value })}
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                            />
+                                        </label>
+                                        <label className="space-y-1">
+                                            <span className="font-bold text-slate-700 dark:text-slate-200">Target Selesai</span>
+                                            <input
+                                                type="date"
+                                                value={editModal.due_date}
+                                                onChange={(e) => setEditModal({ ...editModal, due_date: e.target.value })}
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                                            />
+                                        </label>
+                                    </div>
+                                </section>
                             </div>
-                            <label className="block space-y-1">
-                                <span className="font-semibold text-slate-700 dark:text-slate-200">Judul Masalah</span>
-                                <input
-                                    type="text"
-                                    maxLength={200}
-                                    value={editModal.title}
-                                    onChange={(e) => setEditModal({ ...editModal, title: e.target.value })}
-                                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                                />
-                            </label>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <label className="space-y-1">
-                                    <span className="font-semibold text-slate-700 dark:text-slate-200">PIC Penanggung Jawab</span>
-                                    <input
-                                        type="text"
-                                        maxLength={120}
-                                        placeholder="Nama Leader / QA / Produksi"
-                                        value={editModal.pic_name}
-                                        onChange={(e) => setEditModal({ ...editModal, pic_name: e.target.value })}
-                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                                    />
-                                </label>
-                                <label className="space-y-1">
-                                    <span className="font-semibold text-slate-700 dark:text-slate-200">Target Selesai</span>
-                                    <input
-                                        type="date"
-                                        value={editModal.due_date}
-                                        onChange={(e) => setEditModal({ ...editModal, due_date: e.target.value })}
-                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                                    />
-                                </label>
-                            </div>
-                            <label className="block space-y-1">
-                                <span className="font-semibold text-slate-700 dark:text-slate-200">Akar Masalah (Root Cause)</span>
-                                <textarea
-                                    rows={3}
-                                    value={editModal.root_cause}
-                                    onChange={(e) => setEditModal({ ...editModal, root_cause: e.target.value })}
-                                    placeholder="Jelaskan hasil analisis penyebab terjadinya NG..."
-                                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                                />
-                            </label>
-                            <label className="block space-y-1">
-                                <span className="font-semibold text-slate-700 dark:text-slate-200">Tindakan Perbaikan (Countermeasure)</span>
-                                <textarea
-                                    rows={3}
-                                    value={editModal.countermeasure}
-                                    onChange={(e) => setEditModal({ ...editModal, countermeasure: e.target.value })}
-                                    placeholder="Tuliskan tindakan perbaikan & pencegahan agar tidak terulang..."
-                                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                                />
-                            </label>
-                            <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+
+                            <div className="flex justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 shrink-0">
                                 <button
                                     type="button"
                                     disabled={saving}
                                     onClick={() => setEditModal(null)}
-                                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold text-slate-700 dark:text-slate-200"
+                                    className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                                 >
                                     Batal
                                 </button>
                                 <button
                                     type="submit"
                                     disabled={saving}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-60 px-4 py-2 font-semibold text-white"
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 px-5 py-2 font-bold text-white shadow-sm cursor-pointer"
                                 >
                                     {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                    Simpan Tindak Lanjut
+                                    Simpan Semua Tindak Lanjut
                                 </button>
                             </div>
                         </form>

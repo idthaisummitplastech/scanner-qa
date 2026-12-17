@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import path from "path";
 import { initDb, pool, UPLOAD_DIR } from "./db";
 import { ensureTroubleBootstrap } from "./irq/troubleBootstrap";
+import { ensurePhase3Bootstrap } from "./irq/phase3Bootstrap";
 
 import authRouter from "./routes/auth";
 import scanRouter from "./routes/scan";
@@ -24,6 +25,8 @@ import auditRouter from "./routes/audit";
 import appReleaseRouter from "./routes/appRelease";
 import networkRouter, { trackApiRequestLoad } from "./routes/network";
 import troubleRouter from "./routes/trouble";
+import reoccurrenceRouter from "./routes/reoccurrence";
+import carsRouter from "./routes/cars";
 import presenceRouter from "./routes/presence";
 import sopRouter from "./routes/sop";
 import appConfigRouter from "./routes/appConfig";
@@ -121,6 +124,8 @@ app.use("/api/audit-logs", auditRouter);
 app.use("/api/app-release", appReleaseRouter);
 app.use("/api/network", networkRouter);
 app.use("/api/trouble", troubleRouter);
+app.use("/api/reoccurrence", reoccurrenceRouter);
+app.use("/api/cars", carsRouter);
 app.use("/api/presence", presenceRouter);
 app.use("/api/sop", sopRouter);
 app.use("/api/app-config", appConfigRouter);
@@ -191,6 +196,7 @@ async function startServer() {
 
     await initDb();
     await ensureTroubleBootstrap(pool);
+    await ensurePhase3Bootstrap(pool);
     app.listen(PORT, () => {
       console.log(`=================================================`);
       console.log(`🚀 System-QGate Server running on http://localhost:${PORT}`);

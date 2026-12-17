@@ -224,7 +224,7 @@ $env:MIGRATION_DATABASE_URL = "postgresql://<DB_OWNER_PROD>:<PASSWORD_OWNER>@127
 # - 003: "unknown": []
 # - 004: "ready": true
 
-# Langkah B: Apply berurutan 003 s.d. 017 (masing-masing dry-run lalu apply)
+# Langkah B: Apply berurutan 003 s.d. 018 (masing-masing dry-run lalu apply)
 $migrations = @(
   "scripts/migrations/run.ts",
   "scripts/migrations/run-administration.ts",
@@ -240,7 +240,8 @@ $migrations = @(
   "scripts/migrations/run-defect-trouble-roles.ts",
   "scripts/migrations/run-live-presence-api-studio.ts",
   "scripts/migrations/run-operator-migrasi-inspection.ts",
-  "scripts/migrations/run-app-server-config.ts"
+  "scripts/migrations/run-app-server-config.ts",
+  "scripts/migrations/run-phase3-quality.ts"
 )
 
 foreach ($mig in $migrations) {
@@ -311,7 +312,7 @@ Jalankan seluruh query berikut di **`system_qgate`** Production dan cocokkan has
 
 ```sql
 -- 5.1 Cek daftar migrasi tercatat
--- EKSPEKTASI: TEPAT 15 baris (003_access_foundation s.d. 017_app_server_config)
+-- EKSPEKTASI: TEPAT 16 baris (003_access_foundation s.d. 018_reoccurrence_temp_action_4m_cars)
 SELECT id, applied_at
 FROM qgate_schema_migrations
 ORDER BY id;
@@ -381,6 +382,17 @@ GROUP BY r.name
 ORDER BY r.name;
 
 SELECT slug, name, is_active FROM external_api_endpoints ORDER BY id;
+
+-- 5.9 Cek tabel & template Phase 3 (018_reoccurrence_temp_action_4m_cars)
+-- EKSPEKTASI: seluruh tabel ada, minimal 2 template default (release_cars & shorting_report),
+-- dan role Operator TIDAK memiliki menu reoccurrence.monitor / cars.module
+SELECT
+  to_regclass('public.inspection_temporary_actions') IS NOT NULL AS has_temp_actions,
+  to_regclass('public.inspection_temporary_action_photos') IS NOT NULL AS has_temp_photos,
+  to_regclass('public.cars_templates') IS NOT NULL AS has_cars_templates,
+  to_regclass('public.cars_reports') IS NOT NULL AS has_cars_reports,
+  to_regclass('public.cars_report_attachments') IS NOT NULL AS has_cars_attachments,
+  (SELECT count(*) FROM cars_templates WHERE is_active = true) AS active_cars_templates;
 ```
 
 Jika **5.1 s.d. 5.8** semuanya cocok 100%, barulah lanjutkan merge `development` → `main` dan push ke `origin/main` sesuai [`docs/merge-to-main-checklist.md`](./merge-to-main-checklist.md) Fase 4!

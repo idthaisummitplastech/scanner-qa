@@ -63,13 +63,21 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
               return true;
           });
     user.menus = visibleMenus(plantScopedCatalog, user.permissions);
-    // Guarantee Super Admin always keeps Trouble Registration & APK Server Config menus/permissions even on un-migrated dev DBs
-    if (typeof user.role_name === 'string' && user.role_name.trim().toLowerCase() === 'super admin') {
+    // Guarantee Super Admin always keeps Trouble Registration, Phase 3 Quality & APK Server Config menus/permissions
+    const roleLower = typeof user.role_name === 'string' ? user.role_name.trim().toLowerCase() : '';
+    const isOperatorRole = user.workstation_bound || roleLower.includes('operator');
+    if (roleLower === 'super admin') {
         const currentPerms = Array.isArray(user.permissions) ? user.permissions : [];
         for (const reqPerm of [
             'trouble.view',
             'trouble.manage',
             'trouble.export',
+            'reoccurrence.view',
+            'reoccurrence.export',
+            'inspection.temp_action',
+            'cars.view',
+            'cars.manage',
+            'cars.template',
             'session.monitor',
             'api.studio',
             'server.config',
@@ -80,6 +88,8 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
         user.permissions = currentPerms;
         const requiredSuperMenus: AccessMenu[] = [
             { key: 'trouble.registration', label: 'Trouble Registration', route: '/trouble-registration', parent_key: null },
+            { key: 'reoccurrence.monitor', label: 'Re-Occurrence Problem', route: '/reoccurrence', parent_key: null },
+            { key: 'cars.module', label: 'CARS & Shorting Reports', route: '/cars', parent_key: null },
             { key: 'active.users', label: 'Monitoring User Aktif', route: '/active-users', parent_key: null },
             { key: 'api.studio', label: 'API Studio (IT)', route: '/api-studio', parent_key: null },
             { key: 'app.server_config', label: 'Server & APK Config', route: '/server-config', parent_key: null },
@@ -92,10 +102,24 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
         }
     } else {
         user.permissions = (Array.isArray(user.permissions) ? user.permissions : []).filter(
-            (p: string) => p !== 'server.config' && p !== 'sop.view'
+            (p: string) =>
+                p !== 'server.config' &&
+                p !== 'sop.view' &&
+                (!isOperatorRole ||
+                    ![
+                        'reoccurrence.view',
+                        'reoccurrence.export',
+                        'inspection.temp_action',
+                        'cars.view',
+                        'cars.manage',
+                        'cars.template',
+                    ].includes(p))
         );
         user.menus = user.menus.filter(
-            (m: AccessMenu) => m.key !== 'app.server_config' && m.key !== 'sop.guide'
+            (m: AccessMenu) =>
+                m.key !== 'app.server_config' &&
+                m.key !== 'sop.guide' &&
+                (!isOperatorRole || !['reoccurrence.monitor', 'cars.module'].includes(m.key))
         );
     }
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));

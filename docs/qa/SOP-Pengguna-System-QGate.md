@@ -1,10 +1,10 @@
 # SOP Pengguna System-QGate (Web & APK Android)
 
-**Versi Dokumen:** 2.0.21 (Panduan Lengkap Bergambar & Penanda Langkah)  
+**Versi Dokumen:** 2.0.22 (Panduan Lengkap Bergambar & Penanda Langkah — Termasuk Re-Occurrence, Temporary Action, Trouble 4M & CARS)  
 **Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer / Supplier  
 **Perangkat:** Browser Komputer/HP (Chrome, Microsoft Edge, Firefox), PWA, dan APK Android (Honeywell EDA52)
 
-> **Cara Mengunduh SOP Ini (Khusus Super Admin):** Buka kategori **Admin** di navigasi kiri -> **Panduan & SOP** (atau klik nama akun di kanan atas -> **Panduan & Unduh SOP**), lalu klik **Unduh PDF** untuk memperoleh versi cetak lengkap dengan 17 gambar berpenanda dan tabel penjelasan detail.
+> **Cara Mengunduh SOP Ini (Khusus Super Admin):** Buka kategori **Admin** di navigasi kiri -> **Panduan & SOP** (atau klik nama akun di kanan atas -> **Panduan & Unduh SOP**), lalu klik **Unduh PDF** untuk memperoleh versi cetak lengkap dengan 21 gambar berpenanda dan tabel penjelasan detail.
 
 ---
 
@@ -34,8 +34,8 @@ Setiap akun hanya melihat menu sesuai tugasnya dan dikunci sesuai penempatan pla
 | :--- | :--- | :--- |
 | **Operator** | Scanner Mode, Input Inspeksi, Riwayat Input (milik sendiri) | **Terkunci ketat per Plant & GPS:** Operator **KIIC** hanya bisa input di **KIIC** (otomatis terblokir jika GPS terdeteksi di **GIIC** atau memindai Location/Part GIIC); Operator **GIIC** hanya bisa input di **GIIC**; pengecualian khusus akun penempatan **Customer / Supplier** (di luar KIIC & GIIC). Bisa ajukan koreksi dalam 24 jam. |
 | **Leader** | Scanner Mode, Input Inspeksi, Riwayat Input, **Trouble Registration**, Dashboard Inspeksi | Dapat melihat riwayat area, **memilih Location manual di form input**, serta **menandai, mengelola, menghapus massal, dan mengekspor Trouble Registration**. |
-| **Supervisor** | Semua menu Operasional + persetujuan edit operator + akses pantau KIIC & GIIC | Menerima **notifikasi lonceng** tiap ada pengajuan edit operator, membandingkan data Sebelum vs Sesudah, menyetujui/menolak perubahan, dan mengelola Trouble Registration. |
-| **Admin QC** | Data Master (KIIC & GIIC), Cetak Barcode A4, Import Excel, Manajemen User, Trouble Registration, Dashboard, Folders & Videos | Dapat **menambah akun baru**, mengatur penempatan **KIIC / GIIC / Customer**, menyalin master antar plant, serta mencetak barcode A4. |
+| **Supervisor** | Semua menu Operasional + persetujuan edit operator + **Re-Occurrence Problem** + **CARS & Shorting Reports** + **Temporary Action** + akses pantau KIIC & GIIC | Menerima **notifikasi lonceng** otomatis untuk **Alert Re-Occurrence (>= 2x di hari yang sama)** dan pengajuan edit operator, mencatat **Temporary Action** mandiri, mengelola **Trouble 4M**, serta membuat/mengunggah dokumen **CARS**. |
+| **Admin QC** | Data Master (KIIC & GIIC), Cetak Barcode A4, Import Excel, Manajemen User, **Re-Occurrence Problem**, **Temporary Action**, **Trouble Registration (4M)**, **CARS & Shorting Reports**, Dashboard, Folders & Videos | Menerima **notifikasi lonceng Re-Occurrence (>= 2x/hari)**, dapat menambah akun baru, mengatur penempatan **KIIC / GIIC / Customer**, menyusun template **Drag & Drop CARS/Shorting**, serta mengekspor laporan manajemen. |
 | **GM (General Manager)** | **Dashboard Inspeksi saja** | Tampilan eksekutif terfokus pada KPI kualitas, NG Rate, Pareto, dan **Deteksi NG Berulang (Repeat NG)** lintas plant. |
 | **Super Admin** | Seluruh menu + Manajemen Role + Audit Log + **Monitor User Aktif** + **API Studio** + **Server & APK Config** + **Panduan & SOP** | Satu-satunya peran yang dapat mengakses & mengunduh **SOP**, mengatur endpoint API eksternal, memantau user online, dan mengganti URL server untuk APK. |
 
@@ -145,22 +145,65 @@ Menu: **Riwayat Input** (`/inspections`)
 | **1** | **Tombol Ekspor (Excel / CSV / PDF)** | Klik **Ekspor** lalu pilih format **Excel (.xlsx)**, **CSV (.csv)**, atau **PDF (.pdf)**. | Sistem menyusun file laporan riwayat lengkap sesuai filter Plant/Tanggal yang sedang aktif (termasuk rincian Part, Spesifik Part NG, dan status Trouble) lalu mengunduhkannya ke perangkat Anda. |
 | **2** | **Tab Antrean Approval** | **Operator:** Gunakan tombol **Ajukan Ubah** (maks. 24 jam setelah input) lalu isi alasan koreksi. **Supervisor/Admin:** Buka tab **Antrean Approval** (atau klik notifikasi lonceng). | Sistem mengirimkan notifikasi ke angka merah di **ikon Lonceng Supervisor** secara otomatis, menampilkan perbandingan **Data Sebelum vs Sesudah**, dan **segera menyegarkan badge notifikasi secara langsung** begitu pengajuan disetujui atau ditolak. |
 | **3** | **Baris Filter (Plant, Status Trouble, Tanggal & Shift)** | Pilih **Semua Plant / KIIC / GIIC / Customer**, **Status Trouble**, atau buka tombol **Filter** untuk memilih rentang tanggal dan shift. | Sistem menyaring tabel riwayat dan memperbarui hitungan total baris sesuai area pengawasan akun Anda secara instan. |
-| **4** | **Tombol Checklist Tandai Trouble** | *(Khusus Leader, Supervisor, Admin QC, dan Super Admin)* Klik **Tandai Trouble** pada baris batch yang bermasalah. | Status baris langsung berubah menjadi **Terdaftar Trouble** dan kasus tersebut **otomatis dibuatkan tiket baru di menu Trouble Registration** tanpa harus mengetik ulang data batch. Operator tidak melihat tombol ini. |
+| **4** | **Tombol Checklist Tandai Trouble & Tombol Temp. Action** | *(Khusus Admin QC, Supervisor, Leader, dan Super Admin)* Klik **Tandai Trouble** untuk mendaftarkan tiket trouble, atau klik **Temp. Action** untuk mencatat hasil sortir/penanganan sementara mandiri. | Status baris berubah menjadi **Terdaftar Trouble** dan tiket baru otomatis dibuat di Trouble Registration. Tombol **Temp. Action** membuka panel pencatatan mandiri yang **tidak mengubah data asli Operator**. Operator tidak melihat kedua tombol ini. |
+
+### 6.1 Mencatat Temporary Action Mandiri (Khusus Non-Operator)
+
+Tombol: **Temp. Action** pada setiap baris aktif di **Riwayat Input** (`/inspections`).
+
+![Panel Temporary Action Mandiri: Scan/Cari Area & Part, Angka Sortir, Foto 1 MB & Simpan](images/19-temporary-action-drawer.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Pilih / Scan Barcode Area & Part** | Cari atau tekan **Scan Barcode Area / Part** (mendukung kamera HP maupun laser Honeywell EDA52). | Memilih Part secara otomatis mengisi **Part Number**, **Part Name**, dan **Model** agar pencatatan lebih cepat dan bebas salah ketik. |
+| **2** | **Total OK, Total NG & Total OK Repair** | Masukkan angka hasil pemeriksaan/sortir sementara yang dilakukan oleh Admin QC / Supervisor. | Sistem menyimpan angka secara terpisah dari data asli Operator sehingga catatan original lapangan tetap utuh. |
+| **3** | **Attachment Foto (Maks. 3 Foto, <= 1 MB)** | Klik **Tambah / Ambil Foto** untuk melampirkan hingga 3 bukti foto dan tuliskan catatan di kolom **Remark**. | Sistem otomatis mengompresi foto agar <= 1 MB per gambar, lalu menyimpannya dengan aman. |
+| **4** | **Simpan Temporary Action** | Klik **Simpan Temporary Action**. | Jumlah aksi langsung tertera di tombol baris Riwayat Input dan otomatis tampil pada panel **Ringkasan Temporary Action** di **Dashboard Inspeksi** lengkap dengan nama PIC pengisinya. |
 
 ---
 
-## 7. Trouble Registration (Khusus Leader ke Atas)
+## 7. Re-Occurrence Problem, Trouble Registration (4M) & Modul CARS
+
+### 7.1 Monitor Re-Occurrence Problem & Lonceng Alert (>= 2x/Hari)
+
+Menu: **Re-Occurrence Problem** (`/reoccurrence`) — *khusus Admin QC, Supervisor, dan Super Admin (tidak tampil untuk Operator)*.
+
+![Monitor Re-Occurrence Problem: Filter Aktual, KPI Manajemen per Plant, Grafik & Lonceng Alert](images/18-reoccurrence-monitor.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tombol Ekspor (Excel / CSV / PDF)** | Klik **Excel**, **CSV**, atau **PDF** di pojok kanan atas halaman. | Sistem menyusun laporan **Master Quality Report** lengkap (Date, Shift, Plant, Location, Area, Part, Method, OK/NG/Repair, Problem, **Re-Occurrence Time Problem**, dan **Last Occurred Date**) siap pakai untuk rapat manajemen. |
+| **2** | **Filter Aktual (Plant, Part, Jenis NG, Spesifik, Tanggal)** | Saring data per Plant (`KIIC` / `GIIC` / `Customer`), Part Number/Name, Jenis NG, Spesifik Part NG, rentang tanggal, atau ambang (`>= 2x/hari` vs `Semua`). | Seluruh kartu KPI per Plant (KIIC/GIIC/Customer), grafik **Exploded Doughnut**, grafik batang **Ranking & Last Occurred Date**, dan tabel Master langsung diperbarui. |
+| **3** | **Kartu KPI Manajemen & Grafik Interaktif** | Klik kartu Plant untuk memfilter, arahkan/klik segmen **Exploded Doughnut** atau batang ranking untuk membuka panel **Detail & Foto**. | Menjawab cepat pertanyaan manajemen per plant: jumlah **Part Re-Occurrence**, jumlah **Kombinasi Part + Jenis NG + Spesifik**, jumlah **Jenis NG sama**, dan jumlah **Spesifik Part NG sama** lengkap dengan **Last Occurred Date**. |
+| **4** | **Lonceng Notifikasi (Tab Re-Occurrence & Approval Edit)** | Saat angka merah muncul di ikon **Lonceng** atas, klik untuk melihat daftar masalah yang muncul **minimal 2x di hari yang sama**, lalu klik baris alert. | Sistem langsung membawa Anda ke halaman **Re-Occurrence Problem** yang sudah tersaring otomatis ke Plant, Part, dan tanggal kejadian tersebut. |
+
+### 7.2 Trouble Registration Terpadu (Evaluasi, 4M Analysis & Action Plan)
 
 Menu: **Trouble Registration** (`/trouble-registration`) — *dapat dibuka lewat shortcut bilah atas, kategori `Ops` di navigasi kiri, `Ctrl+K`, atau tab `Trouble` di bilah kaca bawah HP/APK*.
 
 ![Halaman Trouble Registration: Ringkasan Kasus, Hapus Massal, Kelola Kasus & Ekspor](images/06-trouble-registration.png)
 
+![Modal Kelola Trouble Terpadu: Data Kejadian Otomatis, Evaluasi Personel, 4M Analysis & Jadwal Otomatis](images/20-trouble-4m-action-plan.png)
+
 | No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
 | :--- | :--- | :--- | :--- |
-| **1** | **Kartu Ringkasan Status Kasus** | Pantau total seluruh kasus aktif beserta rincian status **Open**, **Investigasi**, **Countermeasure**, **Closed**, dan **Critical Aktif**. | Sistem menghitung ringkasan kasus secara real-time berdasarkan seluruh batch yang telah ditandai dari Riwayat Input sesuai cakupan filter Plant/periode. |
-| **2** | **Tombol Ekspor Laporan Trouble** | Klik **Ekspor** lalu pilih **Excel (.xlsx)**, **CSV (.csv)**, atau **PDF (.pdf)**. | Sistem menghasilkan laporan daftar kasus lengkap dengan Root Cause, PIC, Target Selesai, Countermeasure, dan Severity dalam format siap bagikan. |
-| **3** | **Checkbox Pilih Baris (Hapus Massal / Bulk Delete)** | Centang kotak di kiri baris kasus yang sudah tidak diperlukan (atau centang kotak di header tabel untuk memilih seluruh halaman), lalu klik tombol **Hapus Terpilih** yang muncul. | Sistem menghapus daftar tiket Trouble yang dicentang sekaligus (**aman: data asli inspeksi di Riwayat Input TIDAK ikut terhapus**) dan menyegarkan ringkasan jumlah kasus. |
-| **4** | **Tombol Kelola Kasus** | Klik **Kelola** pada baris kasus untuk membuka jendela tindak lanjut perbaikan. | Anda dapat memperbarui **Status** (`Open -> Investigasi -> Countermeasure -> Closed`), **Severity** (`Low/Medium/High/Critical`), **PIC**, **Target Selesai**, **Root Cause**, dan **Countermeasure** lalu menyimpannya ke histori kasus. |
+| **1** | **Navigasi 3 Bagian Modal Kelola** | Klik tombol **Kelola** pada baris kasus, lalu gunakan tab cepat (**1. Kejadian & Evaluasi**, **2. Problem & 4M Analysis**, **3. Action Plan & Status**) atau gulir langsung ke bawah. | Seluruh form investigasi terpadu dalam satu tombol **Kelola** agar user tidak perlu berpindah-pindah jendela. |
+| **2** | **Data Kejadian Otomatis (Auto-Fill)** | Periksa kolom **Occurance Place** (Location + Area), **Occurance Process** (Cara Pemeriksaan), **Production Date**, dan **Production Shift**. | Sistem mengisi seluruh kolom ini otomatis dari data input inspeksi Operator saat kasus didaftarkan ke Trouble Registration. |
+| **3** | **Evaluasi Personel, Kind of Problem & 4M Analysis** | Isi manual **Production Operator (Name/ID & Position)**, **Quality Inspector Founding/Outflow (Name/ID & SOY)**, jumlah **Repeated Claim / Problem**, lalu centang **Kind of Problem** (`Appr`, `Dim`, `Etc.`) dan **4M Analysis** (`Man`, `Machine`, `Material`, `Method`, `Etc.`). | Saat Anda mencentang **Etc.** atau **Other**, kotak teks keterangan otomatis terbuka mulus agar alasan tambahan dapat dicatat. |
+| **4** | **Jadwal Otomatis (+24H / +3D), Yokotenkai, Dokumen, Effectiveness & Status** | Isi tanggal **Actual** untuk **Containment (24H)**, **Document CARS Return (3 Days)**, dan **Countermeasure Adoption (3 Days)** (Target otomatis dihitung dari waktu input inspeksi), isi **Lesson & Learned**, **Yokotenkai**, centang **Review/Update Document** (`FMEA`, `Control Plan`, `Insp. Std`, `WI/Q-Point`, `Other`), centang **Effectiveness (After 3 Month)**, ubah **Status** (`Open / Investigasi / Countermeasure / Closed`), lalu klik **Simpan Semua Tindak Lanjut**. | Sistem menyimpan seluruh jejak investigasi ke database dan menyertakannya otomatis saat laporan diekspor ke Excel/CSV/PDF. |
+
+### 7.3 Modul CARS, Shorting Reports & Drag-and-Drop Template Builder
+
+Menu: **CARS & Shorting Reports** (`/cars`) — *khusus Admin QC, Supervisor, dan Super Admin (tidak tampil untuk Operator)*.
+
+![Modul CARS & Shorting Reports: 4 Tab Utama, Palet Drag-and-Drop, Kanvas Template & Properti Field](images/21-cars-template-builder.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **4 Tab Utama Modul CARS** | Pilih tab **Release CARS**, **Shorting Reports**, **CARS Answer & Investigation** (unggah file), atau **Template Builder**. | Memisahkan formulir dinamis berbasis template dari arsip dokumen lampiran agar rapi dan mudah dicari. |
+| **2** | **Palet Elemen Form (Drag & Drop)** | Di tab **Template Builder**, pilih jenis template (**Release CARS** / **Shorting Report**), lalu **tarik (drag)** atau **klik** elemen (`Judul Bagian`, `Teks`, `Paragraf`, `Angka`, `Tanggal`, `Dropdown`, `Checklist`, `Tabel Grid`, `PIC/Tanda Tangan`) ke kanvas tengah. | Anda dapat menggeser urutan elemen dengan drag-and-drop atau tombol panah `↑ / ↓`, menduplikasi field, dan langsung melihat susunan formulirnya. |
+| **3** | **Simpan Template & Buat Laporan + Cetak PDF** | Klik **Simpan Template**, lalu buka tab **Release CARS** atau **Shorting Reports** -> klik **Tambah Baru**, pilih template, isi form dinamis, simpan, dan klik **PDF** untuk mencetak dokumen resmi. | Sistem otomatis menerbitkan nomor dokumen (`CARS-YYYYMMDD-XXXX` / `SRT-YYYYMMDD-XXXX`) dan mengekspor laporan PDF siap kirim. |
+| **4** | **Upload CARS Answer & Investigation Report** | Buka tab **CARS Answer & Investigation**, pilih kategori & Plant, tarik atau klik area unggah untuk melampirkan dokumen (**PDF, Excel `.xlsx/.xls`, Word `.docx/.doc`, CSV, PPT, atau gambar** maks. 10 MB), lalu klik **Unggah Dokumen Sekarang**. | Sistem memverifikasi keaslian tipe file dan menyimpannya di arsip terpusat yang dapat diunduh kapan saja oleh tim QA. |
 
 ---
 

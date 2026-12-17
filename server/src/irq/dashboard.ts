@@ -10,6 +10,7 @@ function fail(status: number, message: string): never {
 }
 import { cleanText, getActorScopeConstraint, parseStrictPositiveInt, validateIsoDateString } from './validation';
 import { hasSimplificationSchema, normalizePlacementPlantFilter } from './masters';
+import { getDashboardTemporaryActionsSummary } from './reoccurrence';
 
 function getJakartaTodayIso(): string {
     return new Intl.DateTimeFormat('en-CA', {
@@ -619,6 +620,16 @@ export async function getInspectionDashboardSummary(
         'SELECT id, name, ng_group FROM ng_types WHERE is_active ORDER BY sort_order ASC, lower(name) ASC'
     );
 
+    const temporaryActions = await getDashboardTemporaryActionsSummary(
+        f.appliedFilters.plant || null,
+        f.appliedFilters.from || null,
+        f.appliedFilters.to || null,
+        pool
+    ).catch(() => ({
+        summary: { total_actions: 0, unique_actors: 0, total_ok: 0, total_ng: 0, total_repair_ok: 0 },
+        items: [],
+    }));
+
     return {
         filters: f.appliedFilters,
         kpis,
@@ -631,6 +642,7 @@ export async function getInspectionDashboardSummary(
         by_supplier: bySupplier,
         top_ng_parts: topNgParts,
         repeat_spesifik_ng: repeatSpesifikNg,
+        temporary_actions: temporaryActions,
         filter_options: {
             working_areas: areaOptRes.rows,
             shifts: shiftOptRes.rows,

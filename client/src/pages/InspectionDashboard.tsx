@@ -7,6 +7,7 @@ import {
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
+    ClipboardCheck,
     Download,
     ExternalLink,
     Factory,
@@ -26,7 +27,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { DropdownMenu } from '../components/DropdownMenu';
 import { RollingNumber } from '../components/RollingNumber';
-import { apiRequest, downloadAuthenticatedFile } from '../utils/api';
+import { apiRequest, buildClientHeaders, downloadAuthenticatedFile, resolveApiUrl } from '../utils/api';
 import { toFriendlyErrorMessage } from '../utils/friendlyError';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { DashboardSkeleton, DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
@@ -168,6 +169,32 @@ interface DashboardSummaryResponse {
         ng_rate: number | null;
     }[];
     repeat_spesifik_ng?: RepeatSpesifikNgItem[];
+    temporary_actions?: {
+        summary: {
+            total_actions: number;
+            unique_actors: number;
+            total_ok: number;
+            total_ng: number;
+            total_repair_ok: number;
+        };
+        items: Array<{
+            id: number;
+            batch_id: number;
+            receipt_code: string | null;
+            plant: string;
+            area_name: string;
+            part_number: string;
+            part_name: string;
+            model: string;
+            total_ok: number;
+            total_ng: number;
+            total_repair_ok: number;
+            remark: string;
+            created_by_name: string;
+            created_at: string;
+            photos: Array<{ id: number; original_name: string }>;
+        }>;
+    };
     filter_options: {
         working_areas: { id: number; name: string }[];
         shifts: { id: number; name: string }[];
@@ -1415,6 +1442,141 @@ export const InspectionDashboard: React.FC = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Ringkasan & Log Temporary Action (Non-Operator) */}
+            {summary?.temporary_actions && (
+                <section className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-white dark:bg-[#11192c] p-5 space-y-4 shadow-sm">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                                <ClipboardCheck className="w-5 h-5" />
+                            </div>
+                            <div>
+                                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                                    Ringkasan Temporary Action (Non-Operator)
+                                </h2>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Aksi sortir &amp; penanganan sementara yang dicatat Admin QC, Supervisor, atau Super Admin tanpa mengubah data asli Operator.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="px-2.5 py-1 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200 font-bold border border-indigo-200 dark:border-indigo-800">
+                                {summary.temporary_actions.summary.total_actions} Aksi
+                            </span>
+                            <span className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold">
+                                {summary.temporary_actions.summary.unique_actors} PIC Pengisi
+                            </span>
+                            <span className="px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-mono font-bold">
+                                OK: {summary.temporary_actions.summary.total_ok}
+                            </span>
+                            <span className="px-2.5 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-mono font-bold">
+                                NG: {summary.temporary_actions.summary.total_ng}
+                            </span>
+                            <span className="px-2.5 py-1 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-mono font-bold">
+                                Repair OK: {summary.temporary_actions.summary.total_repair_ok}
+                            </span>
+                        </div>
+                    </div>
+
+                    {summary.temporary_actions.items.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+                            Belum ada catatan Temporary Action pada rentang filter ini.
+                        </p>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        <th className="py-2 px-3">Waktu &amp; PIC</th>
+                                        <th className="py-2 px-3">Batch &amp; Plant</th>
+                                        <th className="py-2 px-3">Area &amp; Part</th>
+                                        <th className="py-2 px-3 text-right">OK / NG / Repair</th>
+                                        <th className="py-2 px-3">Remark</th>
+                                        <th className="py-2 px-3">Foto</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                    {summary.temporary_actions.items.map((ta) => (
+                                        <tr key={ta.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                                            <td className="py-2.5 px-3 whitespace-nowrap">
+                                                <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                                                    {ta.created_by_name || '-'}
+                                                </div>
+                                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                    {new Date(ta.created_at).toLocaleString('id-ID')}
+                                                </div>
+                                            </td>
+                                            <td className="py-2.5 px-3 whitespace-nowrap">
+                                                <span className="font-mono font-bold text-teal-700 dark:text-teal-300">
+                                                    {ta.receipt_code || `#${ta.batch_id}`}
+                                                </span>
+                                                <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                                                    {ta.plant}
+                                                </span>
+                                            </td>
+                                            <td className="py-2.5 px-3">
+                                                <div className="font-mono font-bold text-slate-900 dark:text-white">
+                                                    {ta.part_number}{' '}
+                                                    <span className="font-sans font-normal text-slate-500">
+                                                        {ta.part_name}
+                                                    </span>
+                                                </div>
+                                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                    {ta.area_name}
+                                                    {ta.model ? ` · Model: ${ta.model}` : ''}
+                                                </div>
+                                            </td>
+                                            <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono font-bold">
+                                                <span className="text-emerald-600 dark:text-emerald-400">{ta.total_ok}</span>
+                                                {' / '}
+                                                <span className="text-rose-600 dark:text-rose-400">{ta.total_ng}</span>
+                                                {' / '}
+                                                <span className="text-sky-600 dark:text-sky-400">{ta.total_repair_ok}</span>
+                                            </td>
+                                            <td className="py-2.5 px-3 max-w-xs text-slate-700 dark:text-slate-300">
+                                                {ta.remark || '-'}
+                                            </td>
+                                            <td className="py-2.5 px-3 whitespace-nowrap">
+                                                {ta.photos && ta.photos.length > 0 ? (
+                                                    <div className="flex items-center gap-1">
+                                                        {ta.photos.map((ph) => (
+                                                            <button
+                                                                key={ph.id}
+                                                                type="button"
+                                                                onClick={async () => {
+                                                                    try {
+                                                                        const r = await fetch(
+                                                                            resolveApiUrl(`/reoccurrence/temp-action-photos/${ph.id}`),
+                                                                            { headers: buildClientHeaders() }
+                                                                        );
+                                                                        if (!r.ok) return;
+                                                                        const blob = await r.blob();
+                                                                        const u = URL.createObjectURL(blob);
+                                                                        window.open(u, '_blank', 'noopener,noreferrer');
+                                                                    } catch {
+                                                                        // ignore
+                                                                    }
+                                                                }}
+                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[10px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer"
+                                                            >
+                                                                <ImageIcon className="w-3 h-3" />
+                                                                Foto
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-slate-400">-</span>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
+            )}
 
             {/* Popup Modal Detail NG Berulang */}
             {repeatModal && (

@@ -9,6 +9,7 @@ import type { AccessUser } from '../access/repository';
 import { audit, fail as adminFail } from '../access/administration';
 import { generateSignedPhotoUrl, verifyInspectionPhotoToken } from '../utils/signedUrl';
 import { hasSimplificationSchema, normalizePlacementPlantFilter, PlacementPlant } from './masters';
+import { getReoccurrenceAlerts, isNonOperatorActor } from './reoccurrence';
 
 function fail(status: number, message: string): never {
     adminFail(status, message);
@@ -1482,6 +1483,13 @@ export async function listInspections(
     );
     const total = countRes.rows[0].total as number;
 
+    const hasTempTable = Boolean(
+        (
+            await pool.query(
+                "SELECT to_regclass(quote_ident(current_schema()) || '.inspection_temporary_actions') AS tbl"
+            )
+        ).rows[0]?.tbl
+    );
     const listParams = [...params, limit, offset];
     const rowsRes = await pool.query(
         `SELECT b.id, b.receipt_code, ${hasExt ? "b.plant, b.qgate_name_snapshot AS qgate_name," : "'KIIC'::text AS plant, ''::text AS qgate_name,"}
@@ -1499,6 +1507,7 @@ export async function listInspections(
                 COALESCE(agg.total_instant_repair, 0)::int AS total_instant_repair,
                 COALESCE(agg.part_summary, '') AS part_summary,
                 ${hasExt ? '(SELECT COUNT(*)::int FROM inspection_line_photos p WHERE p.batch_id = b.id)' : '0'} AS photo_count,
+                ${hasTempTable ? '(SELECT COUNT(*)::int FROM inspection_temporary_actions ta WHERE ta.batch_id = b.id)' : '0'} AS temp_action_count,
                 ${hasDefectExt ? 'tr.id AS trouble_registration_id, tr.status AS trouble_status, tr.severity AS trouble_severity,' : 'NULL::int AS trouble_registration_id, NULL::text AS trouble_status, NULL::text AS trouble_severity,'}
                 req.id AS pending_edit_request_id,
                 req.created_at AS pending_edit_requested_at
@@ -1531,6 +1540,7 @@ export async function listInspections(
     const canDelete = hasPermission(actor.permissions, 'inspection.delete');
     const canEditOwn = hasPermission(actor.permissions, 'inspection.edit_own');
     const canRegisterTrouble = isSuper || hasPermission(actor.permissions, 'trouble.manage');
+    const canTempAction = isSuper || isNonOperatorActor(actor);
 
     const items = rowsRes.rows.map((r: Record<string, unknown>) => {
         const createdMs = new Date(r.created_at as string).getTime();
@@ -1550,6 +1560,7 @@ export async function listInspections(
             can_delete: r.status === 'active' && canDelete,
             can_restore: r.status === 'deleted' && isSuper,
             can_register_trouble: r.status === 'active' && canRegisterTrouble,
+            can_temp_action: r.status === 'active' && canTempAction,
         };
     });
 
@@ -1569,6 +1580,7 @@ export async function listInspections(
             can_edit_all: canDirect,
             can_edit_own: canEditOwn,
             can_register_trouble: canRegisterTrouble,
+            can_temp_action: canTempAction,
         },
     };
 }
@@ -2339,68 +2351,99 @@ export async function getSupervisorNotifications(
     pool: Pool = defaultPool
 ) {
     const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
+    const nonOperator = isSuper || isNonOperatorActor(actor);
     const canApprove =
         isSuper ||
         hasPermission(actor.permissions, 'inspection.approve') ||
         hasPermission(actor.permissions, 'inspection.edit_all');
-    if (!canApprove) {
-        return { enabled: false, pending_count: 0, items: [] };
+    if (!canApprove && !nonOperator) {
+        return {
+            enabled: false,
+            pending_count: 0,
+            reoccurrence_count: 0,
+            total_badge_count: 0,
+            items: [],
+            reoccurrence_items: [],
+        };
     }
 
-    const scope = await getActorScopeConstraint(actor, pool);
-    if (!scope.unrestricted && !scope.allowedAreaIds.length) {
-        return { enabled: true, pending_count: 0, items: [] };
-    }
+    const reoccPromise = nonOperator
+        ? getReoccurrenceAlerts(actor, query, pool).catch(() => ({
+              enabled: true,
+              count: 0,
+              working_date: '',
+              items: [],
+          }))
+        : Promise.resolve({ enabled: false, count: 0, working_date: '', items: [] });
 
-    const hasExt = await hasSimplificationSchema(pool);
-    const conditions: string[] = ["r.status = 'pending'", "b.status = 'active'"];
-    const params: unknown[] = [];
+    let pendingCount = 0;
+    let editItems: unknown[] = [];
 
-    if (!scope.unrestricted) {
-        params.push(scope.allowedAreaIds);
-        conditions.push(`b.working_area_id = ANY($${params.length}::int[])`);
-    }
-    const plantFilter = normalizePlacementPlantFilter(query.plant);
-    if (plantFilter) {
-        params.push(plantFilter);
-        if (hasExt) {
-            conditions.push(`b.plant = $${params.length}`);
-        } else {
-            conditions.push(`EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${params.length})`);
+    if (canApprove) {
+        const scope = await getActorScopeConstraint(actor, pool);
+        if (scope.unrestricted || scope.allowedAreaIds.length) {
+            const hasExt = await hasSimplificationSchema(pool);
+            const conditions: string[] = ["r.status = 'pending'", "b.status = 'active'"];
+            const params: unknown[] = [];
+
+            if (!scope.unrestricted) {
+                params.push(scope.allowedAreaIds);
+                conditions.push(`b.working_area_id = ANY($${params.length}::int[])`);
+            }
+            const plantFilter = normalizePlacementPlantFilter(query.plant);
+            if (plantFilter) {
+                params.push(plantFilter);
+                if (hasExt) {
+                    conditions.push(`b.plant = $${params.length}`);
+                } else {
+                    conditions.push(
+                        `EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${params.length})`
+                    );
+                }
+            }
+
+            const whereSql = `WHERE ${conditions.join(' AND ')}`;
+            const [countRes, itemsRes] = await Promise.all([
+                pool.query(
+                    `SELECT COUNT(*)::int AS total
+                     FROM inspection_edit_requests r
+                     JOIN inspection_batches b ON b.id = r.batch_id
+                     ${whereSql}`,
+                    params
+                ),
+                pool.query(
+                    `SELECT r.id, r.batch_id, b.receipt_code,
+                            ${hasExt ? 'b.plant,' : "'KIIC'::text AS plant,"}
+                            to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                            b.working_area_name_snapshot AS working_area_name,
+                            ru.name AS requester_name,
+                            r.reason,
+                            r.created_at
+                     FROM inspection_edit_requests r
+                     JOIN inspection_batches b ON b.id = r.batch_id
+                     JOIN users ru ON ru.id = r.requested_by
+                     ${whereSql}
+                     ORDER BY r.created_at DESC, r.id DESC
+                     LIMIT 10`,
+                    params
+                ),
+            ]);
+            pendingCount = countRes.rows[0]?.total || 0;
+            editItems = itemsRes.rows;
         }
     }
 
-    const whereSql = `WHERE ${conditions.join(' AND ')}`;
-    const [countRes, itemsRes] = await Promise.all([
-        pool.query(
-            `SELECT COUNT(*)::int AS total
-             FROM inspection_edit_requests r
-             JOIN inspection_batches b ON b.id = r.batch_id
-             ${whereSql}`,
-            params
-        ),
-        pool.query(
-            `SELECT r.id, r.batch_id, b.receipt_code,
-                    ${hasExt ? 'b.plant,' : "'KIIC'::text AS plant,"}
-                    to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
-                    b.working_area_name_snapshot AS working_area_name,
-                    ru.name AS requester_name,
-                    r.reason,
-                    r.created_at
-             FROM inspection_edit_requests r
-             JOIN inspection_batches b ON b.id = r.batch_id
-             JOIN users ru ON ru.id = r.requested_by
-             ${whereSql}
-             ORDER BY r.created_at DESC, r.id DESC
-             LIMIT 10`,
-            params
-        ),
-    ]);
+    const reocc = await reoccPromise;
 
     return {
         enabled: true,
-        pending_count: countRes.rows[0]?.total || 0,
-        items: itemsRes.rows,
+        can_approve: canApprove,
+        pending_count: pendingCount,
+        reoccurrence_count: reocc.count,
+        reoccurrence_working_date: reocc.working_date,
+        total_badge_count: pendingCount + reocc.count,
+        items: editItems,
+        reoccurrence_items: reocc.items,
     };
 }
 

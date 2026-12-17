@@ -23,7 +23,8 @@
     "irq:defect-trouble-roles:migrate": "tsx scripts/migrations/run-defect-trouble-roles.ts",
     "irq:live-presence-api-studio:migrate": "tsx scripts/migrations/run-live-presence-api-studio.ts",
     "irq:operator-migrasi-inspection:migrate": "tsx scripts/migrations/run-operator-migrasi-inspection.ts",
-    "irq:app-server-config:migrate": "tsx scripts/migrations/run-app-server-config.ts"
+    "irq:app-server-config:migrate": "tsx scripts/migrations/run-app-server-config.ts",
+    "irq:phase3-quality:migrate": "tsx scripts/migrations/run-phase3-quality.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

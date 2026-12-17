@@ -788,6 +788,129 @@ async function run() {
             await mCtx.close();
         }
 
+        // 18. Monitor Re-Occurrence Problem & Master Quality Report (/reoccurrence)
+        await page.goto(`${BASE_URL}/reoccurrence`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(750);
+        await annotateAndCapture(page, compositorPage, '18-reoccurrence-monitor.png', [
+            {
+                num: 1,
+                unionSelectors: [
+                    { selector: 'main button', textIncludes: 'Excel' },
+                    { selector: 'main button', textIncludes: 'CSV' },
+                    { selector: 'main button', textIncludes: 'PDF' },
+                ],
+                label: 'Ekspor laporan Re-Occurrence & Master Quality Report ke Excel, CSV, atau PDF',
+            },
+            {
+                num: 2,
+                unionSelectors: [
+                    { selector: 'main select' },
+                    { selector: 'main input[type="date"]' },
+                ],
+                label: 'Filter aktual berdasarkan Plant (KIIC/GIIC/Customer), Part, Jenis NG, Spesifik & Tanggal',
+                color: '#d97706',
+            },
+            {
+                num: 3,
+                unionSelectors: [{ selector: 'main .reocc-kpi-card' }],
+                label: 'Kartu KPI Manajemen (jumlah Part, Kombinasi Part+NG+Spesifik, Jenis NG & Spesifik)',
+            },
+            {
+                num: 4,
+                selector: 'header button[aria-label*="Notifikasi"]',
+                label: 'Lonceng Alert Re-Occurrence (>= 2x/hari) & Approval Edit untuk Non-Operator',
+                color: '#d97706',
+            },
+        ]);
+
+        // 19. Temporary Action Mandiri di Riwayat Input (/inspections)
+        await page.goto(`${BASE_URL}/inspections`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        const taBtn = page.locator('main button', { hasText: 'Temp. Action' }).first();
+        if (await taBtn.isVisible().catch(() => false)) {
+            await taBtn.click();
+            await page.waitForTimeout(550);
+            await annotateAndCapture(page, compositorPage, '19-temporary-action-drawer.png', [
+                { num: 1, selector: '[role="dialog"] button', textIncludes: 'Scan Barcode Area', label: 'Pilih atau scan barcode Area Kerja & Part (otomatis mengisi Part Name & Model)' },
+                { num: 2, unionSelectors: [{ selector: '[role="dialog"] input[type="number"]' }], label: 'Isi angka hasil sortir mandiri (Total OK, Total NG, Total OK Repair)', color: '#d97706' },
+                { num: 3, selector: '[role="dialog"] button', textIncludes: 'Tambah / Ambil Foto', label: 'Unggah hingga 3 foto bukti Temporary Action (maks. 1 MB/foto) tanpa mengubah data Operator' },
+                { num: 4, selector: '[role="dialog"] button[type="submit"]', label: 'Simpan Temporary Action — otomatis muncul di Dashboard Inspeksi lengkap dengan nama PIC' },
+            ]);
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(300);
+        }
+
+        // 20. Trouble Registration Terpadu: Evaluasi, 4M Analysis & Action Plan (/trouble-registration)
+        await page.goto(`${BASE_URL}/trouble-registration`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        let kelolaBtn = page.locator('main button:visible', { hasText: 'Kelola' }).first();
+        if (!(await kelolaBtn.isVisible().catch(() => false))) {
+            // If no trouble record exists yet, register first active batch so modal can be demonstrated
+            const firstBatchRes = await pool.query("SELECT id FROM inspection_batches WHERE status = 'active' ORDER BY id DESC LIMIT 1");
+            if (firstBatchRes.rows[0]?.id) {
+                await fetch(`${BASE_URL}/api/trouble/toggle`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ batch_id: firstBatchRes.rows[0].id, register: true }),
+                }).catch(() => {});
+                await page.reload({ waitUntil: 'networkidle' });
+                await page.waitForTimeout(650);
+                kelolaBtn = page.locator('main button:visible', { hasText: 'Kelola' }).first();
+            }
+        }
+        if (await kelolaBtn.isVisible().catch(() => false)) {
+            await kelolaBtn.click();
+            await page.waitForTimeout(500);
+            await annotateAndCapture(page, compositorPage, '20-trouble-4m-action-plan.png', [
+                {
+                    num: 1,
+                    unionSelectors: [
+                        { selector: '[role="dialog"] button', textIncludes: '1. Kejadian' },
+                        { selector: '[role="dialog"] button', textIncludes: '2. Problem' },
+                        { selector: '[role="dialog"] button', textIncludes: '3. Action Plan' },
+                    ],
+                    label: 'Navigasi cepat 3 bagian: Kejadian & Evaluasi, Problem & 4M, Action Plan & Status',
+                },
+                { num: 2, selector: '[role="dialog"] span', textIncludes: 'Occurance Place', closest: 'div.grid', label: 'Data kejadian otomatis dari input Operator (Occurance Place, Process, Date, Shift)', color: '#d97706' },
+                {
+                    num: 3,
+                    unionSelectors: [
+                        { selector: '[role="dialog"] div.rounded-xl', textIncludes: 'Production Operator' },
+                        { selector: '[role="dialog"] div.rounded-xl', textIncludes: 'Quality Inspector' },
+                        { selector: '[role="dialog"] div.rounded-xl', textIncludes: 'Inspector Evaluation' },
+                    ],
+                    label: 'Input manual evaluasi Production Operator, Quality Inspector (Founding/Outflow) & Repeated Claim',
+                },
+                { num: 4, selector: '[role="dialog"] button[type="submit"]', label: 'Simpan seluruh investigasi 4M, jadwal otomatis (+24H/+3D), Yokotenkai & Status sekaligus' },
+            ]);
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(300);
+        }
+
+        // 21. Modul CARS, Shorting Reports & Drag-and-Drop Template Builder (/cars)
+        await page.goto(`${BASE_URL}/cars`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        const builderTab = page.locator('main button', { hasText: 'Template Builder' }).first();
+        if (await builderTab.isVisible().catch(() => false)) {
+            await builderTab.click();
+            await page.waitForTimeout(500);
+        }
+        await annotateAndCapture(page, compositorPage, '21-cars-template-builder.png', [
+            {
+                num: 1,
+                unionSelectors: [
+                    { selector: 'main button', textIncludes: 'Release CARS' },
+                    { selector: 'main button', textIncludes: 'Shorting Reports' },
+                    { selector: 'main button', textIncludes: 'CARS Answer' },
+                    { selector: 'main button', textIncludes: 'Template Builder' },
+                ],
+                label: '4 tab utama: Release CARS, Shorting Reports, Upload CARS Answer/Investigation & Builder',
+            },
+            { num: 2, selector: 'main h3', textIncludes: 'Palet Elemen Form', closest: 'div.glass-card', label: 'Tarik (drag) atau klik elemen dari Palet untuk menambahkan field ke template', color: '#d97706' },
+            { num: 3, selector: 'main button', textIncludes: 'Simpan Template', label: 'Simpan template kustom untuk dipakai saat membuat Release CARS atau Shorting Report' },
+            { num: 4, selector: 'main h3', textIncludes: 'Properti Elemen Terpilih', closest: 'div.glass-card', label: 'Ubah label, opsi pilihan, kolom tabel, dan status wajib isi untuk elemen terpilih' },
+        ]);
+
         await authCtx.close();
         await compositorCtx.close();
     } finally {

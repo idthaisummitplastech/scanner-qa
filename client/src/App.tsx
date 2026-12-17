@@ -31,7 +31,9 @@ import { InspectionForm } from './pages/InspectionForm';
 import { InspectionHistory } from './pages/InspectionHistory';
 import { ExcelImportPage } from './pages/ExcelImportPage';
 import { InspectionDashboard } from './pages/InspectionDashboard';
+import { ReoccurrencePage } from './pages/ReoccurrencePage';
 import { TroubleRegistrationPage } from './pages/TroubleRegistrationPage';
+import { CarsPage } from './pages/CarsPage';
 import { ActiveUsersPage } from './pages/ActiveUsersPage';
 import { ApiStudioPage } from './pages/ApiStudioPage';
 import { ServerConfigPage } from './pages/ServerConfigPage';
@@ -351,9 +353,14 @@ const AppShell: React.FC = () => {
             <Route path="/inspections/new" element={wrapProtected(<InspectionForm />, 'inspection.form')} />
             <Route path="/inspections" element={wrapProtected(<InspectionHistory />, 'inspection.history')} />
             <Route
+              path="/reoccurrence"
+              element={wrapProtected(<ReoccurrencePage />, 'reoccurrence.monitor')}
+            />
+            <Route
               path="/trouble-registration"
               element={wrapProtected(<TroubleRegistrationPage />, 'trouble.registration')}
             />
+            <Route path="/cars" element={wrapProtected(<CarsPage />, 'cars.module')} />
             <Route
               path="/imports"
               element={wrapProtected(

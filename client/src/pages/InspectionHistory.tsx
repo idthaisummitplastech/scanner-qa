@@ -9,6 +9,7 @@ import {
     CheckSquare,
     ChevronLeft,
     ChevronRight,
+    ClipboardCheck,
     Clock,
     CloudUpload,
     Download,
@@ -43,6 +44,10 @@ import {
     InspectionEditModal,
     InspectionEditRequestRecord,
 } from '../components/InspectionEditModal';
+import {
+    TemporaryActionBatchContext,
+    TemporaryActionModal,
+} from '../components/TemporaryActionModal';
 
 interface InspectionListItem {
     id: number;
@@ -80,6 +85,8 @@ interface InspectionListItem {
     can_delete: boolean;
     can_restore: boolean;
     can_register_trouble?: boolean;
+    temp_action_count?: number;
+    can_temp_action?: boolean;
 }
 
 interface ActorCapabilities {
@@ -211,6 +218,7 @@ export const InspectionHistory: React.FC = () => {
     const [rejectNote, setRejectNote] = useState('');
     const [reviewBusyId, setReviewBusyId] = useState<number | null>(null);
     const [modalError, setModalError] = useState<string | null>(null);
+    const [tempActionTarget, setTempActionTarget] = useState<TemporaryActionBatchContext | null>(null);
 
     const detailRef = useRef<HTMLDivElement>(null);
     const deleteRef = useRef<HTMLDivElement>(null);
@@ -1227,6 +1235,31 @@ export const InspectionHistory: React.FC = () => {
                                                     </span>
                                                 </button>
                                             )}
+                                            {row.can_temp_action && row.status === 'active' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setTempActionTarget({
+                                                            id: row.id,
+                                                            receipt_code: row.receipt_code,
+                                                            plant: row.plant,
+                                                            working_date: row.working_date,
+                                                            working_area_id: row.working_area_id,
+                                                            working_area_name: row.working_area_name,
+                                                            part_summary: row.part_summary,
+                                                        })
+                                                    }
+                                                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-200"
+                                                >
+                                                    <ClipboardCheck className="w-3.5 h-3.5" />
+                                                    <span>
+                                                        Temporary Action
+                                                        {(row.temp_action_count || 0) > 0
+                                                            ? ` (${row.temp_action_count})`
+                                                            : ''}
+                                                    </span>
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
                                                 onClick={() => void openDetail(row.id)}
@@ -1438,6 +1471,32 @@ export const InspectionHistory: React.FC = () => {
                                                                     <Square className="w-3 h-3" />
                                                                 )}
                                                                 <span>{row.trouble_registration_id ? 'Trouble' : 'Tandai Trouble'}</span>
+                                                            </button>
+                                                        )}
+                                                        {row.can_temp_action && row.status === 'active' && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setTempActionTarget({
+                                                                        id: row.id,
+                                                                        receipt_code: row.receipt_code,
+                                                                        plant: row.plant,
+                                                                        working_date: row.working_date,
+                                                                        working_area_id: row.working_area_id,
+                                                                        working_area_name: row.working_area_name,
+                                                                        part_summary: row.part_summary,
+                                                                    })
+                                                                }
+                                                                title="Catat Temporary Action (mandiri, tidak mengubah inputan Operator)"
+                                                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-50/70 dark:bg-indigo-950/40 px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer"
+                                                            >
+                                                                <ClipboardCheck className="w-3 h-3" />
+                                                                <span>
+                                                                    Temp. Action
+                                                                    {(row.temp_action_count || 0) > 0
+                                                                        ? ` (${row.temp_action_count})`
+                                                                        : ''}
+                                                                </span>
                                                             </button>
                                                         )}
                                                         <button
@@ -2233,6 +2292,18 @@ export const InspectionHistory: React.FC = () => {
                     </form>
                 </div>
             )}
+
+            <TemporaryActionModal
+                batch={tempActionTarget}
+                onClose={() => setTempActionTarget(null)}
+                onSaved={(batchId, newCount) => {
+                    setItems((prev) =>
+                        prev.map((it) =>
+                            it.id === batchId ? { ...it, temp_action_count: newCount } : it
+                        )
+                    );
+                }}
+            />
         </div>
     );
 };

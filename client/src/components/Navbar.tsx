@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStation } from '../context/StationContext';
 import { usePlant } from '../context/PlantContext';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   QrCode,
   Monitor,
@@ -17,6 +18,7 @@ import {
   BookOpen,
   ClipboardEdit,
   AlertTriangle,
+  AlertOctagon,
   Menu,
   ChevronDown,
   Sun,
@@ -50,10 +52,31 @@ interface EditNotificationItem {
   created_at: string;
 }
 
+interface ReoccurrenceNotificationItem {
+  plant: 'KIIC' | 'GIIC' | 'CUSTOMER' | string;
+  working_date: string;
+  part_number: string;
+  part_name: string;
+  model: string;
+  ng_type_id: number;
+  ng_type_name: string;
+  spesifik_part_ng: string;
+  occurrence_count: number;
+  total_ng_qty: number;
+  total_repair_ok: number;
+  last_occurred_at: string;
+  prev_occurred_date: string | null;
+}
+
 interface NotificationFeed {
   enabled: boolean;
+  can_approve?: boolean;
   pending_count: number;
   items: EditNotificationItem[];
+  reoccurrence_count?: number;
+  reoccurrence_working_date?: string;
+  reoccurrence_items?: ReoccurrenceNotificationItem[];
+  total_badge_count?: number;
 }
 
 interface NavbarProps {
@@ -85,10 +108,17 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
   );
   const [notif, setNotif] = useState<NotificationFeed>({
     enabled: false,
+    can_approve: false,
     pending_count: 0,
     items: [],
+    reoccurrence_count: 0,
+    reoccurrence_items: [],
+    total_badge_count: 0,
   });
+  const [notifTab, setNotifTab] = useState<'reoccurrence' | 'approvals'>('reoccurrence');
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [pageVisible, setPageVisible] = useState(true);
+  const prefersReduced = useReducedMotion();
   const notifContainerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
@@ -96,7 +126,15 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
 
   useEffect(() => {
     if (!isAuthenticated || !user) {
-      setNotif({ enabled: false, pending_count: 0, items: [] });
+      setNotif({
+        enabled: false,
+        can_approve: false,
+        pending_count: 0,
+        items: [],
+        reoccurrence_count: 0,
+        reoccurrence_items: [],
+        total_badge_count: 0,
+      });
       setIsNotifOpen(false);
       loadNotifRef.current = null;
       return;
@@ -106,11 +144,23 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
       try {
         const res = await apiRequest<NotificationFeed>('/inspections/notifications');
         if (alive && res) {
+          const pendingCount = res.pending_count || 0;
+          const reoccCount = res.reoccurrence_count || 0;
           setNotif({
             enabled: Boolean(res.enabled),
-            pending_count: res.pending_count || 0,
+            can_approve: Boolean(res.can_approve ?? res.pending_count !== undefined),
+            pending_count: pendingCount,
             items: res.items || [],
+            reoccurrence_count: reoccCount,
+            reoccurrence_working_date: res.reoccurrence_working_date,
+            reoccurrence_items: res.reoccurrence_items || [],
+            total_badge_count: res.total_badge_count ?? pendingCount + reoccCount,
           });
+          if (reoccCount === 0 && pendingCount > 0) {
+            setNotifTab('approvals');
+          } else if (reoccCount > 0) {
+            setNotifTab('reoccurrence');
+          }
         }
       } catch {
         /* ignore transient poll error */
@@ -121,6 +171,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
     const timer = window.setInterval(() => void loadNotif(), 15000);
     const onFocus = () => void loadNotif();
     const onVisibility = () => {
+      setPageVisible(!document.hidden);
       if (!document.hidden) void loadNotif();
     };
     const onUpdated = () => void loadNotif();
@@ -452,91 +503,216 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
             {/* Interactive Network Speed & Server Telemetry */}
             <NetworkStatusWidget />
 
-            {/* Notification Bell (Supervisors / Admins) */}
+            {/* Notification Bell (Admin QC / Supervisor / Super Admin — Re-Occurrence Alerts + Edit Approvals) */}
             {isAuthenticated && notif.enabled && (
               <div className="relative" ref={notifContainerRef}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    hapticTap();
-                    setIsNotifOpen((prev) => {
-                      const next = !prev;
-                      if (next && loadNotifRef.current) void loadNotifRef.current();
-                      return next;
-                    });
-                  }}
-                  aria-expanded={isNotifOpen}
-                  aria-label={`Notifikasi edit operator (${notif.pending_count} tertunda)`}
-                  title="Notifikasi Perubahan Data Operator"
-                  className={`relative w-9 h-9 rounded-xl border flex items-center justify-center active:scale-95 transition ${
-                    notif.pending_count > 0
-                      ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
-                      : 'neu-pill text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  <Bell className="w-4 h-4" />
-                  {notif.pending_count > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-sm">
-                      {notif.pending_count > 99 ? '99+' : notif.pending_count}
-                    </span>
-                  )}
-                </button>
-                {isNotifOpen && (
-                  <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-96 max-w-[calc(100vw-1.5rem)] rounded-2xl glass-modal shadow-2xl z-50 overflow-hidden text-left animate-panel-enter">
-                    <div className="px-4 py-3 border-b border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                          Pengajuan Edit Operator
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {notif.pending_count} menunggu persetujuan
-                        </p>
-                      </div>
-                      <Link
-                        to="/inspections?tab=approvals"
-                        onClick={() => setIsNotifOpen(false)}
-                        className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
+                {(() => {
+                  const reoccCount = notif.reoccurrence_count || 0;
+                  const totalBadge = notif.total_badge_count ?? notif.pending_count + reoccCount;
+                  const hasReocc = reoccCount > 0;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hapticTap();
+                          setIsNotifOpen((prev) => {
+                            const next = !prev;
+                            if (next && loadNotifRef.current) void loadNotifRef.current();
+                            return next;
+                          });
+                        }}
+                        aria-expanded={isNotifOpen}
+                        aria-label={`Notifikasi kualitas (${totalBadge} aktif)`}
+                        title="Alert Re-Occurrence & Pengajuan Edit Operator"
+                        className={`relative w-9 h-9 rounded-xl border flex items-center justify-center active:scale-95 transition cursor-pointer ${
+                          hasReocc
+                            ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-500/40'
+                            : totalBadge > 0
+                              ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/40'
+                              : 'neu-pill text-slate-600 dark:text-slate-300'
+                        }`}
                       >
-                        Lihat Semua
-                      </Link>
-                    </div>
-                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                      {notif.items.length === 0 ? (
-                        <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                          Tidak ada pengajuan edit tertunda.
-                        </p>
-                      ) : (
-                        notif.items.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setIsNotifOpen(false);
-                              navigate(`/inspections?tab=approvals&plant=${item.plant}`);
-                            }}
-                            className="w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition space-y-1"
-                          >
+                        <motion.span
+                          animate={
+                            hasReocc && !prefersReduced && pageVisible
+                              ? { rotate: [0, -14, 14, -8, 8, 0] }
+                              : { rotate: 0 }
+                          }
+                          transition={
+                            hasReocc && !prefersReduced && pageVisible
+                              ? { duration: 0.9, repeat: Infinity, repeatDelay: 5.5, ease: 'easeInOut' }
+                              : { duration: 0.2 }
+                          }
+                          className="inline-flex"
+                        >
+                          <Bell className="w-4 h-4" />
+                        </motion.span>
+                        {totalBadge > 0 && (
+                          <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-sm">
+                            {hasReocc && !prefersReduced && pageVisible && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-0 rounded-full bg-rose-500 animate-ping opacity-60"
+                              />
+                            )}
+                            <span className="relative z-10">
+                              {totalBadge > 99 ? '99+' : totalBadge}
+                            </span>
+                          </span>
+                        )}
+                      </button>
+
+                      {isNotifOpen && (
+                        <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-[410px] max-w-[calc(100vw-1.5rem)] rounded-2xl glass-modal shadow-2xl z-50 overflow-hidden text-left animate-panel-enter">
+                          <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-200/70 dark:border-slate-800 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-slate-900 dark:text-white font-mono">
-                                {item.receipt_code}
-                              </span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-teal-300 font-semibold border border-slate-200 dark:border-slate-700">
-                                {item.plant}
-                              </span>
+                              <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                                Pusat Notifikasi Kualitas
+                              </p>
+                              <Link
+                                to={notifTab === 'reoccurrence' ? '/reoccurrence' : '/inspections?tab=approvals'}
+                                onClick={() => setIsNotifOpen(false)}
+                                className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
+                              >
+                                {notifTab === 'reoccurrence' ? 'Buka Monitor' : 'Lihat Semua'}
+                              </Link>
                             </div>
-                            <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                              <span className="font-semibold">{item.requester_name}</span> &middot;{' '}
-                              {item.working_area_name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                              {item.reason}
-                            </p>
-                          </button>
-                        ))
+                            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900/80 border border-slate-300/60 dark:border-slate-800">
+                              <button
+                                type="button"
+                                onClick={() => setNotifTab('reoccurrence')}
+                                className={`relative py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                  notifTab === 'reoccurrence'
+                                    ? 'text-white'
+                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                }`}
+                              >
+                                {notifTab === 'reoccurrence' && (
+                                  <motion.span
+                                    layoutId="navbar-notif-tab"
+                                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                                    className="absolute inset-0 rounded-lg bg-rose-600 shadow-sm"
+                                  />
+                                )}
+                                <span className="relative z-10 flex items-center gap-1">
+                                  <AlertOctagon className="w-3 h-3" />
+                                  Re-Occurrence ({reoccCount})
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setNotifTab('approvals')}
+                                className={`relative py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                  notifTab === 'approvals'
+                                    ? 'text-white'
+                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                }`}
+                              >
+                                {notifTab === 'approvals' && (
+                                  <motion.span
+                                    layoutId="navbar-notif-tab"
+                                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                                    className="absolute inset-0 rounded-lg bg-teal-600 shadow-sm"
+                                  />
+                                )}
+                                <span className="relative z-10">
+                                  Approval Edit ({notif.pending_count})
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div
+                            className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 overscroll-contain"
+                            data-lenis-prevent
+                          >
+                            {notifTab === 'reoccurrence' ? (
+                              (notif.reoccurrence_items || []).length === 0 ? (
+                                <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                                  Tidak ada Re-Occurrence &ge; 2&times; pada hari kerja aktif ({notif.reoccurrence_working_date || 'hari ini'}).
+                                </p>
+                              ) : (
+                                (notif.reoccurrence_items || []).map((item, idx) => (
+                                  <button
+                                    key={`${item.plant}-${item.part_number}-${item.ng_type_id}-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setIsNotifOpen(false);
+                                      const qs = new URLSearchParams({
+                                        plant: item.plant,
+                                        part: item.part_number,
+                                        date_from: item.working_date,
+                                        date_to: item.working_date,
+                                      });
+                                      navigate(`/reoccurrence?${qs.toString()}`);
+                                    }}
+                                    className="w-full text-left px-4 py-3 hover:bg-rose-50/60 dark:hover:bg-rose-950/25 transition space-y-1 cursor-pointer"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-teal-300 font-bold">
+                                          {item.plant}
+                                        </span>
+                                        <span className="text-xs font-extrabold font-mono text-slate-900 dark:text-white truncate">
+                                          {item.part_number}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-600 text-white font-extrabold shrink-0">
+                                        {item.occurrence_count}&times; hari ini
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                                      {item.ng_type_name} &mdash; {item.spesifik_part_ng}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                                      <span className="truncate">{item.part_name}</span>
+                                      <span className="shrink-0 font-semibold">
+                                        {item.total_ng_qty} NG
+                                      </span>
+                                    </p>
+                                  </button>
+                                ))
+                              )
+                            ) : notif.items.length === 0 ? (
+                              <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                                Tidak ada pengajuan edit tertunda.
+                              </p>
+                            ) : (
+                              notif.items.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setIsNotifOpen(false);
+                                    navigate(`/inspections?tab=approvals&plant=${item.plant}`);
+                                  }}
+                                  className="w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition space-y-1 cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold text-slate-900 dark:text-white font-mono">
+                                      {item.receipt_code}
+                                    </span>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-teal-300 font-semibold border border-slate-200 dark:border-slate-700">
+                                      {item.plant}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                    <span className="font-semibold">{item.requester_name}</span> &middot;{' '}
+                                    {item.working_area_name}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                                    {item.reason}
+                                  </p>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        </div>
                       )}
-                    </div>
-                  </div>
-                )}
+                    </>
+                  );
+                })()}
               </div>
             )}
 

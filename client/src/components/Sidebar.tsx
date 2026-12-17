@@ -23,6 +23,8 @@ import {
   Printer,
   X,
   AlertTriangle,
+  AlertOctagon,
+  FileCheck2,
   Radio,
   Code2,
   BookOpen,
@@ -48,7 +50,9 @@ const OPS_KEYS = new Set([
   'scanner',
   'inspection.form',
   'inspection.history',
+  'reoccurrence.monitor',
   'trouble.registration',
+  'cars.module',
   'inspection.dashboard',
 ]);
 const PLANT_PARENT_KEYS = new Set([
@@ -88,7 +92,9 @@ const ICON_BY_ROUTE: Record<string, typeof LayoutDashboard> = {
   '/master/giic': Database,
   '/inspections/new': ClipboardEdit,
   '/inspections': History,
+  '/reoccurrence': AlertOctagon,
   '/trouble-registration': AlertTriangle,
+  '/cars': FileCheck2,
   '/inspection-dashboard': BarChart3,
   '/imports': FileSpreadsheet,
   '/imports/kiic': FileSpreadsheet,
