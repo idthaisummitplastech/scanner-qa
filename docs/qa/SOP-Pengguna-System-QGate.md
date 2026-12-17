@@ -1,6 +1,6 @@
 # SOP Pengguna System-QGate (Web & APK Android)
 
-**Versi Dokumen:** 2.0.22 (Panduan Lengkap Bergambar & Penanda Langkah — Termasuk Re-Occurrence, Temporary Action, Trouble 4M & CARS)  
+**Versi Dokumen:** 2.0.23 (Panduan Lengkap Bergambar & Penanda Langkah — Termasuk Re-Occurrence, Temporary Action, Trouble 4M & CARS)  
 **Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer / Supplier  
 **Perangkat:** Browser Komputer/HP (Chrome, Microsoft Edge, Firefox), PWA, dan APK Android (Honeywell EDA52)
 
@@ -187,7 +187,7 @@ Menu: **Trouble Registration** (`/trouble-registration`) — *dapat dibuka lewat
 
 | No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
 | :--- | :--- | :--- | :--- |
-| **1** | **Navigasi 3 Bagian Modal Kelola** | Klik tombol **Kelola** pada baris kasus, lalu gunakan tab cepat (**1. Kejadian & Evaluasi**, **2. Problem & 4M Analysis**, **3. Action Plan & Status**) atau gulir langsung ke bawah. | Seluruh form investigasi terpadu dalam satu tombol **Kelola** agar user tidak perlu berpindah-pindah jendela. |
+| **1** | **Navigasi 3 Bagian Modal Kelola (Auto Scroll-Spy)** | Klik tombol **Kelola** pada baris kasus, lalu klik tab cepat (**1. Kejadian & Evaluasi**, **2. Problem & 4M Analysis**, **3. Action Plan & Status**) atau gulir isi jendela ke atas/bawah. | Sistem menggulir formulir secara halus ke bagian tujuan dan pill tab aktif beserta bilah progres otomatis mengikuti posisi guliran Anda. Seluruh investigasi terpadu dalam satu tombol **Kelola**. |
 | **2** | **Data Kejadian Otomatis (Auto-Fill)** | Periksa kolom **Occurance Place** (Location + Area), **Occurance Process** (Cara Pemeriksaan), **Production Date**, dan **Production Shift**. | Sistem mengisi seluruh kolom ini otomatis dari data input inspeksi Operator saat kasus didaftarkan ke Trouble Registration. |
 | **3** | **Evaluasi Personel, Kind of Problem & 4M Analysis** | Isi manual **Production Operator (Name/ID & Position)**, **Quality Inspector Founding/Outflow (Name/ID & SOY)**, jumlah **Repeated Claim / Problem**, lalu centang **Kind of Problem** (`Appr`, `Dim`, `Etc.`) dan **4M Analysis** (`Man`, `Machine`, `Material`, `Method`, `Etc.`). | Saat Anda mencentang **Etc.** atau **Other**, kotak teks keterangan otomatis terbuka mulus agar alasan tambahan dapat dicatat. |
 | **4** | **Jadwal Otomatis (+24H / +3D), Yokotenkai, Dokumen, Effectiveness & Status** | Isi tanggal **Actual** untuk **Containment (24H)**, **Document CARS Return (3 Days)**, dan **Countermeasure Adoption (3 Days)** (Target otomatis dihitung dari waktu input inspeksi), isi **Lesson & Learned**, **Yokotenkai**, centang **Review/Update Document** (`FMEA`, `Control Plan`, `Insp. Std`, `WI/Q-Point`, `Other`), centang **Effectiveness (After 3 Month)**, ubah **Status** (`Open / Investigasi / Countermeasure / Closed`), lalu klik **Simpan Semua Tindak Lanjut**. | Sistem menyimpan seluruh jejak investigasi ke database dan menyertakannya otomatis saat laporan diekspor ke Excel/CSV/PDF. |

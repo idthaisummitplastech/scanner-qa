@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import gsap from 'gsap';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -291,6 +292,9 @@ export const TroubleRegistrationPage: React.FC = () => {
     const [editModal, setEditModal] = useState<TroubleEditFormState | null>(null);
     const [activeSectionTab, setActiveSectionTab] = useState<'incident' | 'fourm' | 'action'>('incident');
     const modalScrollRef = useRef<HTMLDivElement>(null);
+    const modalProgressRef = useRef<HTMLDivElement>(null);
+    const programmaticScrollRef = useRef<boolean>(false);
+    const scrollRafRef = useRef<number | null>(null);
     const secIncidentRef = useRef<HTMLDivElement>(null);
     const secFourMRef = useRef<HTMLDivElement>(null);
     const secActionRef = useRef<HTMLDivElement>(null);
@@ -379,15 +383,127 @@ export const TroubleRegistrationPage: React.FC = () => {
         });
     };
 
+    const syncModalScrollSpy = useCallback(() => {
+        const container = modalScrollRef.current;
+        if (!container) return;
+
+        const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
+        const progress = Math.min(1, Math.max(0, container.scrollTop / maxScroll));
+        if (modalProgressRef.current) {
+            modalProgressRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
+        }
+
+        if (programmaticScrollRef.current) return;
+
+        // If scrolled near the bottom, activate section 3 cleanly
+        if (container.scrollTop + container.clientHeight >= container.scrollHeight - 28) {
+            setActiveSectionTab((prev) => (prev === 'action' ? prev : 'action'));
+            return;
+        }
+
+        // If scrolled near the very top, activate section 1 cleanly
+        if (container.scrollTop <= 16) {
+            setActiveSectionTab((prev) => (prev === 'incident' ? prev : 'incident'));
+            return;
+        }
+
+        const containerTop = container.getBoundingClientRect().top;
+        const anchorY = containerTop + Math.min(180, container.clientHeight * 0.28);
+        const sections: Array<{ id: 'incident' | 'fourm' | 'action'; el: HTMLDivElement | null }> = [
+            { id: 'incident', el: secIncidentRef.current },
+            { id: 'fourm', el: secFourMRef.current },
+            { id: 'action', el: secActionRef.current },
+        ];
+
+        let detected: 'incident' | 'fourm' | 'action' = 'incident';
+        for (const sec of sections) {
+            if (!sec.el) continue;
+            if (sec.el.getBoundingClientRect().top <= anchorY) {
+                detected = sec.id;
+            }
+        }
+        setActiveSectionTab((prev) => (prev === detected ? prev : detected));
+    }, []);
+
+    const handleModalScroll = useCallback(() => {
+        if (scrollRafRef.current !== null) return;
+        scrollRafRef.current = window.requestAnimationFrame(() => {
+            scrollRafRef.current = null;
+            syncModalScrollSpy();
+        });
+    }, [syncModalScrollSpy]);
+
+    const cancelProgrammaticScroll = useCallback(() => {
+        if (!programmaticScrollRef.current) return;
+        programmaticScrollRef.current = false;
+        if (modalScrollRef.current) {
+            gsap.killTweensOf(modalScrollRef.current);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (!editModal) {
+            programmaticScrollRef.current = false;
+            if (scrollRafRef.current !== null) {
+                window.cancelAnimationFrame(scrollRafRef.current);
+                scrollRafRef.current = null;
+            }
+            return;
+        }
+        // Reset scroll to top when opening a Trouble modal
+        const raf = window.requestAnimationFrame(() => {
+            if (modalScrollRef.current) {
+                modalScrollRef.current.scrollTop = 0;
+            }
+            if (modalProgressRef.current) {
+                modalProgressRef.current.style.transform = 'scaleX(0)';
+            }
+            setActiveSectionTab('incident');
+        });
+        return () => window.cancelAnimationFrame(raf);
+    }, [editModal?.id]);
+
     const scrollModalToSection = (sec: 'incident' | 'fourm' | 'action') => {
         setActiveSectionTab(sec);
+        const container = modalScrollRef.current;
         const target =
             sec === 'incident'
                 ? secIncidentRef.current
                 : sec === 'fourm'
                   ? secFourMRef.current
                   : secActionRef.current;
-        target?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' });
+        if (!container || !target) return;
+
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const rawTop = container.scrollTop + (targetRect.top - containerRect.top) - 12;
+        const clampedTop = Math.max(0, Math.min(rawTop, container.scrollHeight - container.clientHeight));
+
+        gsap.killTweensOf(container);
+        if (prefersReduced) {
+            container.scrollTop = clampedTop;
+            syncModalScrollSpy();
+            return;
+        }
+
+        programmaticScrollRef.current = true;
+        gsap.to(container, {
+            scrollTop: clampedTop,
+            duration: 0.62,
+            ease: 'power3.inOut',
+            overwrite: 'auto',
+            onUpdate: () => {
+                const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
+                const progress = Math.min(1, Math.max(0, container.scrollTop / maxScroll));
+                if (modalProgressRef.current) {
+                    modalProgressRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
+                }
+            },
+            onComplete: () => {
+                programmaticScrollRef.current = false;
+                syncModalScrollSpy();
+            },
+        });
     };
 
     const handleSaveEdit = async (e: React.FormEvent) => {
@@ -1112,17 +1228,28 @@ export const TroubleRegistrationPage: React.FC = () => {
             </div>
 
             {/* Unified Kelola Modal: Detail Kejadian + Evaluasi + Kind of Problem + 4M + Action Plan + Status */}
+            <AnimatePresence>
             {editModal && (
-                <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-                    <div
+                <motion.div
+                    initial={prefersReduced ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
+                >
+                    <motion.div
                         ref={editRef}
                         role="dialog"
                         aria-modal="true"
                         tabIndex={-1}
+                        initial={prefersReduced ? false : { opacity: 0, scale: 0.96, y: 14 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 10 }}
+                        transition={{ type: 'spring', stiffness: 360, damping: 30 }}
                         className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-2xl overflow-hidden focus:outline-none"
                     >
-                        {/* Modal Header + Quick-Jump Segmented Pills */}
-                        <div className="px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
+                        {/* Modal Header + Quick-Jump Segmented Pills + Real-Time Scroll Progress */}
+                        <div className="px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0 relative">
                             <div className="flex items-start justify-between gap-3">
                                 <div>
                                     <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
@@ -1147,27 +1274,49 @@ export const TroubleRegistrationPage: React.FC = () => {
                                     { id: 'incident', label: '1. Kejadian & Evaluasi' },
                                     { id: 'fourm', label: '2. Problem & 4M Analysis' },
                                     { id: 'action', label: '3. Action Plan & Status' },
-                                ] as const).map((tab) => (
-                                    <button
-                                        key={tab.id}
-                                        type="button"
-                                        onClick={() => scrollModalToSection(tab.id)}
-                                        className={`relative py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                                            activeSectionTab === tab.id
-                                                ? 'text-white'
-                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                        }`}
-                                    >
-                                        {activeSectionTab === tab.id && (
-                                            <motion.span
-                                                layoutId="trouble-modal-tab"
-                                                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                                                className="absolute inset-0 rounded-lg bg-teal-600 shadow-sm"
-                                            />
-                                        )}
-                                        <span className="relative z-10">{tab.label}</span>
-                                    </button>
-                                ))}
+                                ] as const).map((tab) => {
+                                    const isActive = activeSectionTab === tab.id;
+                                    return (
+                                        <button
+                                            key={tab.id}
+                                            type="button"
+                                            onClick={() => scrollModalToSection(tab.id)}
+                                            aria-current={isActive ? 'step' : undefined}
+                                            className={`relative py-2 px-2 rounded-lg text-[11px] font-bold transition-colors duration-200 cursor-pointer ${
+                                                isActive
+                                                    ? '!text-white'
+                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                            }`}
+                                        >
+                                            {isActive && (
+                                                <motion.span
+                                                    layoutId="trouble-modal-tab"
+                                                    transition={{
+                                                        type: 'spring',
+                                                        stiffness: 280,
+                                                        damping: 28,
+                                                        mass: 0.85,
+                                                    }}
+                                                    className="absolute inset-0 rounded-lg bg-teal-600 shadow-sm"
+                                                />
+                                            )}
+                                            <span
+                                                className="relative z-10"
+                                                style={isActive ? { color: '#ffffff' } : undefined}
+                                            >
+                                                {tab.label}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            {/* Smooth GPU scroll progress indicator */}
+                            <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-slate-200/70 dark:bg-slate-800/80 overflow-hidden">
+                                <div
+                                    ref={modalProgressRef}
+                                    style={{ transform: 'scaleX(0)', transformOrigin: 'left center' }}
+                                    className="h-full w-full bg-gradient-to-r from-teal-500 via-indigo-500 to-amber-500 will-change-transform"
+                                />
                             </div>
                         </div>
 
@@ -1177,6 +1326,9 @@ export const TroubleRegistrationPage: React.FC = () => {
                         >
                             <div
                                 ref={modalScrollRef}
+                                onScroll={handleModalScroll}
+                                onWheel={cancelProgrammaticScroll}
+                                onTouchStart={cancelProgrammaticScroll}
                                 className="flex-1 overflow-y-auto p-5 space-y-6 overscroll-contain"
                                 data-lenis-prevent
                             >
@@ -1818,9 +1970,10 @@ export const TroubleRegistrationPage: React.FC = () => {
                                 </button>
                             </div>
                         </form>
-                    </div>
-                </div>
+                    </motion.div>
+                </motion.div>
             )}
+            </AnimatePresence>
 
             {/* Hard Delete / Bulk Delete Confirmation */}
             {deleteConfirmIds && (

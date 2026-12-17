@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.22",
-  "versionCode": 24,
-  "notes": "APK System-QGate v2.0.22: Tambah modul Re-Occurrence Problem + Bell Alerts otomatis (>= 2x/hari) dengan Exploded Doughnut & Bar Chart animasi, Temporary Action mandiri di Riwayat Input & Dashboard, Trouble Registration terpadu (4M Analysis, Auto-Target +24H/+3D, Yokotenkai, Document Review & Effectiveness), serta modul CARS & Shorting Reports lengkap dengan Drag & Drop Template Builder dan Upload Dokumen (mendukung update in-place tanpa uninstall)."
+  "versionName": "2.0.23",
+  "versionCode": 25,
+  "notes": "APK System-QGate v2.0.23: Perbaikan scroll-spy real-time, animasi GSAP smooth scroll, progress bar halus, dan kontras teks tab aktif pada modal Kelola Trouble Registration (mendukung update in-place tanpa uninstall)."
 }

@@ -555,7 +555,13 @@ html:not(.dark) video {
   background-color: #000000 !important;
 }
 
-/* Ensure solid filled action buttons keep pure white text */
+/* Ensure solid filled action buttons & animated layoutId active pill tabs keep pure white text */
+html:not(.dark) button:has(> .bg-teal-600),
+html:not(.dark) button:has(> .bg-teal-600) *,
+html:not(.dark) button:has(> .bg-indigo-600),
+html:not(.dark) button:has(> .bg-indigo-600) *,
+html:not(.dark) button:has(> .bg-rose-600),
+html:not(.dark) button:has(> .bg-rose-600) *,
 html:not(.dark) .bg-teal-600,
 html:not(.dark) .bg-teal-500,
 html:not(.dark) .bg-teal-700,
