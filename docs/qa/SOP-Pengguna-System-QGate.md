@@ -1,128 +1,121 @@
 # SOP Pengguna System-QGate (Web & APK Android)
 
-**Versi Dokumen:** 2.0.19 (Terbaru · Panduan Bergambar)  
-**Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer  
-**Perangkat:** Browser Komputer/HP (Chrome, Edge, Firefox), PWA, dan Aplikasi Android APK (Honeywell EDA52)
+**Versi Dokumen:** 2.0.21 (Panduan Lengkap Bergambar & Penanda Langkah)  
+**Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer / Supplier  
+**Perangkat:** Browser Komputer/HP (Chrome, Microsoft Edge, Firefox), PWA, dan APK Android (Honeywell EDA52)
 
-> **Cara Mengunduh SOP Ini (Khusus Super Admin):** Buka kategori **Admin** di navigasi kiri -> **Panduan & SOP** (atau klik nama akun di kanan atas -> **Panduan & Unduh SOP**), lalu klik tombol **Unduh PDF**.
+> **Cara Mengunduh SOP Ini (Khusus Super Admin):** Buka kategori **Admin** di navigasi kiri -> **Panduan & SOP** (atau klik nama akun di kanan atas -> **Panduan & Unduh SOP**), lalu klik **Unduh PDF** untuk memperoleh versi cetak lengkap dengan 17 gambar berpenanda dan tabel penjelasan detail.
 
 ---
 
-## 1. Tujuan & Gambaran Umum
+## 1. Tujuan, Tampilan Utama & Navigasi Aplikasi
 
-System-QGate adalah aplikasi resmi pencatatan inspeksi kualitas harian (IRQ), pemutaran video SOP kerja, pencetakan label barcode/QR, pelacakan masalah kualitas (**Trouble Registration**), dan pemantauan kinerja kualitas secara langsung.
+System-QGate adalah aplikasi resmi pencatatan inspeksi kualitas harian (**IRQ**), pemutaran video SOP kerja sesuai Part Number, pencetakan label Barcode & QR Code A4, pelacakan kasus masalah kualitas (**Trouble Registration**), dan pemantauan kinerja kualitas lintas plant.
 
-Seluruh tampilan aplikasi mendukung **Mode Terang** dan **Mode Gelap**, menampilkan **Indikator Koneksi & Kecepatan Jaringan** di bagian atas layar, **Pencarian Menu Cepat (`Ctrl+K` / tombol `Cari Cepat`)**, **Bilah Bawah Efek Kaca Mengambang (*Floating Bottom Dock*)** di HP/APK, serta memakai **Navigasi Kiri Dua Tingkat otomatis tersembunyi (*auto-hide*)** di komputer — arahkan kursor atau klik ikon kategori di bilah tipis kiri untuk membuka daftar menu, dan panel menu akan menutup kembali otomatis begitu halaman dipilih atau kursor menjauh agar area kerja tetap lega.
+Seluruh halaman mendukung **Mode Terang** dan **Mode Gelap**, pencarian cepat menu (`Ctrl+K` / tombol `Cari Cepat`), indikator kecepatan jaringan langsung, serta **Navigasi Kiri Dua Tingkat otomatis tersembunyi (*auto-hide*)** agar layar inspeksi tetap lega.
 
 ![Navigasi Utama, Side Nav Auto-Hide, Bilah Atas & Lonceng Notifikasi](images/02-navigasi-utama.png)
 
-**Keterangan Angka pada Gambar:**
-1. **Kategori Side Nav (Ops, Plant, Admin):** Arahkan kursor atau klik ikon untuk membuka daftar menu.
-2. **Panel Menu Melayang:** Daftar menu lengkap per kategori yang otomatis tertutup setelah dipilih.
-3. **Shortcut Bilah Atas:** Akses 1-klik ke **Input Inspeksi** dan **Trouble Registration** (Leader ke atas).
-4. **Status Jaringan & Lonceng Notifikasi:** Memantau kecepatan koneksi real-time dan notifikasi pengajuan edit Supervisor.
-5. **Menu Akun Kanan Atas:** Buka Portal SOP (khusus Super Admin), ganti kata sandi, atau keluar sesi.
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Kategori Side Nav (Ops, Plant, Admin)** | Arahkan kursor mouse atau klik salah satu ikon kategori di bilah kiri tipis (`Ops`, `Plant`, atau `Admin`). | Sistem membuka panel menu melayang berisi daftar menu sesuai hak akses peran Anda dan menyembunyikan kategori yang tidak diizinkan. |
+| **2** | **Panel Menu Melayang (*Auto-Hide*)** | Klik menu tujuan (mis. **Trouble Registration**, **Input Inspeksi**, atau **Riwayat Input**). | Sistem langsung membuka halaman tersebut lalu **menutup panel menu kiri secara otomatis** begitu halaman dipilih atau kursor menjauh agar ruang kerja tetap luas. |
+| **3** | **Shortcut Bilah Atas** | Klik tombol cepat **Input Inspeksi** atau **Trouble Registration** (khusus Leader ke atas). | Sistem membawa Anda langsung 1-klik ke form input atau daftar kasus trouble tanpa perlu membuka side nav berulang kali. |
+| **4** | **Kecepatan Jaringan & Lonceng Notifikasi** | Lihat angka Mbps/ms untuk cek kondisi Wi-Fi, atau klik ikon **Lonceng** saat muncul angka merah. | Sistem mengukur ping ke server secara berkala aman (LAN maupun Internet) dan menampilkan notifikasi pengajuan ubah data operator kepada Supervisor/Admin secara real-time. |
+| **5** | **Menu Akun Kanan Atas** | Klik nama akun Anda di pojok kanan atas untuk ganti kata sandi, buka **Panduan & SOP** (khusus Super Admin), atau keluar sesi. | Sistem menutup sesi login dengan aman dan membersihkan status aktif perangkat saat Anda memilih keluar. |
 
 ---
 
-## 2. Pembagian Peran & Menu yang Tersedia
+## 2. Pembagian Peran & Hak Akses per Plant
 
-Setiap pengguna hanya melihat menu sesuai tugasnya agar tampilan tetap rapi dan mudah dipakai:
+Setiap akun hanya melihat menu sesuai tugasnya dan dikunci sesuai penempatan plant agar data **KIIC**, **GIIC**, dan **Customer** tidak pernah tercampur:
 
-| Peran (Role) | Menu Utama yang Dapat Diakses | Hak Khusus |
+| Peran (Role) | Menu yang Dapat Diakses | Aturan Penguncian & Hak Khusus |
 | :--- | :--- | :--- |
-| **Operator** | Scanner Mode, Input Inspeksi, Riwayat Input (milik sendiri) | **Terkunci ketat sesuai penempatan Plant akun & lokasi GPS:** Operator **KIIC** hanya bisa input di **KIIC** (otomatis terblokir bila GPS mendeteksi berada di **GIIC** atau memindai data GIIC); Operator **GIIC** hanya bisa input di **GIIC**; pengecualian untuk Operator penempatan **Customer / Supplier** (di luar KIIC & GIIC). Dapat ajukan edit (maks. 24 jam). |
-| **Leader** | Scanner Mode, Input Inspeksi, Riwayat Input, **Trouble Registration**, Dashboard Inspeksi | Dapat melihat riwayat area & **menandai / mengelola / mengekspor Trouble Registration**. |
-| **Supervisor** | Semua menu Operasional + persetujuan edit operator + akses pantau KIIC & GIIC | Menerima **notifikasi lonceng** saat operator mengajukan perubahan, edit langsung, dan kelola Trouble Registration. |
-| **Admin QC** | Data Master (KIIC & GIIC), Cetak Barcode A4, Import Excel, Manajemen User, Trouble Registration, Dashboard, Folders & Videos | Menambah/mengatur akun operator (termasuk penempatan KIIC, GIIC, atau Customer), mengelola master data & cetak barcode. |
-| **GM (General Manager)** | **Dashboard Inspeksi saja** | Tampilan ringkas khusus eksekutif: KPI kualitas, tren NG Rate, Pareto, dan **Deteksi NG Berulang** lintas plant. |
-| **Super Admin** | Seluruh menu + Manajemen Role + Audit Log + **Monitor User Aktif** + **API Studio** + **Server & APK Config** + **Panduan & Unduh SOP** | Memantau semua pengguna aktif di Web/APK, membuat endpoint API baca-saja untuk IT eksternal, mengatur alamat server LAN / domain internet untuk APK Android, serta **satu-satunya peran yang dapat mengakses & mengunduh dokumen SOP**. |
+| **Operator** | Scanner Mode, Input Inspeksi, Riwayat Input (milik sendiri) | **Terkunci ketat per Plant & GPS:** Operator **KIIC** hanya bisa input di **KIIC** (otomatis terblokir jika GPS terdeteksi di **GIIC** atau memindai Location/Part GIIC); Operator **GIIC** hanya bisa input di **GIIC**; pengecualian khusus akun penempatan **Customer / Supplier** (di luar KIIC & GIIC). Bisa ajukan koreksi dalam 24 jam. |
+| **Leader** | Scanner Mode, Input Inspeksi, Riwayat Input, **Trouble Registration**, Dashboard Inspeksi | Dapat melihat riwayat area, **memilih Location manual di form input**, serta **menandai, mengelola, menghapus massal, dan mengekspor Trouble Registration**. |
+| **Supervisor** | Semua menu Operasional + persetujuan edit operator + akses pantau KIIC & GIIC | Menerima **notifikasi lonceng** tiap ada pengajuan edit operator, membandingkan data Sebelum vs Sesudah, menyetujui/menolak perubahan, dan mengelola Trouble Registration. |
+| **Admin QC** | Data Master (KIIC & GIIC), Cetak Barcode A4, Import Excel, Manajemen User, Trouble Registration, Dashboard, Folders & Videos | Dapat **menambah akun baru**, mengatur penempatan **KIIC / GIIC / Customer**, menyalin master antar plant, serta mencetak barcode A4. |
+| **GM (General Manager)** | **Dashboard Inspeksi saja** | Tampilan eksekutif terfokus pada KPI kualitas, NG Rate, Pareto, dan **Deteksi NG Berulang (Repeat NG)** lintas plant. |
+| **Super Admin** | Seluruh menu + Manajemen Role + Audit Log + **Monitor User Aktif** + **API Studio** + **Server & APK Config** + **Panduan & SOP** | Satu-satunya peran yang dapat mengakses & mengunduh **SOP**, mengatur endpoint API eksternal, memantau user online, dan mengganti URL server untuk APK. |
 
 ---
 
-## 3. Cara Masuk (Login) & Memasang APK Android
+## 3. Cara Masuk (Login) & Pemasangan APK Android (Honeywell EDA52)
 
-### 3.1 Login di Komputer / Browser HP
-1. Buka alamat aplikasi System-QGate melalui Chrome, Microsoft Edge, atau Firefox.
-2. Masukkan **Username / NIK** dan **Password** Anda.
-   - *Ingat Username & Autofill Aman:* Centang **Ingat NIK / Username** agar NIK/Username langsung terisi pada kunjungan berikutnya. Penyimpanan sandi dikelola aman & terenkripsi melalui **Google Password Manager / Pengelola Sandi Browser** (di Chrome/Edge HTTPS atau Autofill Android), tidak pernah disimpan sebagai teks mentah oleh aplikasi.
-   - *Catatan:* Tombol **Masuk** baru dapat diklik setelah Username dan Password terisi lengkap.
-3. Jika akun Anda mengaktifkan keamanan 2 langkah (MFA), masukkan kode 6 angka dari aplikasi Authenticator ke **6 kotak Domino interaktif** (mendukung pindah kotak otomatis dan tempel/paste langsung 6 digit).
+### 3.1 Login di Komputer, Browser HP, atau APK
 
 ![Halaman Login System-QGate](images/01-login-screen.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Kolom NIK/Username, `(2)` Kolom Password, `(3)` Centang **Ingat NIK / Username**, `(4)` Tombol **Masuk**.
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Kolom NIK / Username** | Ketik NIK karyawan atau Username resmi akun Anda. | Sistem menerima identitas akun dan mengenali apakah perangkat sedang berjalan di browser web, PWA, atau APK Android. |
+| **2** | **Kolom Password** | Ketik password akun Anda. Anda dapat menyetujui prompt browser/Android (*Google Password Manager*) untuk menyimpan sandi dengan aman. | Password disamarkan dan divalidasi secara terenkripsi di server. Sistem tidak pernah menyimpan password dalam teks biasa; pengisian otomatis selanjutnya dikelola aman oleh browser/Android. |
+| **3** | **Centang Ingat NIK / Username** | Centang kotak **Ingat NIK / Username** sebelum menekan Masuk jika memakai HP/PC pribadi. | Sistem menyimpan Username/NIK di penyimpanan perangkat agar kunjungan berikutnya langsung terisi tanpa mengetik ulang. |
+| **4** | **Tombol Masuk (Catch-Guard)** | Pastikan Username dan Password sudah terisi lengkap lalu klik **Masuk**. Jika MFA aktif, lanjutkan dengan mengisi 6 kotak Domino kode Authenticator. | Sebelum Username & Password terisi, tombol akan menghindar saat disentuh (*catch guard*) untuk mencegah kirim form kosong. Jika valid, sistem menerbitkan token sesi dan langsung mengarahkan ke menu utama sesuai Role Anda. |
 
-### 3.2 Memasang & Menggunakan APK di Honeywell EDA52 / HP Android
-1. Buka halaman **Unduh Aplikasi Android** dari menu akun atau langsung ke `/download-app`, lalu unduh file **System-QGate.apk** (atau pindai QR Code di halaman tersebut).
-2. Jika Android menampilkan peringatan keamanan, pilih **Setelan -> Izinkan dari sumber ini**.
-3. Setelah terpasang, buka aplikasi **System-QGate** — aplikasi **otomatis terhubung ke server aktif** tanpa perlu mengetik alamat manual.
-4. **Update Tanpa Uninstall:** Setiap ada pembaruan APK versi baru, cukup unduh dan pasang langsung menimpa versi lama (*in-place update*) tanpa perlu menghapus aplikasi lama agar sesi login, pengaturan URL server, dan antrean offline tetap aman.
-5. Navigasi cepat tersedia lewat **Bottom Tab Bar (bilah bawah efek kaca)** untuk berpindah 1 ketukan antara **Input**, **Riwayat**, **Scanner**, **Analitik**, dan **Menu**.
-6. **Aturan Penting Laser Scanner Honeywell EDA52:**
-   - Pada perangkat **Honeywell EDA52**, modul laser 2D di ujung atas berbagi jalur hardware dengan kamera belakang HP. Jika fitur **Kamera HP** sedang aktif, laser bawaan otomatis terkunci oleh sistem Android sampai kamera ditutup.
-   - Karena itu, pada APK **System-QGate v2.0.4+** mode **Scanner Mode** otomatis memakai mode **Scanner (Laser)** (kamera HP dimatikan) dan jendela scan otomatis mengutamakan **Laser Honeywell**. Gunakan kamera HP hanya saat memang tidak memakai laser.
-   - Jika Anda mengakses aplikasi melalui **Browser Chrome / PWA** (bukan APK), browser Android tidak dapat mengakses API Intent Honeywell langsung. Pastikan pengaturan **Honeywell Settings -> Scanning -> Internal Scanner -> Default profile -> Data Processing Settings -> Wedge** dalam keadaan **ON (Aktif)** dan kursor fokus pada kotak input agar hasil tembakan laser langsung masuk.
-7. Jika nanti alamat server berpindah ke domain Internet (`https://...`), APK akan **otomatis berpindah** mengikuti pengaturan dari Super Admin. **Tidak ada menu ubah server tanpa login**, dan perubahan alamat server secara manual maupun terpusat (**Server & APK Config** / **Atur URL Server Perangkat**) **hanya dapat diakses oleh Super Admin setelah login**.
+> **Catatan Keamanan URL Server:** Pada layar login tidak ada tombol ubah alamat server tanpa login. Pengaturan atau perpindahan URL server APK hanya dapat dilakukan oleh **Super Admin setelah berhasil login**.
+
+### 3.2 Mengunduh & Memasang APK Android (Tanpa Uninstall Saat Update)
+
+Menu: **Unduh Aplikasi Android** (`/download-app`)
+
+![Halaman Unduh APK Android, Link Berbagi & QR Code](images/16-download-apk-update.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Badge Versi Rilis APK** | Periksa nomor versi yang tampil (mis. `v2.0.21 (23)`). | Sistem membaca metadata `release.json` dan file APK aktif di server untuk memastikan installer siap unduh dan cocok untuk **update menimpa langsung (*in-place update*)**. |
+| **2** | **Tombol Unduh System-QGate.apk** | Tekan tombol hijau **Unduh System-QGate.apk**. Jika Android meminta izin pertama kali, pilih **Setelan -> Izinkan dari sumber ini**, lalu tekan **Install / Update**. | Karena `applicationId` (`com.qgate.inspection`), `versionCode` yang selalu naik, dan kunci tanda tangan (*keystore*) selalu konsisten, Android menimpa APK lama **tanpa uninstall** sehingga sesi login, URL server, dan antrean offline tetap aman. |
+| **3** | **Tombol Salin Link Unduhan** | Klik untuk menyalin tautan unduhan langsung ke clipboard, lalu kirim lewat WhatsApp atau grup tim QC. | Sistem menyalin tautan HTTP/HTTPS server aktif sehingga perangkat lain bisa langsung mengunduh file `.apk` terbaru. |
+| **4** | **QR Code Unduh di HP** | Arahkan kamera HP / Honeywell ke QR Code di kanan layar untuk membuka tautan unduhan langsung di perangkat Android. | Sistem menyematkan alamat unduhan aktif ke dalam QR Code secara dinamis sesuai domain/IP yang dipakai. |
+
+### 3.3 Tampilan Responsif HP / Honeywell EDA52 & Aturan Laser Bawaan
+
+![Tampilan Mobile / APK Input Inspeksi & Floating Bottom Tab Bar](images/17-mobile-apk-bottom-dock.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tombol Scan Kamera Location / Area** | Tekan **Tembak Laser Honeywell** (jika muncul di APK pada unit EDA52) atau tekan pelatuk fisik laser di samping perangkat, atau klik **Scan Kamera Location / Area** bila memakai kamera belakang HP. | **Penting pada Honeywell EDA52:** Sensor laser 2D dan kamera belakang berbagi jalur hardware. Saat kamera dibuka, laser terkunci otomatis sampai kamera ditutup. Pada APK, sistem memprioritaskan jembatan native Intent laser Honeywell (`QGateHoneywell`) agar scan langsung terbaca ke kolom target. |
+| **2** | **Kolom Area Kerja (Otomatis dari Location)** | Setelah memindai barcode Location, cek bahwa **Area Kerja** otomatis terisi (Operator tidak bisa mengetik atau memilih manual). | Sistem mencocokkan barcode Location ke Data Master, mengisi **Area Kerja** otomatis, mengunci kolom terhadap kesalahan pilih, serta langsung memvalidasi kecocokan **Plant akun & koordinat GPS** (untuk Operator). |
+| **3** | **Floating Bottom Tab Bar (Bilah Bawah Kaca)** | Ketuk 1 kali ikon tab di bilah kaca mengambang bawah untuk berpindah cepat antara **Input**, **Riwayat**, **Trouble** (Leader+), **Dashboard**, dan **Menu**. | Sistem menyediakan jarak bawah (*safe padding*) agar tombol aksi seperti **Kirim Data Inspeksi** atau **Keluar** tidak pernah tertutup oleh bilah navigasi bawah di layar HP maupun Honeywell EDA52. |
+
+> **Jika Membuka lewat Browser Chrome / PWA (Bukan APK):** Pastikan pengaturan perangkat **Honeywell Settings -> Scanning -> Internal Scanner -> Default profile -> Data Processing Settings -> Wedge** aktif (**ON**) agar tembakan laser masuk ke kotak penerima.
 
 ---
 
-## 4. Prosedur Input Inspeksi Harian (Operator / Leader)
+## 4. Prosedur Input Inspeksi Harian (Operator / Leader / Staff)
 
 Menu: **Input Inspeksi** (`/inspections/new`)
 
-### Langkah 1 — Isi Location & Area Kerja (Scan Barcode / Pilih Manual Non-Operator)
-1. Posisi kolom **Location** ditempatkan lebih dahulu sebelum **Area Kerja** agar alur pemilihan pos lebih jelas:
-   - **Untuk Operator:** Kolom **Location** dan **Area Kerja** terkunci dari pilih manual untuk mencegah salah pilih lokasi; gunakan scan barcode **Location** agar **Location** dan **Area Kerja** terisi otomatis.
-   - **Untuk Peran Selain Operator (Leader, Supervisor, Admin QC, Super Admin):** Selain menggunakan scan barcode/laser, Anda juga dapat **memilih `Location` secara manual lewat dropdown**. Jika Location tercatu ke 1 Area Kerja di Data Master, **Area Kerja otomatis terisi dan terkunci**; jika Location diset **Berlaku di Semua Area**, Anda juga dapat memilih **Area Kerja** secara manual dari dropdown.
-2. Pindai label barcode/QR **Location** menggunakan salah satu cara berikut:
-   - **Tombol fisik scanner Honeywell EDA52** di sisi kanan/kiri perangkat (langsung memancarkan laser 2D di ujung atas perangkat tanpa perlu klik kolom apa pun), **ATAU**
-   - Tombol **Tembak Laser Honeywell** di layar (khusus perangkat PDT Honeywell; laser otomatis padam begitu barcode terbaca atau setelah 5 detik), **ATAU**
-   - Tombol **Scan Kamera Location / Area** pada layar jika memakai kamera belakang HP/laptop.
-3. Begitu **Location** berhasil dipindai atau dipilih:
-   - **Location** dan **Area Kerja** yang terhubung langsung terisi otomatis!
-   - Pilihan ini **tersimpan terus** untuk inspeksi berikutnya sehingga Anda tidak perlu scan ulang setiap batch.
-   - Jika berpindah pos/area, cukup scan atau pilih **Location** yang baru, maka lokasi langsung berpindah otomatis.
-
-### Langkah 2 — Pilih atau Scan Part Number Tanpa Klik Ulang
-1. Setelah **Location** dan **Area Kerja** terisi:
-   - Daftar dan pencarian **Part Number** otomatis hanya menampilkan part dari **Plant** milik Location tersebut (**KIIC** hanya menampilkan part KIIC; **GIIC** hanya menampilkan part GIIC).
-   - **Scan Langsung Tanpa Klik Ulang (Honeywell Laser / Kamera):** Begitu Location & Area terisi, Anda cukup **langsung tembakkan laser scanner ke barcode Part** (tanpa perlu menekan tombol/kotak input Part terlebih dahulu), atau jika memakai modal kamera HP, kamera tetap terbuka otomatis untuk langsung memindai barcode Part lalu menutup sendiri begitu Part terpilih.
-2. **Pengaman Urutan Input:** Sebelum Part Number dipilih, kolom **Cara Pemeriksaan, Total OK, Total NG, dan Rincian NG** akan terkunci otomatis agar tidak pernah terjadi input tanpa Part Number.
+### Langkah 1 & 2 — Scan Location, Area Kerja Otomatis & Scan/Pilih Part Number
 
 ![Input Inspeksi: Scan Location, Area Kerja Otomatis & Scan/Cari Part Number](images/03-input-inspeksi-location-part.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Tombol **Scan Kamera** / penerima laser EDA52, `(2)` Kolom **Location**, `(3)` Kolom **Area Kerja** otomatis terisi dari Location, `(4)` Kolom **Cari / Scan Part Number**.
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tombol Scan Kamera / Penerima Laser** | Pindai label barcode **Location** menggunakan pelatuk fisik laser Honeywell EDA52, tombol **Tembak Laser**, atau klik **Scan Kamera Location / Area**. | Sistem menonaktifkan keyboard virtual (`inputMode="none"`) pada kotak penerima agar layar HP tidak tertutup popup keyboard, mendeteksi kode barcode Location, dan langsung mengisi pasangan Location & Area Kerja. |
+| **2** | **Kolom Location (Paling Awal)** | **Operator:** Wajib lewat scan barcode (dropdown terkunci). **Leader ke atas:** Dapat memilih **Location** secara manual dari dropdown atau scan barcode. | Sistem menyimpan Location & Area terpilih secara persisten di perangkat sehingga batch berikutnya **tidak perlu scan Location ulang** sampai Anda memindai atau memilih Location baru. |
+| **3** | **Kolom Area Kerja (Otomatis Terisi)** | Pastikan nama Area Kerja yang tampil sudah sesuai dengan pos kerja Anda saat ini. | Jika Location di Data Master tercatu ke 1 Area Kerja, kolom otomatis terkunci ke area tersebut. Jika Location bertipe **Semua Area**, peran Leader ke atas dapat memilih Area Kerja manual dari dropdown. Sistem juga memblokir input jika Operator **KIIC** memindai/berada di **GIIC** (dan sebaliknya), kecuali akun penempatan **Customer / Supplier**. |
+| **4** | **Kolom Cari / Scan Part Number** | Setelah Location & Area terisi, **langsung tembakkan laser ke barcode Part** (tanpa perlu mengklik kolom ini lagi), atau ketik/pilih dari daftar. | Daftar Part otomatis **tersaring hanya untuk Plant aktif milik Location tersebut** (part KIIC tidak muncul saat sedang di GIIC). Sebelum Part Number terpilih, seluruh kolom jumlah (**Total OK**, **Total NG**, **Cara Pemeriksaan**) dikunci otomatis untuk mencegah input tanpa Part. |
 
-### Langkah 3 — Isi Hasil Pemeriksaan
-- **Pemeriksaan Reguler (Visual / Dimensional / dll.):**
-  1. Masukkan **Total OK** (jumlah part bagus).
-  2. Masukkan **Total NG** (jumlah part cacat). *(Kolom Catatan Part opsional dan OK Setelah Perbaikan terpisah sudah disederhanakan; catatan posisi NG cukup diisi pada kolom **Remark** di dalam rincian NG).*
-- **Pemeriksaan SME Check:**
-  1. Pilih Cara Pemeriksaan **SME Check**.
-  2. Kolom jumlah OK/NG tidak perlu diisi (otomatis `0`); cukup unggah **1 sampai 3 foto** (maks. **1 MB per foto**) lewat tombol **Kamera** atau **Galeri**.
-
-### Langkah 4 — Isi Detail NG, Spesifik Part NG, Remark, & Foto per Detail NG
-Apabila **Total NG > 0**, bagian **Rincian Jenis NG** akan muncul otomatis:
-1. Pilih **Jenis NG** (daftar jenis NG yang paling sering muncul pada part tersebut ditaruh paling atas).
-2. Pilih **Spesifik Part NG** dari daftar pilihan (**select dropdown**) sesuai master subpart pada part tersebut.
-3. Masukkan **Qty NG**, **Repair OK** (jumlah NG yang berhasil diperbaiki langsung), dan **Remark** (catatan tambahan posisi/detail). Pastikan total Qty NG di rincian sama dengan Total NG di atas.
-4. Unggah **Foto Bukti NG** langsung di dalam baris Detail NG tersebut:
-   - **Maksimal 3 foto untuk setiap Detail NG**, ukuran maksimal **1 MB per foto** (aplikasi akan mengompres foto kamera secara otomatis agar ringan).
-   - Jika dalam 1 part ditemukan lebih dari satu jenis NG, klik **+ Tambah Jenis NG** — baris Detail NG kedua juga memiliki slot upload **3 foto terpisah** sendiri!
-5. Jika masih ada part lain yang diperiksa pada batch yang sama, klik **+ Tambah Part**. Setelah lengkap, tekan **Kirim Data Inspeksi**:
-   - Jika ada kolom yang belum diisi atau jumlah belum sesuai, layar **otomatis bergulir tepat ke kolom yang bermasalah** dan ringkasan error muncul di dekat tombol **Kirim Data Inspeksi** agar langsung terlihat.
-   - Begitu pengiriman **berhasil**, seluruh isian part dan jumlah **langsung di-reset otomatis** (siap untuk batch berikutnya dengan ID pengiriman baru), sementara **Location & Area Kerja tetap dipertahankan** sampai Anda scan atau memilih Location/Area baru.
+### Langkah 3 & 4 — Cara Pemeriksaan, Rincian NG, Spesifik Part NG, 3 Foto per NG & Kirim
 
 ![Rincian Jenis NG, Spesifik Part NG, Upload Maksimal 3 Foto per Detail NG & Tombol Kirim](images/04-input-inspeksi-detail-ng-foto.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Pilih **Jenis NG**, `(2)` Pilih **Spesifik Part NG**, `(3)` Unggah maks. **3 Foto Bukti** khusus Detail NG ini (maks. 1 MB/foto), `(4)` Klik **Kirim Data Inspeksi**.
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Dropdown Jenis NG** | Setelah mengisi **Total OK** dan **Total NG > 0**, pilih **Jenis NG** pada baris Rincian Jenis NG yang muncul di bawah kartu part. *(Jika memilih Cara Pemeriksaan **SME Check**, kolom qty otomatis `0` dan cukup unggah 1–3 foto pemeriksaan).* | Sistem mengurutkan **Jenis NG yang paling sering muncul pada Part tersebut di bagian paling atas** agar operator lebih cepat memilih tanpa menelusuri daftar panjang. |
+| **2** | **Dropdown Spesifik Part NG** | Pilih bagian spesifik part yang mengalami cacat dari dropdown **Spesifik Part NG** (subpart). Masukkan juga **Qty NG**, **Repair OK** (jumlah berhasil diperbaiki langsung), dan **Remark** (keterangan posisi/catatan). | Daftar **Spesifik Part NG** otomatis difilter sesuai master relasi Part tersebut. Sistem memvalidasi bahwa **total Qty NG seluruh baris rincian wajib sama persis dengan angka Total NG** di bagian atas. |
+| **3** | **Unggah Foto Detail NG (Maks. 3 Foto/Detail)** | Klik **Kamera** atau **Galeri** langsung di dalam blok Detail NG ini (maksimal **3 foto** ukuran maks. **1 MB/foto**). Jika dalam 1 part ada lebih dari 1 jenis NG, klik **+ Tambah Jenis NG** untuk membuka blok Detail NG baru dengan slot 3 foto tersendiri. | Sistem secara otomatis mengompres foto resolusi besar dari kamera Android/EDA52 hingga <= 1 MB sebelum diunggah, menyimpan foto terpisah per masing-masing Detail NG, dan menampilkannya kembali pada Riwayat maupun Popup Repeat NG. |
+| **4** | **Tombol Kirim Data Inspeksi** | Klik **+ Tambah Part** jika ada part lain dalam 1 batch, atau klik **Kirim Data Inspeksi** jika semua sudah lengkap. | Jika ada kolom yang kurang/tidak seimbang, **layar otomatis menggulirkan tepat ke kolom yang salah** disertai pesan ringkas non-IT di dekat tombol kirim. Bila berhasil dikirim, sistem membangkitkan **ID Pengiriman baru**, **mereset seluruh isian Part & angka menjadi kosong kembali**, dan **tetap mempertahankan Location & Area Kerja** agar siap untuk inspeksi batch berikutnya. |
 
 ---
 
-## 5. Aturan Tanggal Kerja, Shift Otomatis, & Input Di Luar Jam Kerja
+## 5. Aturan Tanggal Kerja, Shift Otomatis, & Mode Offline
 
-Kolom **Tanggal Kerja** dan **Shift** diisi otomatis membaca jam resmi WIB agar pencatatan kualitas 1 hari produksi tetap rapi dan akurat:
+### 5.1 Perhitungan Tanggal Kerja & Shift Otomatis (WIB)
+
+Kolom **Tanggal Kerja** (nonaktif/otomatis) dan **Shift** dibaca dari jam resmi **WIB** agar 1 hari kualitas selalu genap 24 jam dari pukul **08:00 hari ini sampai 07:59 keesokan paginya**:
 
 | Jam Input (WIB) | Kategori Waktu | Masuk ke Shift | Masuk ke Tanggal Kerja |
 | :--- | :--- | :--- | :--- |
@@ -132,139 +125,171 @@ Kolom **Tanggal Kerja** dan **Shift** diisi otomatis membaca jam resmi WIB agar 
 | **00:00 – 05:00 WIB** | Jam kerja normal Shift 2 lewat tengah malam | **Shift 2 (Night Shift)** | **Tanggal Kemarin (H-1)** |
 | **05:01 – 07:59 WIB** | Lembur / di luar jam normal Shift 2 | **Shift 2 (Night Shift)** | **Tanggal Kemarin (H-1)** |
 
-> **Penjelasan Singkat:** Input di luar jam kerja normal **TIDAK akan lompat ke hari berikutnya**. Satu hari kualitas penuh dihitung dari pukul **08:00 hari ini sampai 07:59 keesokan paginya** (Shift 1 + lembur + Shift 2 + lembur) agar laporan harian selalu genap 24 jam.
+> **Penjelasan Input di Luar Jam Kerja:** Operator yang menginput pada jam lembur (mis. `18:30 WIB` atau `06:15 WIB` maupun shift malam melaporkan di pagi hari sebelum `08:00 WIB`) tetap masuk ke shift dan tanggal kerja harian yang benar. Namun jika laporan baru diinput pukul **`08:15 WIB` keesokan paginya**, jam tersebut sudah masuk ke **Shift 1 tanggal baru**.
+
+### 5.2 Mode Antrean Offline (Saat Wi-Fi Pabrik Putus / Server Restart)
+1. **Yang Anda Lakukan:** Tetap tekan **Kirim Data Inspeksi** seperti biasa meskipun koneksi terputus atau server sedang gangguan.
+2. **Yang Sistem Kerjakan:** Data batch lengkap beserta seluruh foto Detail NG disimpan aman ke memori lokal perangkat dalam **Antrean Sinkronisasi Offline** dengan mencatat **stempel jam & tanggal persis saat Anda menekan kirim**.
+3. **Hasilnya:** Begitu Wi-Fi atau server kembali normal (atau saat Anda menekan **Kirim Sekarang**), antrean terkirim otomatis ke database memakai **jam input asli, shift asli, dan tanggal kerja asli** (tidak berubah menjadi jam saat Wi-Fi menyala).
 
 ---
 
-## 6. Mode Offline & Sinkronisasi Otomatis (Saat Internet / Server Mati)
-
-Jika Wi-Fi pabrik putus atau server sedang gangguan saat Anda menekan **Simpan Data Inspeksi**:
-1. Data inspeksi beserta **seluruh foto NG** tidak akan hilang! Aplikasi menyimpannya aman di memori perangkat (antrean offline) dan mencatat **jam serta tanggal persis saat Anda menekan simpan**.
-2. Di bagian atas halaman **Input Inspeksi** akan muncul kotak **Antrean Sinkronisasi Offline** yang menampilkan jumlah laporan yang menunggu dikirim.
-3. Begitu koneksi Wi-Fi / server kembali normal, aplikasi akan **mengirim data tersebut secara otomatis** (atau Anda bisa menekan tombol **Kirim Sekarang**).
-4. Di database, laporan tetap tersimpan menggunakan **jam input asli, tanggal kerja asli, dan shift asli** saat Anda menginput — bukan jam saat koneksi pulih.
-
----
-
-## 7. Riwayat Input, Pengajuan Edit, & Notifikasi Supervisor
+## 6. Riwayat Input, Antrean Approval Perubahan & Lonceng Supervisor
 
 Menu: **Riwayat Input** (`/inspections`)
 
-1. **Mencari Data:** Gunakan kolom pencarian cepat (kode struk/receipt, part number, model) serta filter **Plant (KIIC / GIIC / Customer)**, **Area Kerja**, **Tanggal**, **Shift**, dan **Status NG**.
-2. **Ekspor Laporan:** Klik tombol **Ekspor** di kanan atas untuk mengunduh laporan dalam format **Excel (.xlsx)**, **CSV (.csv)**, atau **PDF (.pdf)**.
-3. **Ajukan Perubahan (Operator):** Dalam **24 jam** setelah input, operator dapat menekan **Ajukan Ubah**, memperbaiki angka/Spesifik Part NG/foto NG, lalu mengisi alasan perubahan.
-4. **Notifikasi Supervisor:** Setiap pengajuan edit dari operator langsung memunculkan angka merah pada **ikon Lonceng (Notifikasi)** di bagian atas layar Supervisor/Admin. Supervisor dapat membandingkan data *Sebelum vs Sesudah* lalu memilih **Setujui** atau **Tolak**.
-
 ![Riwayat Input: Ekspor Laporan, Tab Antrean Approval, Filter Status Trouble & Tombol Tandai Trouble](images/05-riwayat-dan-trouble-toggle.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Tombol **Ekspor** (Excel / CSV / PDF), `(2)` Tab **Antrean Approval** perubahan data, `(3)` Filter **Plant, Area & Status Trouble**, `(4)` Tombol checklist **Tandai Trouble** (Leader ke atas).
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tombol Ekspor (Excel / CSV / PDF)** | Klik **Ekspor** lalu pilih format **Excel (.xlsx)**, **CSV (.csv)**, atau **PDF (.pdf)**. | Sistem menyusun file laporan riwayat lengkap sesuai filter Plant/Tanggal yang sedang aktif (termasuk rincian Part, Spesifik Part NG, dan status Trouble) lalu mengunduhkannya ke perangkat Anda. |
+| **2** | **Tab Antrean Approval** | **Operator:** Gunakan tombol **Ajukan Ubah** (maks. 24 jam setelah input) lalu isi alasan koreksi. **Supervisor/Admin:** Buka tab **Antrean Approval** (atau klik notifikasi lonceng). | Sistem mengirimkan notifikasi ke angka merah di **ikon Lonceng Supervisor** secara otomatis, menampilkan perbandingan **Data Sebelum vs Sesudah**, dan **segera menyegarkan badge notifikasi secara langsung** begitu pengajuan disetujui atau ditolak. |
+| **3** | **Baris Filter (Plant, Status Trouble, Tanggal & Shift)** | Pilih **Semua Plant / KIIC / GIIC / Customer**, **Status Trouble**, atau buka tombol **Filter** untuk memilih rentang tanggal dan shift. | Sistem menyaring tabel riwayat dan memperbarui hitungan total baris sesuai area pengawasan akun Anda secara instan. |
+| **4** | **Tombol Checklist Tandai Trouble** | *(Khusus Leader, Supervisor, Admin QC, dan Super Admin)* Klik **Tandai Trouble** pada baris batch yang bermasalah. | Status baris langsung berubah menjadi **Terdaftar Trouble** dan kasus tersebut **otomatis dibuatkan tiket baru di menu Trouble Registration** tanpa harus mengetik ulang data batch. Operator tidak melihat tombol ini. |
 
 ---
 
-## 8. Trouble Registration (Khusus Leader ke Atas)
+## 7. Trouble Registration (Khusus Leader ke Atas)
 
-### 8.1 Menandai Riwayat Inspeksi Masuk ke Trouble Registration
-- Fitur ini **hanya muncul untuk peran Leader, Supervisor, Admin QC, dan Super Admin** (Operator tidak dapat menandai).
-- Di halaman **Riwayat Input**, gunakan filter **Status Trouble** atau kolom pencarian untuk menemukan batch yang bermasalah.
-- Klik tombol checklist **Tandai Trouble** pada baris data tersebut. Status langsung berubah menjadi **Terdaftar Trouble** dan data otomatis masuk ke menu **Trouble Registration**.
-
-### 8.2 Mengelola & Mengekspor Daftar Trouble Registration
-Menu: **Trouble Registration** (`/trouble-registration`) — *dapat dibuka lewat tombol cepat **Trouble Registration** di bilah atas (komputer), kategori **Ops** pada navigasi kiri, **`Ctrl+K`**, atau tab **Trouble** di bilah bawah HP/APK*.
-1. Pantau ringkasan jumlah kasus (**Total, Open, Investigasi, Countermeasure, Closed, dan Critical Aktif**).
-2. Klik **Kelola** pada salah satu kasus untuk memperbarui:
-   - **Status Kasus** (`Open` -> `Investigasi` -> `Countermeasure` -> `Closed`)
-   - **Tingkat Keparahan (Severity):** `Low`, `Medium`, `High`, `Critical`
-   - **PIC Penanggung Jawab** dan **Target Selesai**
-   - **Akar Masalah (Root Cause)** dan **Tindakan Perbaikan (Countermeasure)**
-3. **Hapus Massal (Bulk Delete):** Centang kotak di sebelah kiri baris yang ingin dihapus, lalu klik **Hapus Terpilih**. *(Menghapus dari Trouble Registration tidak menghapus data asli di Riwayat Input).*
-4. **Ekspor Laporan:** Klik tombol **Ekspor** untuk mengunduh daftar Trouble Registration ke **Excel (.xlsx)**, **CSV (.csv)**, atau **PDF (.pdf)**.
+Menu: **Trouble Registration** (`/trouble-registration`) — *dapat dibuka lewat shortcut bilah atas, kategori `Ops` di navigasi kiri, `Ctrl+K`, atau tab `Trouble` di bilah kaca bawah HP/APK*.
 
 ![Halaman Trouble Registration: Ringkasan Kasus, Hapus Massal, Kelola Kasus & Ekspor](images/06-trouble-registration.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Kartu ringkasan status kasus, `(2)` Tombol **Ekspor** Excel/CSV/PDF, `(3)` Checkbox pilih baris untuk **Hapus Terpilih**, `(4)` Tombol **Kelola** untuk memperbarui Status, PIC, Root Cause & Countermeasure.
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Kartu Ringkasan Status Kasus** | Pantau total seluruh kasus aktif beserta rincian status **Open**, **Investigasi**, **Countermeasure**, **Closed**, dan **Critical Aktif**. | Sistem menghitung ringkasan kasus secara real-time berdasarkan seluruh batch yang telah ditandai dari Riwayat Input sesuai cakupan filter Plant/periode. |
+| **2** | **Tombol Ekspor Laporan Trouble** | Klik **Ekspor** lalu pilih **Excel (.xlsx)**, **CSV (.csv)**, atau **PDF (.pdf)**. | Sistem menghasilkan laporan daftar kasus lengkap dengan Root Cause, PIC, Target Selesai, Countermeasure, dan Severity dalam format siap bagikan. |
+| **3** | **Checkbox Pilih Baris (Hapus Massal / Bulk Delete)** | Centang kotak di kiri baris kasus yang sudah tidak diperlukan (atau centang kotak di header tabel untuk memilih seluruh halaman), lalu klik tombol **Hapus Terpilih** yang muncul. | Sistem menghapus daftar tiket Trouble yang dicentang sekaligus (**aman: data asli inspeksi di Riwayat Input TIDAK ikut terhapus**) dan menyegarkan ringkasan jumlah kasus. |
+| **4** | **Tombol Kelola Kasus** | Klik **Kelola** pada baris kasus untuk membuka jendela tindak lanjut perbaikan. | Anda dapat memperbarui **Status** (`Open -> Investigasi -> Countermeasure -> Closed`), **Severity** (`Low/Medium/High/Critical`), **PIC**, **Target Selesai**, **Root Cause**, dan **Countermeasure** lalu menyimpannya ke histori kasus. |
 
 ---
 
-## 9. Dashboard Inspeksi & Deteksi NG Berulang (Repeat NG)
+## 8. Dashboard Inspeksi & Deteksi NG Berulang (Repeat NG)
 
-Menu: **Dashboard Inspeksi** (`/inspection-dashboard`) — *menu utama untuk GM, Leader, Supervisor, Admin QC, dan Super Admin*.
-
-1. Gunakan filter **Plant (KIIC / GIIC / Customer)**, **Periode Tanggal** (Bulan Ini / Tahun Ini / Semua Data), serta **Filter Lanjutan** (Area, Shift, Jenis NG, Customer, Part).
-2. **Kotak Deteksi NG Berulang (Part & Spesifik Part NG Sama):**
-   - Secara otomatis menyorot setiap **Part Number + Spesifik Part NG** yang mengalami NG berulang minimal **2 batch** dalam periode terpilih, lengkap dengan label tingkat kewaspadaan (**KRITIS >= 5x**, **TINGGI >= 3x**, **PANTAU 2x**).
-   - **Klik grafik atau baris mana saja** untuk membuka **Popup Detail NG Berulang** yang menampilkan seluruh kronologi kejadian (tanggal, shift, plant, Location, area kerja, inspector, jumlah NG, status Trouble, serta **thumbnail foto NG** yang dapat diklik untuk diperbesar).
-3. Gunakan tombol **Unduh Excel** untuk mengunduh ringkasan KPI, Pareto, dan rincian baris.
+Menu: **Dashboard Inspeksi** (`/inspection-dashboard`) — *tampilan utama khusus **GM (General Manager)** serta tersedia untuk Leader, Supervisor, Admin QC, dan Super Admin*.
 
 ![Dashboard Inspeksi: Filter Plant & Periode, Unduh Excel & Deteksi NG Berulang](images/07-dashboard-repeat-ng.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Filter **Plant (KIIC / GIIC / Customer)** & rentang tanggal, `(2)` Tombol **Unduh Excel** laporan dashboard, `(3)` Panel interaktif **Deteksi NG Berulang** (klik item/grafik untuk membuka popup kronologi & foto NG).
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Filter Plant & Rentang Periode** | Pilih **Semua Plant / KIIC / GIIC / Customer**, atur **Dari / Sampai Tanggal**, klik preset **Bulan Ini / Semua Data**, atau buka **Filter Lanjutan** (Area, Shift, Jenis NG, Customer, Part). | Seluruh kartu KPI, grafik tren NG Rate, tabel Pareto, dan daftar Repeat NG langsung terhitung ulang mengikuti filter terpilih. |
+| **2** | **Tombol Unduh Excel** | Klik **Unduh Excel** di kanan atas Dashboard. | Sistem mengekspor workbook Excel lengkap berisi ringkasan KPI, peringkat Pareto Jenis NG, serta rincian baris inspeksi. |
+| **3** | **Panel Deteksi NG Berulang (Repeat NG)** | Amati daftar **Part Number + Spesifik Part NG** yang diberi label peringatan (`KRITIS >= 5x`, `TINGGI >= 3x`, `PANTAU 2x`), lalu **klik grafik batang atau baris mana saja**. | Sistem secara otomatis mendeteksi kombinasi **Part + Spesifik Part NG yang sama** yang berulang minimal 2 batch, lalu membuka **Popup Detail NG Berulang** berisi kronologi tanggal, shift, Location, area kerja, inspector, status Trouble, serta **thumbnail foto bukti NG** yang bisa diperbesar. |
 
 ---
 
-## 10. Data Master, Cetak Barcode A4, & Hapus Massal (Admin QC / Super Admin)
+## 9. Data Master KIIC/GIIC, Salin Antar Plant & Cetak Barcode A4
 
-### 10.1 Data Master (KIIC & GIIC)
+### 9.1 Kelola Data Master, Impor Excel & Salin KIIC ↔ GIIC
+
 Menu: **Data Master** (`/master/kiic` atau `/master/giic`)
-- Kelola 6 tab: **Part Master**, **Spesifik Part NG**, **Jenis NG**, **Location**, **Area Kerja**, dan **Referensi**.
-- **Penautan Mudah:** Saat mengedit Part, Spesifik Part NG, Jenis NG, atau Area Kerja, Anda dapat menautkan data dengan **ketik pencarian** maupun **scan QR/Barcode**.
-- **Folder Video Otomatis:** Menambah atau mengimpor Part baru otomatis menyiapkan folder video SOP sesuai Part Number tanpa menimpa video yang sudah ada.
-- **Salin ke Plant Lain (`KIIC` <-> `GIIC`):**
-  - Pada tab **Part Master**, **Spesifik Part NG**, **Jenis NG**, dan **Location**, setiap baris memiliki tombol **Salin (`KIIC` / `GIIC`)**, atau centang beberapa baris sekaligus lalu klik tombol **Salin ke GIIC / KIIC** di bilah aksi massal.
-  - Data **Part Master** otomatis diduplikasi ke plant tujuan beserta **folder video `/videos`**, relasi area kerja yang cocok, dan **Spesifik Part NG** terkait; data **Location** juga memetakan area kerja yang cocok di plant tujuan; **Jenis NG** diaktifkan otomatis untuk kedua plant (**ALL**). Data yang sudah terdaftar di plant tujuan dilewati aman agar tidak duplikat.
-- **Hapus Permanen & Hapus Massal (Bulk Delete):**
-  - Setiap baris memiliki tombol hapus permanen, dan Anda dapat mencentang beberapa baris sekaligus lalu klik **Hapus Terpilih**.
-  - **Perlindungan Otomatis:** Sebelum menghapus permanen, sistem selalu memeriksa apakah data tersebut sudah pernah dipakai dalam riwayat inspeksi. Jika sudah pernah dipakai, sistem akan menolaknya dengan penjelasan yang jelas agar laporan historis tetap aman.
-
-### 10.2 Cetak Barcode & QR Code A4
-Menu: **Cetak Barcode** (`/barcodes/kiic` atau `/barcodes/giic`)
-1. Pilih kategori (**Part Master**, **Area Kerja**, **Spesifik Part NG**, **Location**, **Jenis NG**, atau **Referensi**).
-2. Centang item yang ingin dicetak (bisa dicampur antar kategori), pilih ukuran label per lembar A4, lalu klik **Cetak Langsung** atau **Unduh PDF**.
-3. Tempelkan label **Location** di masing-masing gerbang/pos inspeksi agar operator cukup melakukan scan 1 kali saat mulai bekerja.
 
 ![Data Master KIIC/GIIC: Tab Kategori, Cetak Barcode A4, Impor Excel & Salin Antar Plant](images/08-data-master-dan-barcode.png)
 
-**Keterangan Angka pada Gambar:** `(1)` 6 Tab **Data Master**, `(2)` Menu **Cetak Barcode & QR Code A4**, `(3)` Tombol **Impor Excel** (otomatis buat folder `/videos`), `(4)` Tombol **Salin ke GIIC/KIIC** & **Hapus Terpilih**.
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **6 Tab Kategori Data Master** | Pilih tab **Part Master**, **Spesifik Part NG**, **Jenis NG**, **Location**, **Area Kerja**, atau **Referensi**. Saat menambah/mengedit, Anda bisa menautkan relasi lewat **pencarian teks atau scan QR/Barcode**. | Setiap penambahan atau impor **Part Master** otomatis membuatkan folder video di `/videos` sesuai Part Number **tanpa menghapus atau menimpa folder/video yang sudah ada**. |
+| **2** | **Tombol Cetak Barcode** | Klik **Cetak Barcode** di kanan atas untuk membuka generator label A4 sesuai Plant yang sedang aktif. | Sistem membuka halaman `/barcodes/kiic` atau `/barcodes/giic` lengkap dengan seluruh data master plant tersebut. |
+| **3** | **Tombol Impor Excel (KIIC / GIIC)** | Klik **Impor KIIC / GIIC** lalu pilih impor **Part Master** atau **Jenis NG** memakai template Excel terbaru. | Sistem memvalidasi isi kolom Excel secara massal, menambah data baru tanpa duplikat, dan membuat folder video SOP otomatis untuk part yang baru masuk. |
+| **4** | **Bilah Aksi Massal: Salin Plant & Hapus Terpilih** | Centang satu atau banyak baris lalu klik **Salin ke GIIC / KIIC** atau **Hapus Terpilih** (bisa juga klik ikon Salin/Hapus di tiap baris). | **Salin Plant:** Sistem menduplikasi Part (termasuk folder `/videos`, relasi area, dan Spesifik Part NG terkait) atau Location ke plant tujuan **dengan validasi anti-duplikat** sehingga Primary Key/kode yang sudah ada aman dilewati tanpa dobel. **Hapus Permanen:** Sebelum menghapus, sistem memeriksa apakah data sudah pernah dipakai di riwayat inspeksi — jika sudah pernah dipakai, sistem menolak penghapusan dengan pesan jelas agar histori laporan tidak rusak. |
+
+### 9.2 Cetak Label Barcode 1D & QR Code A4
+
+Menu: **Cetak Barcode** (`/barcodes/kiic` atau `/barcodes/giic`)
+
+![Halaman Cetak Barcode & QR Code A4 Siap Tempel](images/11-cetak-barcode-a4.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tab Kategori Label** | Pilih sumber data yang ingin dicetak (**Part Master**, **Area Kerja**, **Spesifik Part NG**, **Location**, **Jenis NG**, atau **Referensi**). | Sistem menampilkan daftar kode/barcode aktif dan memperbolehkan mencampur berbagai kategori ke dalam 1 antrean cetak A4. |
+| **2** | **Pilih Item & Jumlah Salinan (`- 1 +`)** | Klik baris item untuk mencentang masuk ke antrean cetak, lalu tekan **`+` / `-`** untuk mengatur berapa lembar stiker untuk item tersebut. | Sistem menambahkan item ke daftar antrean cetak di panel kanan beserta pratinjau ukuran kertas A4. *(Tempel label **Location** di setiap meja/pos line agar operator cukup scan 1 kali saat mulai kerja).* |
+| **3** | **Tombol Unduh PDF A4** | Klik **Unduh PDF A4** setelah seluruh label yang dibutuhkan masuk antrean. | Sistem merender lembaran PDF beresolusi tinggi dengan **Barcode 1D (Code 128) + QR Code 2D**, judul part/pos, dan garis bantu potong siap cetak. |
+| **4** | **Tombol Cetak Langsung** | Klik **Cetak Langsung** untuk mengirim halaman stiker A4 ke dialog printer komputer. | Sistem mengatur tata letak khusus cetak (*print CSS*) tanpa header/navigasi web agar hasil cetakan bersih dan pas di kertas A4. |
+
+---
+
+## 10. Manajemen User, Scanner Mode & Pemutaran Video SOP
+
+### 10.1 Manajemen User & Penempatan Operator (Admin QC & Super Admin)
+
+Menu: **User Management** (`/users`)
+
+![Manajemen User, Filter Penempatan KIIC/GIIC/Customer & Drag-and-Drop](images/14-user-management-penempatan.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tab Daftar User & Penempatan Operator** | Gunakan tab **Daftar User** untuk melihat seluruh akun, atau buka tab **Penempatan Operator (Drag & Drop)** untuk memindahkan puluhan operator antar plant dengan cepat. | Sistem mendukung pemindahan penempatan operator ke **KIIC**, **GIIC**, atau **Customer / Supplier** (untuk tim QC yang bertugas mengecek di area customer luar pabrik). |
+| **2** | **Filter Plant (Semua / KIIC / GIIC / Customer)** | Klik tombol filter plant untuk melihat daftar user per area penempatan. | Penempatan ini langsung menentukan **kunci akses** form input operator: operator KIIC dikunci hanya boleh input di KIIC, GIIC di GIIC, dan Customer di area customer. |
+| **3** | **Tombol Tambah User** | *(Tersedia untuk **Admin QC** dan **Super Admin**)* Klik **Tambah User** untuk membuat akun operator/leader/staff baru, atau unduh/impor massal dari template Excel. | Sistem menerapkan password awal standar yang aman dan mewajibkan pengguna mengganti sandi saat login perdana (*Must Change Password*). |
+| **4** | **Kolom Aksi Akun (Edit, Kunci, Reset Sandi, Hapus)** | Klik ikon aksi di kanan baris untuk mengubah penempatan/role, membuka kunci blokir login (*rate-limit lockout*), mereset password, atau menghapus akun tidak aktif. | Admin/Super Admin dapat langsung membuka akun yang terblokir akibat salah password 5 kali tanpa harus menunggu masa tunggu sistem habis. |
+
+### 10.2 Scanner Mode & Pemutaran Video SOP
+
+Menu: **Scanner Mode** (`/scan`) — *juga tersedia menu **Folders & Videos** (`/videos/kiic` & `/videos/giic`) untuk mengunggah/mengatur video SOP per Part Number*.
+
+![Scanner Mode Honeywell / Kamera & Pemutaran Video SOP Otomatis](images/15-scanner-dan-video.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Mode Kamera vs Scanner (Laser)** | Pilih tab **Scanner** saat memakai laser scanner **Honeywell EDA52** / Barcode Gun USB, atau **Kamera** saat memakai kamera HP/webcam laptop. | Saat tab **Scanner** aktif, sistem **mematikan modul kamera HP secara otomatis** agar jalur hardware laser Honeywell bebas bentrok dan pelatuk fisik langsung aktif. Pada APK Android, tab Scanner otomatis menjadi pilihan utama. |
+| **2** | **Kotak Penerima Tembakan Laser** | Arahkan laser ke barcode Part Number (di APK cukup langsung tembak pelatuk fisik di sisi perangkat tanpa perlu menyentuh kotak ini). | Sistem menangkap kode hasil pindaian dalam hitungan milidetik, mencatat log ke workstation/plant terkait, dan memicu pencarian folder video di `/videos`. |
+| **3** | **Panel Video SOP Otomatis** | Tonton video panduan kerja standar yang otomatis tampil dan berputar berulang (*loop*) di panel kanan. | Jika ditemukan video pada folder Part Number tersebut di `/videos`, video langsung diputar layar penuh (*Fullscreen Loop Player*) agar operator segera melihat standar pengecekan kualitas part tersebut. |
 
 ---
 
 ## 11. Menu Khusus Super Admin
 
-### 11.1 Monitor User Aktif (Web & APK)
+### 11.1 Monitor User Aktif (Web & APK Real-Time)
+
 Menu: **Monitor User Aktif** (`/active-users`)
-- Menampilkan siapa saja yang sedang membuka System-QGate secara real-time, lengkap dengan:
-  - Status **Online / Idle**, nama & role pengguna,
-  - **Platform** (`Web Browser`, `APK Android`, atau `PWA`) dan nama perangkat (mis. `Honeywell EDA52`),
-  - Halaman/menu yang sedang dibuka, lokasi Plant, IP, dan waktu aktivitas terakhir.
-- Dapat disaring per platform, per plant, atau hanya yang sedang Online (auto-refresh setiap 15 detik).
 
-### 11.2 API Studio (Integrasi Data untuk Tim IT Eksternal)
+![Monitor User Aktif Real-Time (Web Browser, APK Android & PWA)](images/12-monitor-user-aktif.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Kartu Ringkasan Sesi Online** | Pantau jumlah pengguna online saat ini berdasarkan jenis platform (`Web`, `APK`, `PWA`) dan sebaran Plant (`KIIC`, `GIIC`, `CUST`). | Setiap aplikasi Web/APK yang aktif mengirim detak (*presence heartbeat*) berkala ke server secara ringan (auto-refresh setiap 15 detik). |
+| **2** | **Filter Platform & Plant** | Klik pil platform (**Semua Platform**, **Web Browser**, **APK Android**, **PWA**) atau pilih dropdown **Plant**. | Tabel langsung tersaring untuk memantau tim lapangan yang sedang memakai APK Honeywell vs admin di PC kantor. |
+| **3** | **Centang Online Saja (3 Menit Terakhir)** | Aktifkan centang ini jika hanya ingin melihat perangkat yang masih benar-benar terbuka saat ini. | Sistem menyembunyikan riwayat sesi yang sudah idle/keluar lebih dari 3 menit. |
+| **4** | **Tabel Aktivitas & Perangkat** | Lihat kolom perangkat (mis. model HP/Honeywell EDA52), halaman/menu yang sedang dibuka, alamat IP, dan waktu ping terakhir. | Memudahkan Super Admin memastikan apakah perangkat lapangan sudah memanggil URL server aktif dan memakai versi APK terbaru. |
+
+### 11.2 API Studio (Integrasi Data untuk Tim IT Eksternal / ERP / Power BI)
+
 Menu: **API Studio** (`/api-studio`)
-- Memudahkan Super Admin menyiapkan data (seperti NG Rate harian, Top Part NG, Repeat NG, Trouble Registration, atau Master Part) untuk tim IT luar / ERP / Power BI tanpa perlu coding ulang server:
-  1. **Tab Endpoint & Query Builder:** Pilih preset yang tersedia atau tulis query **SELECT** baca-saja (dilengkapi *Referensi Tabel* yang bisa diklik dan parameter dinamis `{{nama_param}}`). Klik **Uji Query** untuk melihat pratinjau hasil, lalu klik **Publikasikan Endpoint**.
-  2. **Tab API Keys:** Klik **Buat API Key Baru**, beri nama sistem penerima, batasi endpoint bila perlu, lalu salin kunci rahasia (hanya tampil 1 kali) untuk diberikan ke tim IT eksternal.
-  3. **Tab Log Akses:** Memantau riwayat permintaan data dari sistem eksternal beserta waktu, IP, jumlah baris, dan kecepatan respons.
-- **Keamanan:** Seluruh query dijalankan dalam mode **Read-Only** (tidak bisa mengubah/menghapus database), kolom rahasia (password/MFA/API Key) diblokir otomatis, dan akses dilindungi pembatasan kecepatan (rate limit).
 
-### 11.3 Server & APK Config (Pindah Alamat Server LAN <-> Internet)
+![API Studio: Query Builder Read-Only, Uji Query, API Keys & Log Akses](images/13-api-studio.png)
+
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tab Endpoint, API Keys & Log Akses** | Pilih **Endpoint & Query Builder** untuk meracik endpoint data, **API Keys** untuk membuat kunci rahasia bagi tim IT luar, dan **Log Akses** untuk memantau panggilan API masuk. | Seluruh endpoint berjalan **100% dalam mode Read-Only (`SELECT`)**. Sistem memblokir otomatis query ubah/hapus database serta menyaring kolom sensitif (password/MFA/key), plus dilengkapi pembatasan laju (*rate limit*). |
+| **2** | **Editor Query SQL Read-Only** | Pilih preset siap pakai (mis. NG Rate harian, Top Part NG, Repeat NG, Trouble) atau tulis query `SELECT` kustom memakai **Referensi Tabel** dan parameter `{{nama_param}}`. | Sistem memvalidasi sintaks hanya-baca dan menyiapkan skema URL JSON yang siap dipanggil dari ERP, Power BI, atau aplikasi eksternal lainnya. |
+| **3** | **Tombol Uji Query & Lihat Hasil** | Klik **Uji Query & Lihat Hasil** sebelum menerbitkan endpoint. | Sistem mengeksekusi query uji coba dengan batas pratinjau maks. 50 baris serta menampilkan durasi eksekusi (`ms`) agar Anda yakin hasilnya akurat. |
+| **4** | **Tombol Publikasikan / Simpan Perubahan Endpoint** | Klik **Publikasikan Endpoint** (atau **Simpan Perubahan Endpoint** saat mengedit preset) agar URL aktif dan bisa diakses memakai API Key. | Endpoint langsung aktif secara real-time tanpa perlu restart server maupun mengubah kode backend. |
+
+### 11.3 Server & APK Config (Pindah Alamat Server LAN ↔ Internet)
+
 Menu: **Server & APK Config** (`/server-config`)
-- Memudahkan Super Admin mengganti alamat server aplikasi dari IP lokal pabrik (`http://192.168.2.10:3011`) ke domain Internet publik (`https://...`) kapan saja tanpa harus membangun ulang atau memasang ulang APK di setiap HP:
-  1. Pilih mode koneksi: **LAN Wi-Fi Pabrik**, **Internet Publik (HTTPS)**, atau **Auto (Internet + Fallback LAN)**.
-  2. Masukkan alamat **URL Internet Publik (`https://...`)**, lalu klik **Tes URL Internet** untuk memastikan server dapat dijangkau.
-  3. Centang **Sinkronisasi & Migrasi Otomatis Semua APK Android**, lalu klik **Simpan & Terapkan Konfigurasi**.
-  4. Seluruh APK yang sedang aktif akan otomatis menguji dan berpindah ke alamat baru. Untuk perangkat baru di luar jaringan pabrik, cukup pindai **QR Code Konfigurasi Server** yang muncul di kanan layar dari tombol **Atur Server -> Scan QR Config** di APK.
 
 ![Menu Admin Side Nav, Server & APK Config, dan QR Code Konfigurasi APK](images/09-admin-server-dan-sop.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Kategori **Admin** pada Side Nav, `(2)` Menu **Panduan & SOP** (khusus Super Admin), `(3)` Tombol **Simpan & Terapkan Konfigurasi**, `(4)` **QR Code Konfigurasi Cepat APK** (dipindai setelah login Super Admin di APK).
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Kategori Admin Side Nav** | Arahkan kursor atau klik ikon **Admin** di bilah kiri tipis untuk mengakses seluruh menu kendali Super Admin. | Sistem menampilkan menu **User Management**, **Role**, **Audit Log**, **Monitor User Aktif**, **API Studio**, **Server & APK Config**, dan **Panduan & SOP**. |
+| **2** | **Menu Panduan & SOP (Khusus Super Admin)** | Klik **Panduan & SOP** dari panel Admin (atau menu akun kanan atas). | Sistem membuka portal `/sop` — menu dan seluruh endpoint file SOP & gambarnya dikunci ketat **hanya untuk peran Super Admin**. |
+| **3** | **Form & Tombol Simpan Konfigurasi Server** | Pilih mode koneksi (**LAN Wi-Fi Pabrik**, **Internet Publik HTTPS**, atau **Auto**), isi URL domain publik, klik **Tes URL**, centang **Sinkronisasi Otomatis Semua APK Android**, lalu klik **Simpan & Terapkan Konfigurasi**. | Seluruh APK Android yang sedang aktif akan otomatis menguji dan berpindah ke URL server baru tanpa perlu instal ulang atau mengetik IP manual di tiap perangkat. |
+| **4** | **QR Code Konfigurasi Cepat APK** | Gunakan QR Code ini pada HP baru yang berada di luar jaringan pabrik: login sebagai **Super Admin** di APK lalu pilih **Atur Server -> Scan QR Config**. | Sistem menyandikan alamat server LAN & Internet aktif ke dalam QR Code; hanya Super Admin terautentikasi di APK yang dapat mengakses menu pengubahan URL server tersebut. |
 
-### 11.4 Panduan & Unduh SOP Pengguna (Khusus Super Admin)
+### 11.4 Portal Pembaca & Unduhan SOP (`/sop`)
+
 Menu: **Panduan & SOP** (`/sop`)
-- Dokumen SOP ini **hanya dapat dilihat dan diunduh oleh peran Super Admin** agar panduan operasional internal terjaga.
-- Klik **Unduh PDF** untuk mendapatkan file PDF bergambar siap cetak/dibagikan kepada tim pabrik, atau **Versi Teks (.md)** untuk arsip dokumentasi. Setiap gambar di portal ini juga dapat diklik untuk diperbesar (*zoom*).
 
 ![Portal Panduan & Unduh SOP PDF/Markdown Khusus Super Admin](images/10-portal-unduh-sop.png)
 
-**Keterangan Angka pada Gambar:** `(1)` Tombol **Unduh PDF**, `(2)` Tombol **Versi Teks (.md)**, `(3)` Kotak pencarian cepat langkah atau kata kunci di dalam dokumen SOP.
+| No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
+| :--- | :--- | :--- | :--- |
+| **1** | **Tombol Unduh PDF** | Klik **Unduh PDF** pada kartu dokumen SOP di kolom kiri (kolom kiri menempel otomatis saat layar digulir). | Sistem mengirimkan file `.pdf` resmi lengkap dengan seluruh gambar berpenanda dan tabel panduan terstruktur untuk langsung dicetak atau dibagikan ke tim pabrik. |
+| **2** | **Tombol Versi Teks (.md)** | Klik **Versi Teks (.md)** jika memerlukan arsip Markdown mentah untuk dokumentasi internal. | Sistem mengunduh file `.md` asli langsung dari katalog server yang terjaga oleh otentikasi Super Admin. |
+| **3** | **Kotak Pencarian Topik SOP** | Ketik kata kunci (mis. `barcode`, `Honeywell`, `SME Check`, `trouble`, `H-1`) untuk menyaring isi dokumen dengan cepat. | Sistem langsung memfilter paragraf, tabel, dan subbab yang relevan tanpa memuat ulang halaman. |
+| **4** | **Area Pratinjau SOP (Bisa Digulir & Zoom Gambar)** | Arahkan kursor atau sentuh area dokumen di panel kanan untuk menggulir isi SOP ke atas/bawah, dan **klik gambar mana saja untuk memperbesar (*zoom*)**. | Kontainer pratinjau memakai atribut pelindung scroll (`data-lenis-prevent`) sehingga guliran roda mouse/layar sentuh hanya menggerakkan isi dokumen dengan mulus; aset gambar diambil melalui endpoint terproteksi `/api/sop/asset/...`. |
 
 ---
 
@@ -272,9 +297,11 @@ Menu: **Panduan & SOP** (`/sop`)
 
 | Situasi / Pesan yang Muncul | Penyebab Umum | Solusi Cepat |
 | :--- | :--- | :--- |
-| **Location & Area Kerja masih kosong di Form Input** | Belum scan atau memilih Location / Area Kerja | Tembak barcode Location dengan Honeywell EDA52, klik **Scan Kamera Location / Area**, atau pilih **Location** di dropdown (khusus peran selain Operator). |
-| **Kolom Total OK / NG terkunci (tidak bisa diketik)** | Part Number belum dipilih | Pilih atau scan **Part Number** terlebih dahulu di bagian atas kartu part. |
-| **Muncul status "Tersimpan di Antrean Offline"** | Wi-Fi pabrik putus atau server sedang restart | Lanjutkan pekerjaan seperti biasa; begitu Wi-Fi normal, data & foto otomatis terkirim dengan jam input asli. |
+| **Location & Area Kerja masih kosong di Form Input** | Belum scan atau memilih Location / Area Kerja | Tembak barcode **Location** dengan Honeywell EDA52, klik **Scan Kamera Location / Area**, atau pilih **Location** di dropdown (khusus Leader ke atas). |
+| **Kolom Total OK / NG terkunci (tidak bisa diketik)** | Part Number belum dipilih | Pilih atau tembak barcode **Part Number** terlebih dahulu pada kartu Part di Bagian B. |
+| **Operator KIIC ditolak saat input di area GIIC (atau sebaliknya)** | Penempatan Plant akun berbeda dengan Location / lokasi GPS HP | Pastikan Operator login di plant penempatan resminya; jika operator bertugas di area customer luar pabrik, minta Admin QC memindahkan penempatan akun ke **Customer / Supplier**. |
+| **Muncul status "Tersimpan di Antrean Offline"** | Wi-Fi pabrik putus atau server sedang restart | Lanjutkan pekerjaan seperti biasa; begitu Wi-Fi normal, data & foto otomatis terkirim dengan **jam input asli, shift asli, dan tanggal kerja asli**. |
 | **Gagal menghapus data di Data Master** | Data tersebut sudah pernah dipakai pada riwayat inspeksi | Data historis dilindungi sistem. Jika tidak ingin dipakai lagi di form input, cukup ubah statusnya menjadi **Nonaktif**. |
-| **Operator tidak melihat tombol "Tandai Trouble"** | Hak akses khusus Leader ke atas | Minta Leader atau Supervisor yang menandai riwayat tersebut masuk ke Trouble Registration. |
-| **Sesi login berakhir** | Token login sudah kedaluwarsa | Masuk kembali menggunakan Username & Password Anda. |
+| **Laser Honeywell EDA52 tidak keluar di mode Kamera** | Kamera belakang dan laser 2D memakai jalur hardware yang sama | Tutup modal kamera HP atau pindah ke tab **Scanner** di menu Scanner Mode, lalu tekan pelatuk fisik laser di sisi unit. |
+| **Operator tidak melihat tombol "Tandai Trouble"** | Hak akses khusus Leader ke atas | Minta **Leader** atau **Supervisor** yang menandai riwayat tersebut masuk ke **Trouble Registration**. |
+| **Sesi login berakhir** | Token login sudah kedaluwarsa | Masuk kembali menggunakan **NIK / Username & Password** Anda. |

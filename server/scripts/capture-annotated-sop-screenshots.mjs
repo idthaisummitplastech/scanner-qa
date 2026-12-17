@@ -42,7 +42,7 @@ async function getSuperAdminId() {
  * then composites a crisp bottom legend bar directly onto the saved PNG so non-IT users immediately see
  * each numbered step without any overlap or truncated labels.
  */
-async function annotateAndCapture(page, compositorPage, filename, callouts) {
+async function annotateAndCapture(page, compositorPage, filename, callouts, customWidth = VIEWPORT.width) {
     await page.waitForTimeout(450);
 
     const results = await page.evaluate((specs) => {
@@ -307,6 +307,8 @@ async function annotateAndCapture(page, compositorPage, filename, callouts) {
     // Composite a clean crisp white legend bar right underneath the screenshot so every number (1, 2, 3...)
     // has its full Indonesian instruction right inside the image without covering ANY UI control.
     const dataUri = `data:image/png;base64,${shotBuffer.toString('base64')}`;
+    const isNarrow = customWidth <= 560;
+    await compositorPage.setViewportSize({ width: customWidth, height: 1400 });
     const legendHtml = `
         <!doctype html>
         <html>
@@ -317,7 +319,7 @@ async function annotateAndCapture(page, compositorPage, filename, callouts) {
             body {
                 background: #f8fafc;
                 font-family: Inter, "Segoe UI", Arial, sans-serif;
-                width: ${VIEWPORT.width}px;
+                width: ${customWidth}px;
                 overflow: hidden;
             }
             .frame {
@@ -332,17 +334,17 @@ async function annotateAndCapture(page, compositorPage, filename, callouts) {
                 border-bottom: 2px solid #cbd5e1;
             }
             .legend {
-                padding: 14px 20px;
+                padding: ${isNarrow ? '10px 12px' : '14px 20px'};
                 background: #ffffff;
                 display: grid;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                gap: 10px 24px;
+                grid-template-columns: ${isNarrow ? '1fr' : 'repeat(2, minmax(0, 1fr))'};
+                gap: ${isNarrow ? '8px' : '10px 24px'};
             }
             .item {
                 display: flex;
                 align-items: center;
                 gap: 10px;
-                font-size: 14px;
+                font-size: ${isNarrow ? '12px' : '14px'};
                 font-weight: 600;
                 color: #0f172a;
                 line-height: 1.35;
@@ -611,12 +613,180 @@ async function run() {
 
         // 10. Portal & Unduh SOP (/sop)
         await page.goto(`${BASE_URL}/sop`, { waitUntil: 'networkidle' });
-        await page.waitForTimeout(650);
+        await page.waitForTimeout(900);
         await annotateAndCapture(page, compositorPage, '10-portal-unduh-sop.png', [
-            { num: 1, selector: 'button', textIncludes: 'Unduh PDF', label: 'Unduh Dokumen SOP lengkap bergambar dalam format PDF' },
-            { num: 2, selector: 'button', textIncludes: 'Versi Teks', label: 'Unduh versi Markdown (.md) untuk arsip teks', color: '#d97706' },
-            { num: 3, selector: 'input[placeholder*="Cari"]', label: 'Cari langkah atau kata kunci cepat di dalam isi SOP' },
+            { num: 1, selector: 'main button', textIncludes: 'Unduh PDF', label: 'Unduh Dokumen SOP lengkap bergambar & tabel dalam format PDF' },
+            { num: 2, selector: 'main button', textIncludes: 'Versi Teks', label: 'Unduh versi Markdown (.md) untuk arsip teks', color: '#d97706' },
+            { num: 3, selector: 'main input[placeholder*="Cari"]', label: 'Cari topik atau kata kunci cepat di dalam isi SOP' },
+            { num: 4, selector: '#sop-reader-content', label: 'Area pratinjau SOP (gulir roda mouse/sentuh & klik gambar untuk zoom)' },
         ]);
+
+        // 11. Cetak Barcode & QR Code A4 (/barcodes/kiic)
+        await page.goto(`${BASE_URL}/barcodes/kiic`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        const firstBarcodeCb = page.locator('main section div.divide-y > div').first();
+        if (await firstBarcodeCb.isVisible().catch(() => false)) {
+            await firstBarcodeCb.click();
+            await page.waitForTimeout(300);
+        }
+        await annotateAndCapture(page, compositorPage, '11-cetak-barcode-a4.png', [
+            {
+                num: 1,
+                selector: 'main nav[aria-label*="barcode"]',
+                label: 'Pilih kategori label (Part, Area Kerja, Spesifik Part NG, Location, Jenis NG)',
+            },
+            {
+                num: 2,
+                selector: 'main section div.divide-y > div',
+                label: 'Pilih item master & atur jumlah salinan label yang masuk antrean cetak',
+                color: '#d97706',
+            },
+            { num: 3, selector: 'main button', textIncludes: 'Unduh PDF A4', label: 'Unduh lembar PDF ukuran A4 berisi Barcode 1D + QR Code siap tempel' },
+            { num: 4, selector: 'main button', textIncludes: 'Cetak Langsung', label: 'Cetak langsung ke printer label / A4 dari browser' },
+        ]);
+
+        // 12. Monitor User Aktif (/active-users)
+        await page.goto(`${BASE_URL}/active-users`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        await annotateAndCapture(page, compositorPage, '12-monitor-user-aktif.png', [
+            { num: 1, selector: 'main div.grid', textIncludes: 'User Online', label: 'Ringkasan user aktif real-time (Web, APK Android, PWA & Plant)' },
+            {
+                num: 2,
+                unionSelectors: [
+                    { selector: 'main button', textIncludes: 'Semua Platform' },
+                    { selector: 'main button', textIncludes: 'PWA' },
+                    'main select',
+                ],
+                label: 'Saring berdasarkan Platform (Web / APK / PWA) atau Plant',
+                color: '#d97706',
+            },
+            { num: 3, selector: 'main label', textIncludes: 'Online Saja', label: 'Tampilkan hanya pengguna yang aktif dalam 3 menit terakhir' },
+            { num: 4, selector: 'main table, main div.divide-y', label: 'Daftar perangkat (mis. Honeywell EDA52), halaman aktif, IP & waktu aktivitas' },
+        ]);
+
+        // 13. API Studio (/api-studio)
+        await page.goto(`${BASE_URL}/api-studio`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        const apiFormBtn = page.locator('main button:has-text("Uji Query")').first();
+        if (await apiFormBtn.isVisible().catch(() => false)) {
+            await apiFormBtn.scrollIntoViewIfNeeded();
+            await page.waitForTimeout(300);
+        }
+        await annotateAndCapture(page, compositorPage, '13-api-studio.png', [
+            {
+                num: 1,
+                unionSelectors: [
+                    { selector: 'main button', textIncludes: 'Endpoint & Query' },
+                    { selector: 'main button', textIncludes: 'API Keys' },
+                    { selector: 'main button', textIncludes: 'Log Akses' },
+                ],
+                label: 'Tab Endpoint Query Builder, API Keys rahasia & Log Akses IT eksternal',
+            },
+            { num: 2, selector: 'main textarea', label: 'Editor query SQL SELECT (mode baca-saja/Read-Only, aman dari ubah data)', color: '#d97706' },
+            { num: 3, selector: 'main button', textIncludes: 'Uji Query', label: 'Uji Query untuk melihat pratinjau hasil data sebelum dipublikasikan' },
+            {
+                num: 4,
+                selector: 'main button',
+                textAny: ['Publikasikan', 'Simpan Perubahan', 'Simpan Endpoint'],
+                label: 'Publikasikan atau simpan perubahan endpoint API untuk tim IT eksternal',
+            },
+        ]);
+
+        // 14. Manajemen User & Penempatan Operator (/users)
+        await page.goto(`${BASE_URL}/users`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        await annotateAndCapture(page, compositorPage, '14-user-management-penempatan.png', [
+            {
+                num: 1,
+                unionSelectors: [
+                    { selector: 'main button', textIncludes: 'Daftar User' },
+                    { selector: 'main button', textIncludes: 'Penempatan Operator' },
+                ],
+                label: 'Tab Daftar User & tab Penempatan Operator (Drag & Drop KIIC/GIIC/Customer)',
+            },
+            {
+                num: 2,
+                unionSelectors: [
+                    { selector: 'main button', textIncludes: 'Semua' },
+                    { selector: 'main button', textIncludes: 'KIIC' },
+                    { selector: 'main button', textIncludes: 'GIIC' },
+                    { selector: 'main button', textIncludes: 'Customer' },
+                ],
+                label: 'Filter penempatan akun (Operator terkunci ketat ke Plant pilihannya)',
+                color: '#d97706',
+            },
+            { num: 3, selector: 'main button', textIncludes: 'Tambah User', label: 'Tambah akun operator/staff baru (dapat dipakai Admin QC & Super Admin)' },
+            { num: 4, selector: 'main tbody tr', label: 'Kelola akun: edit penempatan, kunci/buka blokir login, reset sandi & hapus' },
+        ]);
+
+        // 15. Public Scanner Mode (/scan)
+        await page.goto(`${BASE_URL}/scan`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        const scannerTabBtn = page.locator('main button', { hasText: 'Scanner' }).first();
+        if (await scannerTabBtn.isVisible().catch(() => false)) {
+            await scannerTabBtn.click();
+            await page.waitForTimeout(350);
+        }
+        await annotateAndCapture(page, compositorPage, '15-scanner-dan-video.png', [
+            {
+                num: 1,
+                unionSelectors: [
+                    { selector: 'main button', textIncludes: 'Kamera' },
+                    { selector: 'main button', textIncludes: 'Scanner' },
+                ],
+                label: 'Pilih mode Kamera HP atau Laser Scanner Honeywell (anti-bentrok hardware)',
+            },
+            { num: 2, selector: 'main input[aria-label*="Honeywell"]', label: 'Kotak penerima tembakan laser Honeywell EDA52 / Barcode Gun USB', color: '#d97706' },
+            { num: 3, selector: 'main div.rounded-2xl', textIncludes: 'Verification', closest: 'div.lg\\:col-span-7, div.rounded-2xl', label: 'Panel kanan otomatis memutar video SOP kerja sesuai Part Number yang dipindai' },
+        ]);
+
+        // 16. Unduh APK Android & Update Tanpa Uninstall (/download-app)
+        await page.goto(`${BASE_URL}/download-app`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(650);
+        await annotateAndCapture(page, compositorPage, '16-download-apk-update.png', [
+            { num: 1, selector: 'span', textIncludes: 'APK Siap Unduh', label: 'Info versi rilis APK aktif (update timpa langsung tanpa perlu uninstall)' },
+            { num: 2, selector: 'a[download], a[href*="app-release/apk"]', textIncludes: 'System-QGate.apk', label: 'Klik tombol hijau untuk mengunduh file System-QGate.apk langsung ke HP / Honeywell' },
+            { num: 3, selector: 'button', textIncludes: 'Salin Link Unduhan', label: 'Salin link unduhan APK untuk dibagikan via WhatsApp / grup tim', color: '#d97706' },
+            { num: 4, selector: 'svg, img', closest: 'div.rounded-2xl, div.rounded-xl', textIncludes: 'QR', label: 'Scan QR Code langsung dari kamera HP untuk mengunduh APK' },
+        ]);
+
+        // 17. Tampilan Mobile / APK Honeywell EDA52 (430x860 + Floating Bottom Dock)
+        {
+            const mCtx = await browser.newContext({
+                viewport: { width: 430, height: 940 },
+                deviceScaleFactor: SCALE,
+            });
+            await mCtx.addInitScript((jwtToken) => {
+                localStorage.setItem('qgate_theme', 'light');
+                localStorage.setItem('qgate_token', jwtToken);
+            }, token);
+            const mPage = await mCtx.newPage();
+            await mPage.goto(`${BASE_URL}/inspections/new`, { waitUntil: 'networkidle' });
+            await mPage.waitForTimeout(700);
+            const mLocSel = mPage.locator('main select').filter({ hasText: /Pilih Location|Location/i }).first();
+            if (await mLocSel.isVisible().catch(() => false)) {
+                const mOpts = await mLocSel.locator('option').allInnerTexts();
+                const mIdx = mOpts.findIndex((t, idx) => idx > 0 && t.trim() && !/pilih/i.test(t));
+                if (mIdx > 0) {
+                    await mLocSel.selectOption({ index: mIdx });
+                    await mPage.waitForTimeout(400);
+                }
+            }
+            await mPage.evaluate(() => window.scrollTo(0, 315));
+            await mPage.waitForTimeout(350);
+            await annotateAndCapture(
+                mPage,
+                compositorPage,
+                '17-mobile-apk-bottom-dock.png',
+                [
+                    { num: 1, selector: 'main button', textIncludes: 'Scan Kamera Location', label: 'Tombol scan barcode Location dengan kamera HP / laser samping EDA52' },
+                    { num: 2, selector: 'main input[placeholder*="Otomatis terisi"], main select[aria-label*="Area Kerja"]', label: 'Kolom Area Kerja otomatis terisi saat Location dipilih/dipindai', color: '#d97706' },
+                    { num: 3, selector: 'nav[aria-label*="Navigasi"], nav.fixed.bottom-0, div.fixed.bottom-3 nav, nav.fixed', label: 'Floating Bottom Tab Bar (navigasi 1 sentuhan: Input, Riwayat, Trouble, Dashboard)' },
+                ],
+                430
+            );
+            await mCtx.close();
+        }
 
         await authCtx.close();
         await compositorCtx.close();

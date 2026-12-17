@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.20",
-  "versionCode": 22,
-  "notes": "APK System-QGate v2.0.20: Perbaikan scroll preview dokumen SOP di portal /sop serta perlindungan scroll native untuk seluruh panel bergulir terhadap Lenis smooth scroll (tetap mendukung update in-place tanpa uninstall)."
+  "versionName": "2.0.21",
+  "versionCode": 23,
+  "notes": "APK System-QGate v2.0.21: Portal SOP Pengguna khusus Super Admin kini merender tabel penjelasan langkah terstruktur ('Yang Anda Lakukan' & 'Yang Sistem Kerjakan & Hasilnya') beserta 17 gambar UI berpenanda lengkap dan PDF 20 halaman (mendukung update in-place tanpa uninstall)."
 }

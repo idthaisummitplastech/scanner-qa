@@ -171,8 +171,11 @@ export const SopPortalPage: React.FC = () => {
         void loadList();
     }, [loadList]);
 
+    const readerRef = React.useRef<HTMLDivElement | null>(null);
+
     useEffect(() => {
         if (!selectedId) return;
+        readerRef.current?.scrollTo({ top: 0 });
         let cancelled = false;
         const loadContent = async () => {
             setLoadingDoc(true);
@@ -216,11 +219,46 @@ export const SopPortalPage: React.FC = () => {
         }
     };
 
-    const renderedLines = useMemo(() => {
+    type SopBlock =
+        | { kind: 'table'; headers: string[]; rows: string[][] }
+        | { kind: 'line'; text: string };
+
+    const renderedBlocks = useMemo<SopBlock[]>(() => {
         const lines = content.split(/\r?\n/);
         const q = searchQ.trim().toLowerCase();
-        if (!q) return lines;
-        return lines.filter((ln) => ln.toLowerCase().includes(q) || ln.startsWith('#'));
+        const filtered = q
+            ? lines.filter((ln) => ln.toLowerCase().includes(q) || ln.startsWith('#'))
+            : lines;
+
+        const blocks: SopBlock[] = [];
+        let i = 0;
+        while (i < filtered.length) {
+            const raw = filtered[i];
+            const trimmed = raw.trim();
+            if (trimmed.startsWith('|')) {
+                const tableRaw: string[] = [];
+                while (i < filtered.length && filtered[i].trim().startsWith('|')) {
+                    tableRaw.push(filtered[i].trim());
+                    i++;
+                }
+                const parsed = tableRaw
+                    .filter((ln) => !/^\|[\s:|-]+\|$/.test(ln))
+                    .map((ln) =>
+                        ln
+                            .slice(1, ln.endsWith('|') ? -1 : undefined)
+                            .split('|')
+                            .map((c) => c.trim())
+                    );
+                if (parsed.length > 0) {
+                    const [headers, ...rows] = parsed;
+                    blocks.push({ kind: 'table', headers, rows });
+                    continue;
+                }
+            }
+            blocks.push({ kind: 'line', text: raw });
+            i++;
+        }
+        return blocks;
     }, [content, searchQ]);
 
     return (
@@ -357,6 +395,7 @@ export const SopPortalPage: React.FC = () => {
                         </div>
 
                         <div
+                            ref={readerRef}
                             id="sop-reader-content"
                             data-lenis-prevent
                             data-lenis-prevent-wheel
@@ -381,8 +420,41 @@ export const SopPortalPage: React.FC = () => {
                                     </div>
                                 </div>
                             ) : (
-                                renderedLines.map((line, i) => {
-                                    const imgMatch = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+                                renderedBlocks.map((block, i) => {
+                                    if (block.kind === 'table') {
+                                        return (
+                                            <div key={i} className="my-2.5 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                                                <table className="w-full text-left border-collapse text-xs">
+                                                    <thead>
+                                                        <tr className="bg-slate-900 dark:bg-slate-800 text-white">
+                                                            {block.headers.map((h, hi) => (
+                                                                <th key={hi} className="px-3 py-2 font-semibold border-b border-slate-700 whitespace-nowrap">
+                                                                    {renderInlineMarkdown(h)}
+                                                                </th>
+                                                            ))}
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                                                        {block.rows.map((r, ri) => (
+                                                            <tr
+                                                                key={ri}
+                                                                className={ri % 2 === 1 ? 'bg-slate-50/80 dark:bg-slate-900/50' : 'bg-white dark:bg-[#0f172a]'}
+                                                            >
+                                                                {r.map((cell, ci) => (
+                                                                    <td key={ci} className="px-3 py-2 align-top text-slate-700 dark:text-slate-200">
+                                                                        {renderInlineMarkdown(cell)}
+                                                                    </td>
+                                                                ))}
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        );
+                                    }
+                                    const line = block.text;
+                                    const trimmed = line.trim();
+                                    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
                                     if (imgMatch) {
                                         return (
                                             <SopAnnotatedImage
@@ -414,39 +486,41 @@ export const SopPortalPage: React.FC = () => {
                                             </h3>
                                         );
                                     }
-                                    if (line.startsWith('> ')) {
+                                    if (trimmed.startsWith('> ')) {
                                         return (
                                             <div key={i} className="rounded-lg border-l-4 border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 px-3 py-2 text-slate-800 dark:text-slate-200">
-                                                {renderInlineMarkdown(line.slice(2))}
+                                                {renderInlineMarkdown(trimmed.slice(2))}
                                             </div>
                                         );
                                     }
-                                    if (line.startsWith('- ') || line.startsWith('* ')) {
+                                    if (/^\s{2,}[-*]\s+/.test(line)) {
+                                        return (
+                                            <div key={i} className="pl-8 relative">
+                                                <span className="absolute left-5 text-slate-400">◦</span>
+                                                <span>{renderInlineMarkdown(trimmed.slice(2))}</span>
+                                            </div>
+                                        );
+                                    }
+                                    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
                                         return (
                                             <div key={i} className="pl-4 relative">
                                                 <span className="absolute left-1 text-teal-600 dark:text-teal-400">•</span>
-                                                <span>{renderInlineMarkdown(line.slice(2))}</span>
+                                                <span>{renderInlineMarkdown(trimmed.slice(2))}</span>
                                             </div>
                                         );
                                     }
-                                    if (/^\d+\.\s/.test(line)) {
+                                    if (/^\d+\.\s/.test(trimmed)) {
+                                        const isSubNum = /^\s{2,}\d+\.\s/.test(line);
                                         return (
-                                            <div key={i} className="pl-2">
-                                                {renderInlineMarkdown(line)}
+                                            <div key={i} className={isSubNum ? 'pl-6' : 'pl-2'}>
+                                                {renderInlineMarkdown(trimmed)}
                                             </div>
                                         );
                                     }
-                                    if (line.startsWith('|')) {
-                                        return (
-                                            <div key={i} className="font-mono text-[11px] bg-slate-50 dark:bg-slate-900 px-2 py-1 rounded overflow-x-auto">
-                                                {renderInlineMarkdown(line)}
-                                            </div>
-                                        );
-                                    }
-                                    if (line.trim() === '---') {
+                                    if (trimmed === '---') {
                                         return <hr key={i} className="border-slate-200 dark:border-slate-800 my-3" />;
                                     }
-                                    if (!line.trim()) {
+                                    if (!trimmed) {
                                         return <div key={i} className="h-1" />;
                                     }
                                     return <p key={i}>{renderInlineMarkdown(line)}</p>;
