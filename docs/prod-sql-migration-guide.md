@@ -210,6 +210,8 @@ Gunakan runner resmi di `server/scripts/migrations/` karena:
 | 018 | `018_reoccurrence_temp_action_4m_cars` | `run-phase3-quality.ts` | Temp. Action dan CARS. |
 | 019 | `019_inspection_replacement` | `run-inspection-replacement.ts` | Tambahkan kolom JSONB inspection_lines.replacement sebelum menjalankan API baru. Rollback down menghapus data Bagian C. |
 | 020 | `020_replacement_approval_admin_qc` | `run-replacement-approval-admin-qc.ts` | Tambah indeks parsial `inspection_lines_replacement_req_idx` untuk notifikasi & antrean Form C serta berikan izin `inspection.approve` ke role sistem **Admin QC** (selain Supervisor & Super Admin). |
+| 021 | `021_concurrency_indexes` | Auto-bootstrap (`ensurePhase3Bootstrap`) / SQL `021_concurrency_indexes.up.sql` | Tambah 4 composite/partial index performa tinggi untuk concurrency (`inspection_lines_part_number_batch_idx`, `inspection_batches_active_plant_date_idx`, `inspection_edit_requests_batch_status_idx`, `inspection_line_defects_ng_line_idx`). |
+| 022 | `022_scrap_reports` | Auto-bootstrap (`ensurePhase3Bootstrap`) / SQL `022_scrap_reports.up.sql` | Buat tabel `scrap_reports`, index tanggal/plant/part number, grup izin CRUD + Export `scrap` (`scrap.create` untuk semua role aktif termasuk Operator dengan tanggal terkunci hari ini; `scrap.view`, `scrap.edit`, `scrap.delete`, `scrap.export` untuk selain Operator), serta menu `scrap.module` (**Laporan Scrap** `/scrap`). |
 
 ### Perintah Eksekusi di PowerShell Server Production
 

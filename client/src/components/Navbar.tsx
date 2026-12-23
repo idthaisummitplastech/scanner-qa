@@ -83,6 +83,13 @@ interface ReplacementNotificationItem {
   total_instant_repair: number;
   replacement_qty: number;
   decision: 'yes' | 'irreparable' | string;
+  specific_ng_part?: string | null;
+  items?: Array<{
+    ng_type_name: string;
+    target: 'part' | 'subpart';
+    specific_ng_part?: string | null;
+    qty: number;
+  }>;
   types: string[];
   created_at: string;
 }
@@ -140,6 +147,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
   });
   const [notifTab, setNotifTab] = useState<'reoccurrence' | 'replacements' | 'approvals'>('reoccurrence');
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const isNotifOpenRef = useRef(false);
+  isNotifOpenRef.current = isNotifOpen;
   const [pageVisible, setPageVisible] = useState(true);
   const prefersReduced = useReducedMotion();
   const notifContainerRef = useRef<HTMLDivElement>(null);
@@ -184,12 +193,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
             replacement_items: res.replacement_items || [],
             total_badge_count: res.total_badge_count ?? pendingCount + reoccCount + replCount,
           });
-          if (reoccCount === 0 && replCount > 0) {
-            setNotifTab('replacements');
-          } else if (reoccCount === 0 && pendingCount > 0) {
-            setNotifTab('approvals');
-          } else if (reoccCount > 0) {
-            setNotifTab('reoccurrence');
+          if (!isNotifOpenRef.current) {
+            if (replCount > 0 && reoccCount === 0) {
+              setNotifTab('replacements');
+            } else if (reoccCount === 0 && pendingCount > 0) {
+              setNotifTab('approvals');
+            } else if (reoccCount > 0) {
+              setNotifTab('reoccurrence');
+            }
           }
         }
       } catch {
@@ -784,6 +795,21 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                                     <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                                       {item.inspector_name} · {item.working_area_name}
                                     </p>
+                                    {item.items && item.items.length > 0 ? (
+                                      <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 truncate">
+                                        {item.items
+                                          .map((ri) =>
+                                            ri.target === 'subpart'
+                                              ? `Ganti Spesifik (${ri.specific_ng_part || '-'}) ${ri.qty} pcs`
+                                              : `Ganti Part Utama ${ri.qty} pcs`
+                                          )
+                                          .join(' · ')}
+                                      </p>
+                                    ) : item.specific_ng_part ? (
+                                      <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 truncate">
+                                        Spesifik Part NG: {item.specific_ng_part}
+                                      </p>
+                                    ) : null}
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
                                       <span className="truncate font-mono">{item.receipt_code}</span>
                                       <span className="shrink-0">

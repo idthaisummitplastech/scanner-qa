@@ -34,6 +34,7 @@ import { InspectionDashboard } from './pages/InspectionDashboard';
 import { ReoccurrencePage } from './pages/ReoccurrencePage';
 import { TroubleRegistrationPage } from './pages/TroubleRegistrationPage';
 import { CarsPage } from './pages/CarsPage';
+import { ScrapPage } from './pages/ScrapPage';
 import { ActiveUsersPage } from './pages/ActiveUsersPage';
 import { ApiStudioPage } from './pages/ApiStudioPage';
 import { ServerConfigPage } from './pages/ServerConfigPage';
@@ -361,6 +362,7 @@ const AppShell: React.FC = () => {
               element={wrapProtected(<TroubleRegistrationPage />, 'trouble.registration')}
             />
             <Route path="/cars" element={wrapProtected(<CarsPage />, 'cars.module')} />
+            <Route path="/scrap" element={wrapProtected(<ScrapPage />, 'scrap.module')} />
             <Route
               path="/imports"
               element={wrapProtected(

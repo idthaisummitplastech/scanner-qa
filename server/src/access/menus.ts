@@ -11,7 +11,15 @@ export interface MenuEntry {
 }
 
 export function hasMenuPermission(permissions: readonly string[], key: string, required?: string | null): boolean {
-    return !required || hasPermission(permissions, required) || (key === 'user.manage' && permissions.includes('user.import'));
+    return (
+        !required ||
+        hasPermission(permissions, required) ||
+        (key === 'user.manage' && permissions.includes('user.import')) ||
+        (key === 'scrap.module' &&
+            permissions.some((p) =>
+                ['scrap.create', 'scrap.view', 'scrap.edit', 'scrap.delete', 'scrap.export', 'scrap.manage'].includes(p)
+            ))
+    );
 }
 
 /** A selected leaf brings its accessible ancestors; empty containers never become links. */

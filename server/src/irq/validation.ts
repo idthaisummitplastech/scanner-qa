@@ -15,6 +15,8 @@ import { computeJakartaShiftAndWorkingDate } from './shiftSchedule';
 export const MAX_INSPECTION_PHOTO_BYTES = 1_048_576; // 1 MB per photo
 export const MAX_INSPECTION_PHOTOS_PER_LINE = 3;
 export const MAX_INSPECTION_PHOTOS_PER_DEFECT = 3;
+export const MAX_REPLACEMENT_DOCUMENTS = 5;
+export const MAX_REPLACEMENT_DOC_BYTES = 10 * 1024 * 1024; // 10 MB per Surat Jalan / document
 
 export interface StagedPhotoMeta {
     staged_rel_path: string;
@@ -52,16 +54,45 @@ export interface ValidatedDefect {
     staged_photos: StagedPhotoMeta[];
 }
 
+export interface LineReplacementDocument {
+    id: string;
+    original_name: string;
+    mime_type: string;
+    file_size: number;
+    storage_path: string;
+    uploaded_by: number;
+    uploaded_by_name: string;
+    uploaded_at: string;
+    note?: string | null;
+}
+
+export interface LineReplacementItem {
+    ng_type_name: string;
+    target: 'part' | 'subpart';
+    subpart_id?: number | null;
+    specific_ng_part?: string | null;
+    qty: number;
+}
+
 export interface LineReplacement {
     decision: 'yes' | 'no' | 'irreparable';
     requested: boolean;
     qty: number;
+    subpart_id?: number | null;
+    specific_ng_part?: string | null;
+    items?: LineReplacementItem[];
     types: string[];
     approval_status?: 'pending' | 'approved' | 'rejected';
     approved_by?: number | null;
     approved_by_name?: string | null;
     approved_at?: string | null;
     approval_note?: string | null;
+    delivery_status?: 'not_shipped' | 'shipped';
+    shipped_by?: number | null;
+    shipped_by_name?: string | null;
+    shipped_at?: string | null;
+    delivery_note?: string | null;
+    documents?: LineReplacementDocument[];
 }
 
 export function parseReplacement(
@@ -72,7 +103,7 @@ export function parseReplacement(
 ): LineReplacement | undefined {
     void repaired;
     if (!canReplace || !totalNg || totalNg <= 0 || !input || typeof input !== 'object') return;
-    const { decision, types = [], qty } = input as Record<string, unknown>;
+    const { decision, types = [], qty, subpart_id, specific_ng_part, items } = input as Record<string, unknown>;
     if (
         (decision !== 'yes' && decision !== 'no' && decision !== 'irreparable') ||
         !Array.isArray(types) ||
@@ -82,11 +113,53 @@ export function parseReplacement(
         return;
     }
 
+    if (
+        specific_ng_part !== undefined &&
+        specific_ng_part !== null &&
+        (typeof specific_ng_part !== 'string' || specific_ng_part.length > 150)
+    ) {
+        return;
+    }
+
     const requested = decision !== 'no';
+    let parsedItems: LineReplacementItem[] | undefined;
+    if (requested && items !== undefined && items !== null) {
+        if (!Array.isArray(items) || items.length > MAX_DEFECTS_PER_LINE) return;
+        const normalized: LineReplacementItem[] = [];
+        for (const rawItem of items) {
+            if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return;
+            const rec = rawItem as Record<string, unknown>;
+            const target = rec.target;
+            if (target !== 'part' && target !== 'subpart') return;
+            const itemQty = parseStrictPositiveInt(rec.qty);
+            if (itemQty === null || itemQty > MAX_QTY) return;
+            const ngTypeName = typeof rec.ng_type_name === 'string' ? cleanText(rec.ng_type_name, 100) : '';
+            const spId =
+                rec.subpart_id !== undefined && rec.subpart_id !== null && rec.subpart_id !== ''
+                    ? parseStrictPositiveInt(rec.subpart_id)
+                    : null;
+            if (rec.subpart_id !== undefined && rec.subpart_id !== null && rec.subpart_id !== '' && spId === null) {
+                return;
+            }
+            const spName =
+                typeof rec.specific_ng_part === 'string' ? cleanText(rec.specific_ng_part, 150) : '';
+            normalized.push({
+                ng_type_name: ngTypeName,
+                target,
+                ...(spId !== null ? { subpart_id: spId } : {}),
+                ...(spName ? { specific_ng_part: spName } : {}),
+                qty: itemQty,
+            });
+        }
+        if (normalized.length > 0) {
+            parsedItems = normalized;
+        }
+    }
+
     let parsedQty = 0;
     if (requested) {
         if (qty === undefined || qty === null || qty === '') {
-            parsedQty = totalNg;
+            parsedQty = parsedItems ? parsedItems.reduce((s, it) => s + it.qty, 0) : totalNg;
         } else {
             const parsed = parseStrictPositiveInt(qty);
             if (parsed === null || parsed > MAX_QTY) return;
@@ -94,11 +167,45 @@ export function parseReplacement(
         }
     }
 
+    const parsedSubpartId =
+        requested && subpart_id !== undefined && subpart_id !== null && subpart_id !== ''
+            ? parseStrictPositiveInt(subpart_id)
+            : null;
+    if (requested && subpart_id !== undefined && subpart_id !== null && subpart_id !== '' && parsedSubpartId === null) {
+        return;
+    }
+    const cleanSpecificNgPart =
+        requested && typeof specific_ng_part === 'string'
+            ? cleanText(specific_ng_part, 150)
+            : '';
+
+    const derivedSpecificSummary =
+        cleanSpecificNgPart ||
+        (parsedItems
+            ? [
+                  ...new Set(
+                      parsedItems
+                          .filter((it) => it.target === 'subpart' && it.specific_ng_part)
+                          .map((it) => it.specific_ng_part as string)
+                  ),
+              ].join(', ').slice(0, 150)
+            : '');
+
+    const mergedTypes = [
+        ...new Set([
+            ...types.map((value) => value.trim()).filter(Boolean),
+            ...(parsedItems ? parsedItems.map((it) => it.ng_type_name).filter(Boolean) : []),
+        ]),
+    ];
+
     return {
         decision,
         requested,
         qty: parsedQty,
-        types: [...new Set(types.map((value) => value.trim()).filter(Boolean))],
+        ...(parsedSubpartId !== null ? { subpart_id: parsedSubpartId } : {}),
+        ...(derivedSpecificSummary ? { specific_ng_part: derivedSpecificSummary } : {}),
+        ...(parsedItems ? { items: parsedItems } : {}),
+        types: requested ? mergedTypes : [...new Set(types.map((value) => value.trim()).filter(Boolean))],
     };
 }
 
@@ -256,6 +363,18 @@ export async function getActorScopeConstraint(
         return { unrestricted: true, allowedAreaIds: [] };
     }
     const allowedIds = scopeRes.rows.map((r: { id: number }) => r.id);
+    const roleLower = (actor.role_name || '').trim().toLowerCase();
+    const isNonOperator = !actor.workstation_bound && !roleLower.includes('operator');
+    // Non-operator operational/QA roles (Admin QC, Supervisor, Leader, etc.) always see external/customer
+    // vendor areas alongside their internal scopes so vendor Form C replacement requests & notifications are never hidden.
+    if (isNonOperator && (await hasPlacementSchema(db))) {
+        const extRes = await db.query(
+            "SELECT id FROM inspection_working_areas WHERE is_active AND (area_type = 'external' OR site_plant = 'CUSTOMER')"
+        );
+        for (const row of extRes.rows as { id: number }[]) {
+            if (!allowedIds.includes(row.id)) allowedIds.push(row.id);
+        }
+    }
     // Operators placed at CUSTOMER by Admin/SuperAdmin also gain access to their assigned customer area (or external customer areas)
     if (actor.plant === 'CUSTOMER' && (await hasPlacementSchema(db))) {
         const uRes = await db.query('SELECT customer_working_area_id FROM users WHERE id = $1', [actor.id]);
@@ -684,6 +803,8 @@ export async function validateAndResolveInspectionPayload(
 
     let canReplace = false;
     if (rawLines.some((row) => row?.replacement != null)) {
+        const roleLower = (actor.role_name || '').trim().toLowerCase();
+        const isNonOpActor = !actor.workstation_bound && !roleLower.includes('operator');
         if (options.allowReplacementByReviewer || (await isSystemSuperAdmin(actor.role_id, db))) {
             canReplace = true;
         } else if (actor.plant === 'CUSTOMER' && areaRow && (await hasPlacementSchema(db))) {
@@ -695,6 +816,12 @@ export async function validateAndResolveInspectionPayload(
             } else {
                 canReplace = areaRow.site_plant === 'CUSTOMER' || areaRow.area_type === 'external';
             }
+        } else if (
+            isNonOpActor &&
+            areaRow &&
+            (areaRow.site_plant === 'CUSTOMER' || areaRow.area_type === 'external')
+        ) {
+            canReplace = true;
         }
     }
 

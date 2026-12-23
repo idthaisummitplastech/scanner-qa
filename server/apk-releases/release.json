@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.25",
-  "versionCode": 27,
-  "notes": "APK System-QGate v2.0.25: Form C permintaan part pengganti (tetap tampil saat Repair OK = NG, Qty Pengganti boleh > NG, dapat diedit dari Riwayat Input), notifikasi lonceng 3 tab (Re-Occ, Pengganti, Edit) untuk SPV, Admin QC & Super Admin, approval mencatat & menampilkan nama approver, serta input multi-part pada Temporary Action (mendukung update in-place tanpa uninstall)."
+  "versionName": "2.0.26",
+  "versionCode": 28,
+  "notes": "APK System-QGate v2.0.26: Checklist pengganti per jenis NG (Ganti Part Utama / Spesifik Part NG + Qty), status kirim (Belum/Sudah Dikirim) + upload maks. 5 Surat Jalan, SearchableSelect pada Temporary Action & Laporan Scrap, menu baru Laporan Scrap (tanggal otomatis hari ini & edit 24 jam bagi Operator, ubah tanggal/edit/hapus/export bagi non-Operator), serta Matriks CRUD + Export di Manajemen Role (mendukung update in-place tanpa uninstall)."
 }

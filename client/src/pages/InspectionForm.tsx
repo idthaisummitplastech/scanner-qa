@@ -162,19 +162,51 @@ export interface FormDefectDraft {
     ng_qty: string;
     repair_ok_qty: string;
     specified_ng_part: string;
+    replacement_needed?: boolean;
+    replacement_target?: 'part' | 'subpart';
+    replacement_qty?: string;
     photos: LinePhotoDraft[];
+}
+
+export interface LineReplacementItemDraft {
+    ng_type_name: string;
+    target: 'part' | 'subpart';
+    subpart_id?: number | null;
+    specific_ng_part?: string | null;
+    qty: number;
+}
+
+export interface LineReplacementDocumentDraft {
+    id: string;
+    original_name: string;
+    mime_type: string;
+    file_size: number;
+    storage_path: string;
+    uploaded_by: number;
+    uploaded_by_name: string;
+    uploaded_at: string;
+    note?: string | null;
 }
 
 export interface LineReplacementDraft {
     decision: 'yes' | 'no' | 'irreparable';
     requested: boolean;
     qty: number;
+    subpart_id?: number | null;
+    specific_ng_part?: string | null;
+    items?: LineReplacementItemDraft[];
     types: string[];
     approval_status?: 'pending' | 'approved' | 'rejected';
     approved_by?: number | null;
     approved_by_name?: string | null;
     approved_at?: string | null;
     approval_note?: string | null;
+    delivery_status?: 'not_shipped' | 'shipped';
+    shipped_by?: number | null;
+    shipped_by_name?: string | null;
+    shipped_at?: string | null;
+    delivery_note?: string | null;
+    documents?: LineReplacementDocumentDraft[];
 }
 
 export interface FormLineDraft {
@@ -195,6 +227,129 @@ export interface FormLineDraft {
 export function isSmeMethodOption(method?: { code?: string; name?: string } | null): boolean {
     if (!method) return false;
     return (method.code || '').toUpperCase() === 'SME' || /\bsme\b/i.test(method.name || '');
+}
+
+export function buildLineReplacementFromDefects(
+    line: FormLineDraft,
+    allNgTypes: IrqNgTypeOption[],
+    hadExistingReplacement = false
+): LineReplacementDraft | undefined {
+    const lineSubparts = line.part_snapshot?.subparts || [];
+    const ngById = new Map(allNgTypes.map((ng) => [String(ng.id), ng]));
+    const items: LineReplacementItemDraft[] = [];
+
+    for (const def of line.defects) {
+        if (!def.replacement_needed) continue;
+        const ngName = (ngById.get(String(def.ng_type_id))?.name || '').trim();
+        const sp = def.subpart_id
+            ? lineSubparts.find((item) => String(item.id) === def.subpart_id)
+            : undefined;
+        const spName = (sp?.name || def.specified_ng_part || '').trim();
+        const target: 'part' | 'subpart' =
+            def.replacement_target === 'subpart' && spName ? 'subpart' : 'part';
+        const rawQty = (def.replacement_qty || '').trim();
+        const fallbackQty = /^\d+$/.test((def.ng_qty || '').trim()) ? Number(def.ng_qty.trim()) : 1;
+        const parsedQty = /^\d+$/.test(rawQty) && Number(rawQty) > 0 ? Number(rawQty) : Math.max(1, fallbackQty);
+
+        items.push({
+            ng_type_name: ngName,
+            target,
+            ...(target === 'subpart' && sp?.id ? { subpart_id: sp.id } : {}),
+            ...(target === 'subpart' && spName ? { specific_ng_part: spName } : {}),
+            qty: parsedQty,
+        });
+    }
+
+    if (items.length === 0) {
+        return hadExistingReplacement
+            ? { decision: 'no', requested: false, qty: 0, types: [] }
+            : undefined;
+    }
+
+    const totalQty = items.reduce((sum, it) => sum + it.qty, 0);
+    const uniqueSubparts = Array.from(
+        new Set(
+            items
+                .filter((it) => it.target === 'subpart' && it.specific_ng_part)
+                .map((it) => it.specific_ng_part as string)
+        )
+    );
+    const uniqueTypes = Array.from(
+        new Set(items.map((it) => it.ng_type_name).filter(Boolean))
+    );
+
+    return {
+        decision: 'yes',
+        requested: true,
+        qty: totalQty,
+        ...(uniqueSubparts.length > 0 ? { specific_ng_part: uniqueSubparts.join(', ').slice(0, 150) } : {}),
+        items,
+        types: uniqueTypes,
+    };
+}
+
+export function hydrateDefectsReplacement<T extends FormDefectDraft>(
+    defects: T[],
+    lineReplacement: LineReplacementDraft | undefined,
+    allNgTypes: IrqNgTypeOption[],
+    lineSubparts: PartSubpartOption[]
+): T[] {
+    if (!lineReplacement?.requested || defects.length === 0) return defects;
+    const ngById = new Map(allNgTypes.map((ng) => [String(ng.id), ng]));
+    const items = lineReplacement.items || [];
+
+    if (items.length > 0) {
+        const usedItemIndexes = new Set<number>();
+        return defects.map((def) => {
+            const defNgName = (ngById.get(String(def.ng_type_id))?.name || '').trim().toLowerCase();
+            const defSp = def.subpart_id
+                ? lineSubparts.find((sp) => String(sp.id) === def.subpart_id)
+                : undefined;
+            const defSpName = (defSp?.name || def.specified_ng_part || '').trim().toLowerCase();
+
+            let matchIdx = items.findIndex((it, idx) => {
+                if (usedItemIndexes.has(idx)) return false;
+                const ngMatch = !it.ng_type_name || it.ng_type_name.trim().toLowerCase() === defNgName;
+                const spMatch =
+                    it.target === 'subpart'
+                        ? (it.subpart_id != null && String(it.subpart_id) === def.subpart_id) ||
+                          (Boolean(it.specific_ng_part) &&
+                              it.specific_ng_part!.trim().toLowerCase() === defSpName)
+                        : true;
+                return ngMatch && spMatch;
+            });
+            if (matchIdx === -1) {
+                matchIdx = items.findIndex(
+                    (it, idx) =>
+                        !usedItemIndexes.has(idx) &&
+                        Boolean(it.ng_type_name) &&
+                        it.ng_type_name.trim().toLowerCase() === defNgName
+                );
+            }
+            if (matchIdx === -1) return def;
+            usedItemIndexes.add(matchIdx);
+            const matched = items[matchIdx];
+            return {
+                ...def,
+                replacement_needed: true,
+                replacement_target: matched.target,
+                replacement_qty: String(matched.qty),
+            };
+        });
+    }
+
+    // Legacy records without per-defect items: pre-check the first defect cleanly
+    const legacyTarget: 'part' | 'subpart' = lineReplacement.specific_ng_part ? 'subpart' : 'part';
+    return defects.map((def, idx) =>
+        idx === 0
+            ? {
+                  ...def,
+                  replacement_needed: true,
+                  replacement_target: legacyTarget,
+                  replacement_qty: String(lineReplacement.qty || def.ng_qty || '1'),
+              }
+            : def
+    );
 }
 
 export function buildGroupedNgTypesForPart(
@@ -834,13 +989,16 @@ export const InspectionForm: React.FC = () => {
     const [workingAreaId, setWorkingAreaId] = useState<string>('');
     const selectedAreaObj = options?.working_areas.find((a) => String(a.id) === workingAreaId);
     const assignedCustAreaId = options?.auto_context?.customer_working_area_id;
+    const isCustomerOrExternalArea =
+        selectedAreaObj?.site_plant === 'CUSTOMER' || selectedAreaObj?.area_type === 'external';
     const canReplace =
         user?.role_name?.trim().toLowerCase() === 'super admin' ||
         (isCustomerPlacement &&
             Boolean(workingAreaId) &&
             (assignedCustAreaId
                 ? Number(workingAreaId) === assignedCustAreaId
-                : selectedAreaObj?.site_plant === 'CUSTOMER' || selectedAreaObj?.area_type === 'external'));
+                : isCustomerOrExternalArea)) ||
+        (canSelectLocationManually && Boolean(workingAreaId) && isCustomerOrExternalArea);
     const [shiftId, setShiftId] = useState<string>('');
     const [qgateId, setQgateId] = useState<string>('');
     const [cameraScanOpen, setCameraScanOpen] = useState(false);
@@ -1194,6 +1352,9 @@ export const InspectionForm: React.FC = () => {
                     ng_qty: d.ng_qty,
                     repair_ok_qty: d.repair_ok_qty,
                     specified_ng_part: d.specified_ng_part,
+                    replacement_needed: Boolean(d.replacement_needed),
+                    replacement_target: d.replacement_target,
+                    replacement_qty: d.replacement_qty,
                 })),
             })),
         []
@@ -2357,7 +2518,9 @@ export const InspectionForm: React.FC = () => {
                           ? 0
                           : Number(line.total_instant_repair),
                     replacement:
-                        canReplace && !isSme && Number(line.total_ng) > 0 ? line.replacement : undefined,
+                        canReplace && !isSme && Number(line.total_ng) > 0
+                            ? buildLineReplacementFromDefects(line, options?.ng_types || [], false)
+                            : undefined,
                     remarks: line.remarks.trim(),
                     defects:
                         !isSme && Number(line.total_ng) > 0
@@ -3694,11 +3857,21 @@ export const InspectionForm: React.FC = () => {
                                                                     disabled={lineSubparts.length === 0}
                                                                     value={def.subpart_id}
                                                                     onChange={(e) => {
+                                                                        const nextSubpartId = e.target.value;
                                                                         updateLine(lineIndex, (prev) => ({
                                                                             ...prev,
                                                                             defects: prev.defects.map((item, j) =>
                                                                                 j === dIdx
-                                                                                    ? { ...item, subpart_id: e.target.value }
+                                                                                    ? {
+                                                                                          ...item,
+                                                                                          subpart_id: nextSubpartId,
+                                                                                          ...(item.replacement_needed &&
+                                                                                          item.replacement_target === 'subpart' &&
+                                                                                          !nextSubpartId &&
+                                                                                          !item.specified_ng_part.trim()
+                                                                                              ? { replacement_target: 'part' as const }
+                                                                                              : {}),
+                                                                                      }
                                                                                     : item
                                                                             ),
                                                                         }));
@@ -3798,6 +3971,164 @@ export const InspectionForm: React.FC = () => {
                                                                 />
                                                             </div>
                                                         </div>
+
+                                                        {/* Checklist Permintaan Part Pengganti langsung di Detail NG (Part Utama vs Spesifik Part NG) */}
+                                                        {canReplace && (() => {
+                                                            const selectedSpObj = def.subpart_id
+                                                                ? lineSubparts.find((sp) => String(sp.id) === def.subpart_id)
+                                                                : undefined;
+                                                            const selectedSpLabel =
+                                                                selectedSpObj?.name || def.specified_ng_part.trim();
+                                                            const isPartChecked =
+                                                                Boolean(def.replacement_needed) &&
+                                                                (def.replacement_target || 'part') === 'part';
+                                                            const isSubpartChecked =
+                                                                Boolean(def.replacement_needed) &&
+                                                                def.replacement_target === 'subpart';
+                                                            const toggleTarget = (target: 'part' | 'subpart') => {
+                                                                updateLine(lineIndex, (prev) => ({
+                                                                    ...prev,
+                                                                    defects: prev.defects.map((item, j) => {
+                                                                        if (j !== dIdx) return item;
+                                                                        const alreadySame =
+                                                                            Boolean(item.replacement_needed) &&
+                                                                            (item.replacement_target || 'part') === target;
+                                                                        if (alreadySame) {
+                                                                            return {
+                                                                                ...item,
+                                                                                replacement_needed: false,
+                                                                                replacement_target: undefined,
+                                                                                replacement_qty: '',
+                                                                            };
+                                                                        }
+                                                                        return {
+                                                                            ...item,
+                                                                            replacement_needed: true,
+                                                                            replacement_target: target,
+                                                                            replacement_qty:
+                                                                                item.replacement_qty &&
+                                                                                /^\d+$/.test(item.replacement_qty) &&
+                                                                                Number(item.replacement_qty) > 0
+                                                                                    ? item.replacement_qty
+                                                                                    : item.ng_qty || '1',
+                                                                        };
+                                                                    }),
+                                                                }));
+                                                            };
+                                                            return (
+                                                                <div
+                                                                    className={`rounded-xl border px-3 py-2.5 space-y-2 transition ${
+                                                                        def.replacement_needed
+                                                                            ? 'border-amber-400/80 dark:border-amber-500/50 bg-amber-50/75 dark:bg-amber-950/25'
+                                                                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40'
+                                                                    }`}
+                                                                >
+                                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                                                            Permintaan Part Pengganti (Opsional)
+                                                                        </span>
+                                                                        {def.replacement_needed && (
+                                                                            <span className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                                                                Notif otomatis ke SPV, Admin QC &amp; Super Admin
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="flex flex-wrap items-center gap-2.5">
+                                                                        <label
+                                                                            className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer select-none transition ${
+                                                                                isPartChecked
+                                                                                    ? 'border-amber-500 bg-amber-100/90 dark:bg-amber-900/50 text-amber-950 dark:text-amber-100'
+                                                                                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-amber-400'
+                                                                            }`}
+                                                                        >
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={isPartChecked}
+                                                                                onChange={() => toggleTarget('part')}
+                                                                                className="rounded border-slate-400 text-amber-600 focus:ring-amber-500"
+                                                                            />
+                                                                            <span>Ganti Part Utama</span>
+                                                                        </label>
+
+                                                                        <label
+                                                                            className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold select-none transition ${
+                                                                                !selectedSpLabel
+                                                                                    ? 'border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/50 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                                                                                    : isSubpartChecked
+                                                                                      ? 'border-teal-500 bg-teal-100/90 dark:bg-teal-900/50 text-teal-950 dark:text-teal-100 cursor-pointer'
+                                                                                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-teal-400 cursor-pointer'
+                                                                            }`}
+                                                                            title={
+                                                                                selectedSpLabel
+                                                                                    ? `Minta pengganti khusus Spesifik Part NG: ${selectedSpLabel}`
+                                                                                    : 'Pilih Spesifik Part NG terlebih dahulu di kolom atas'
+                                                                            }
+                                                                        >
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                disabled={!selectedSpLabel}
+                                                                                checked={isSubpartChecked}
+                                                                                onChange={() => toggleTarget('subpart')}
+                                                                                className="rounded border-slate-400 text-teal-600 focus:ring-teal-500 disabled:opacity-40"
+                                                                            />
+                                                                            <span>
+                                                                                Ganti Spesifik Part NG
+                                                                                {selectedSpLabel ? ` (${selectedSpLabel})` : ''}
+                                                                            </span>
+                                                                        </label>
+
+                                                                        <div className="inline-flex items-center gap-1.5 sm:ml-auto">
+                                                                            <label
+                                                                                htmlFor={`def-rep-qty-${lineIndex}-${dIdx}`}
+                                                                                className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                                                                            >
+                                                                                Qty Pengganti:
+                                                                            </label>
+                                                                            <input
+                                                                                id={`def-rep-qty-${lineIndex}-${dIdx}`}
+                                                                                type="number"
+                                                                                min={1}
+                                                                                step={1}
+                                                                                placeholder={def.ng_qty || '1'}
+                                                                                value={def.replacement_needed ? def.replacement_qty || '' : ''}
+                                                                                onChange={(e) => {
+                                                                                    const val = e.target.value;
+                                                                                    const positive = /^\d+$/.test(val.trim()) && Number(val.trim()) > 0;
+                                                                                    updateLine(lineIndex, (prev) => ({
+                                                                                        ...prev,
+                                                                                        defects: prev.defects.map((item, j) => {
+                                                                                            if (j !== dIdx) return item;
+                                                                                            if (positive && !item.replacement_needed) {
+                                                                                                return {
+                                                                                                    ...item,
+                                                                                                    replacement_needed: true,
+                                                                                                    replacement_target: selectedSpLabel ? 'subpart' : 'part',
+                                                                                                    replacement_qty: val,
+                                                                                                };
+                                                                                            }
+                                                                                            return { ...item, replacement_qty: val };
+                                                                                        }),
+                                                                                    }));
+                                                                                }}
+                                                                                className={`w-20 rounded-lg border px-2 py-1 text-xs font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                                                                                    def.replacement_needed
+                                                                                        ? 'border-amber-400 dark:border-amber-500/60 bg-white dark:bg-slate-900'
+                                                                                        : 'border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 opacity-75'
+                                                                                }`}
+                                                                            />
+                                                                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                                                pcs
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                    {!selectedSpLabel && lineSubparts.length > 0 && (
+                                                                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                                                            Pilih kolom Spesifik Part NG di atas untuk mengaktifkan centang <strong>Ganti Spesifik Part NG</strong>.
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })()}
 
                                                         {/* Foto Bukti Khusus Detail NG Ini (maks 3 foto, 1 MB/foto) */}
                                                         <div
@@ -3929,204 +4260,6 @@ export const InspectionForm: React.FC = () => {
                         )}
                     </div>
                 )}
-
-                {canReplace &&
-                    lines.some(
-                        (line) =>
-                            line.part_snapshot &&
-                            !isSmeMethodOption(methodMap.get(line.method_id)) &&
-                            Number(line.total_ng) > 0
-                    ) && (
-                        <section className="rounded-2xl border border-amber-300/80 dark:border-amber-500/35 bg-white dark:bg-[#11192c] p-5 shadow-sm space-y-4">
-                            <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
-                                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                                    Bagian C · Permintaan Part Pengganti (Opsional)
-                                </h2>
-                                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                                    Tetap tersedia selama ada NG (termasuk jika Repair OK sama dengan Total NG). Jika memerlukan pengganti, notifikasi dikirim ke Supervisor, Admin QC, dan Super Admin untuk approval, dan dapat diedit ulang dari Riwayat Input.
-                                </p>
-                            </div>
-                            <div className="space-y-4">
-                                {lines.map((line, i) => {
-                                    const ngTotal = toIntOrZero(line.total_ng);
-                                    const repairTotal = toIntOrZero(line.total_instant_repair);
-                                    if (
-                                        !line.part_snapshot ||
-                                        isSmeMethodOption(methodMap.get(line.method_id)) ||
-                                        ngTotal <= 0
-                                    ) {
-                                        return null;
-                                    }
-                                    const current = line.replacement;
-                                    const setTypes = (types: string[]) =>
-                                        updateLine(i, (prev) => ({
-                                            ...prev,
-                                            replacement: prev.replacement
-                                                ? { ...prev.replacement, types }
-                                                : undefined,
-                                        }));
-                                    const inputClass =
-                                        'w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500';
-                                    return (
-                                        <fieldset
-                                            key={line.localKey}
-                                            className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3"
-                                        >
-                                            <legend className="px-1.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white break-words">
-                                                B.{i + 1} · {line.part_snapshot.part_number}{' '}
-                                                <span className="font-mono font-semibold text-rose-600 dark:text-rose-400">
-                                                    (NG: {ngTotal} · Repair OK: {repairTotal})
-                                                </span>
-                                            </legend>
-
-                                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                                                <div className="sm:col-span-7 space-y-1">
-                                                    <label
-                                                        htmlFor={`rep-decision-${i}`}
-                                                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                                                    >
-                                                        Perlu dikirim part pengganti?
-                                                    </label>
-                                                    <select
-                                                        id={`rep-decision-${i}`}
-                                                        className={`${inputClass} cursor-pointer`}
-                                                        value={current?.decision ?? ''}
-                                                        onChange={(event) => {
-                                                            const decision = event.target.value as
-                                                                | LineReplacementDraft['decision']
-                                                                | '';
-                                                            updateLine(i, (prev) => ({
-                                                                ...prev,
-                                                                replacement: decision
-                                                                    ? {
-                                                                          decision,
-                                                                          requested: decision !== 'no',
-                                                                          qty:
-                                                                              decision === 'no'
-                                                                                  ? 0
-                                                                                  : prev.replacement?.qty &&
-                                                                                      prev.replacement.qty > 0
-                                                                                    ? prev.replacement.qty
-                                                                                    : ngTotal,
-                                                                          types: prev.replacement?.types ?? [],
-                                                                      }
-                                                                    : undefined,
-                                                            }));
-                                                        }}
-                                                    >
-                                                        <option value="">Lewati</option>
-                                                        <option value="no">Tidak perlu pengganti</option>
-                                                        <option value="yes">Ya, perlu part pengganti</option>
-                                                        <option value="irreparable">
-                                                            Rusak parah, tidak bisa diperbaiki
-                                                        </option>
-                                                    </select>
-                                                </div>
-
-                                                {current?.requested && (
-                                                    <div className="sm:col-span-5 space-y-1">
-                                                        <label
-                                                            htmlFor={`rep-qty-${i}`}
-                                                            className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                                                        >
-                                                            Qty Part Pengganti (pcs){' '}
-                                                            <span className="text-rose-500">*</span>
-                                                        </label>
-                                                        <input
-                                                            id={`rep-qty-${i}`}
-                                                            type="number"
-                                                            min={1}
-                                                            step={1}
-                                                            className={`${inputClass} font-mono font-bold`}
-                                                            value={current.qty || ''}
-                                                            onChange={(event) => {
-                                                                const raw = event.target.value;
-                                                                const parsed = /^\d+$/.test(raw) ? Number(raw) : 0;
-                                                                updateLine(i, (prev) => ({
-                                                                    ...prev,
-                                                                    replacement: prev.replacement
-                                                                        ? { ...prev.replacement, qty: parsed }
-                                                                        : undefined,
-                                                                }));
-                                                            }}
-                                                        />
-                                                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                                            Boleh lebih dari jumlah NG (mis. NG {ngTotal}, kirim{' '}
-                                                            {ngTotal + 2}) dan bisa diedit dari Riwayat Input.
-                                                        </p>
-                                                    </div>
-                                                )}
-                                            </div>
-
-                                            {current?.requested && (
-                                                <div
-                                                    role="status"
-                                                    className="rounded-xl border border-amber-500/35 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 text-xs font-medium text-amber-900 dark:text-amber-200"
-                                                >
-                                                    Permintaan pengganti ({current.qty || ngTotal} pcs) akan dikirim ke
-                                                    notifikasi <strong>Supervisor, Admin QC, dan Super Admin</strong>{' '}
-                                                    untuk approval saat inspeksi disimpan.
-                                                </div>
-                                            )}
-
-                                            {current && current.types.length > 0 && (
-                                                <div className="space-y-2">
-                                                    <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                                        Keterangan Jenis NG Pengganti (Opsional)
-                                                    </span>
-                                                    {current.types.map((value, index) => (
-                                                        <div key={index} className="flex items-center gap-2">
-                                                            <input
-                                                                className={inputClass}
-                                                                maxLength={100}
-                                                                aria-label={'Jenis NG pengganti ' + (index + 1)}
-                                                                placeholder="Contoh: Scratch permukaan, retak sudut..."
-                                                                value={value}
-                                                                onChange={(event) =>
-                                                                    setTypes(
-                                                                        current.types.map((item, j) =>
-                                                                            j === index ? event.target.value : item
-                                                                        )
-                                                                    )
-                                                                }
-                                                            />
-                                                            <button
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    setTypes(
-                                                                        current.types.filter((_, j) => j !== index)
-                                                                    )
-                                                                }
-                                                                className="rounded-lg border border-rose-500/40 px-2.5 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
-                                                            >
-                                                                Hapus
-                                                            </button>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
-
-                                            {current && current.types.length < 100 && (
-                                                <button
-                                                    type="button"
-                                                    className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30 cursor-pointer"
-                                                    onClick={() => setTypes([...current.types, ''])}
-                                                >
-                                                    <Plus className="w-3.5 h-3.5" /> Tambah keterangan jenis NG
-                                                </button>
-                                            )}
-
-                                            {getLineError(i, 'replacement') && (
-                                                <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-                                                    {getLineError(i, 'replacement')}
-                                                </p>
-                                            )}
-                                        </fieldset>
-                                    );
-                                })}
-                            </div>
-                        </section>
-                    )}
 
                 {/* Action Bar: inline card on mobile/APK (zero overlap with Bottom Dock!), sticky glass bar on desktop */}
                 <div className="md:sticky md:bottom-3 z-20 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0f172a]/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3.5">

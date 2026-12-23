@@ -25,6 +25,7 @@ import {
   AlertTriangle,
   AlertOctagon,
   FileCheck2,
+  PackageX,
   Radio,
   Code2,
   BookOpen,
@@ -53,6 +54,7 @@ const OPS_KEYS = new Set([
   'reoccurrence.monitor',
   'trouble.registration',
   'cars.module',
+  'scrap.module',
   'inspection.dashboard',
 ]);
 const PLANT_PARENT_KEYS = new Set([
@@ -95,6 +97,7 @@ const ICON_BY_ROUTE: Record<string, typeof LayoutDashboard> = {
   '/reoccurrence': AlertOctagon,
   '/trouble-registration': AlertTriangle,
   '/cars': FileCheck2,
+  '/scrap': PackageX,
   '/inspection-dashboard': BarChart3,
   '/imports': FileSpreadsheet,
   '/imports/kiic': FileSpreadsheet,

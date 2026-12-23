@@ -18,7 +18,7 @@ router.get('/', async (req, res) => {
     try {
         const { page, limit, offset } = pageParams(req.query);
         const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
-        const result = await pool.query(`SELECT r.*,(SELECT count(*)::int FROM users u WHERE u.role_id=r.id) user_count FROM roles r WHERE name ILIKE $1 ORDER BY lower(name),id LIMIT $2 OFFSET $3`, ['%' + search + '%', limit, offset]);
+        const result = await pool.query(`SELECT r.*,(SELECT count(*)::int FROM users u WHERE u.role_id=r.id) user_count,COALESCE((SELECT json_agg(p.key ORDER BY p.key) FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=r.id),'[]') permissions FROM roles r WHERE name ILIKE $1 ORDER BY lower(name),id LIMIT $2 OFFSET $3`, ['%' + search + '%', limit, offset]);
         const total = (await pool.query('SELECT count(*)::int total FROM roles WHERE name ILIKE $1', ['%' + search + '%'])).rows[0].total;
         res.json({ success: true, roles: result.rows, page, limit, total });
     }

@@ -7,19 +7,24 @@ import {
     MAX_INSPECTION_PHOTOS_PER_DEFECT,
     MAX_INSPECTION_PHOTOS_PER_LINE,
     MAX_INSPECTION_PHOTO_BYTES,
+    MAX_REPLACEMENT_DOCUMENTS,
+    MAX_REPLACEMENT_DOC_BYTES,
 } from '../irq/validation';
 import {
     UploadedPhotoInput,
+    UploadedReplacementDocInput,
     approveEditRequest,
     approveReplacementRequest,
     createEditRequest,
     createInspectionBatch,
+    deleteReplacementDocument,
     exportInspectionsCsv,
     exportInspectionsExcel,
     exportInspectionsJson,
     getInspectionDetail,
     getInspectionOperationStatus,
     getInspectionPhotoAccess,
+    getReplacementDocumentAccess,
     getSupervisorNotifications,
     listEditRequests,
     listInspections,
@@ -29,6 +34,8 @@ import {
     restoreInspection,
     softDeleteInspection,
     updateInspectionDirect,
+    updateReplacementDeliveryStatus,
+    uploadReplacementDocuments,
 } from '../irq/inspections';
 
 interface InspectionMultipartRequest extends Request {
@@ -43,6 +50,40 @@ const photoUpload = multer({
         files: 300,
     },
 });
+
+const replacementDocUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        fileSize: MAX_REPLACEMENT_DOC_BYTES,
+        files: MAX_REPLACEMENT_DOCUMENTS,
+    },
+});
+
+function parseReplacementDocsMultipart(req: Request, res: Response, next: NextFunction) {
+    return replacementDocUpload.array('files', MAX_REPLACEMENT_DOCUMENTS)(req, res, (err) => {
+        if (err) {
+            if (err instanceof multer.MulterError) {
+                if (err.code === 'LIMIT_FILE_SIZE') {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Ukuran setiap file surat jalan maksimal 10 MB.',
+                    });
+                }
+                if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Maksimal ${MAX_REPLACEMENT_DOCUMENTS} file surat jalan per permintaan pengganti.`,
+                    });
+                }
+            }
+            return res.status(400).json({
+                success: false,
+                message: err instanceof Error ? err.message : 'Gagal membaca file surat jalan.',
+            });
+        }
+        return next();
+    });
+}
 
 function parseInspectionMultipart(req: InspectionMultipartRequest, res: Response, next: NextFunction) {
     if (!req.is('multipart/form-data')) {
@@ -306,6 +347,87 @@ router.post(
         try {
             const result = await rejectReplacementRequest(req.user!, req.params.lineId, req.body);
             return res.json({ success: true, ...result });
+        } catch (error) {
+            return respondError(res, error);
+        }
+    }
+);
+
+router.patch(
+    '/replacements/:lineId/delivery',
+    requirePermission('inspection.approve', 'inspection.history'),
+    async (req, res) => {
+        try {
+            const result = await updateReplacementDeliveryStatus(req.user!, req.params.lineId, req.body);
+            return res.json({ success: true, ...result });
+        } catch (error) {
+            return respondError(res, error);
+        }
+    }
+);
+
+router.post(
+    '/replacements/:lineId/documents',
+    requirePermission('inspection.approve', 'inspection.history'),
+    parseReplacementDocsMultipart,
+    async (req, res) => {
+        try {
+            const rawFiles = (req.files as Express.Multer.File[]) || [];
+            const mappedFiles: UploadedReplacementDocInput[] = rawFiles.map((f) => ({
+                buffer: f.buffer,
+                originalname: f.originalname,
+                mimetype: f.mimetype,
+                size: f.size,
+            }));
+            const result = await uploadReplacementDocuments(
+                req.user!,
+                req.params.lineId,
+                mappedFiles,
+                req.body
+            );
+            return res.status(201).json({ success: true, ...result });
+        } catch (error) {
+            return respondError(res, error);
+        }
+    }
+);
+
+router.delete(
+    '/replacements/:lineId/documents/:docId',
+    requirePermission('inspection.approve', 'inspection.history'),
+    async (req, res) => {
+        try {
+            const result = await deleteReplacementDocument(
+                req.user!,
+                req.params.lineId,
+                req.params.docId
+            );
+            return res.json({ success: true, ...result });
+        } catch (error) {
+            return respondError(res, error);
+        }
+    }
+);
+
+router.get(
+    '/replacements/:lineId/documents/:docId',
+    requirePermission('inspection.view_own', 'inspection.history'),
+    async (req, res) => {
+        try {
+            const info = await getReplacementDocumentAccess(
+                req.user!,
+                req.params.lineId,
+                req.params.docId
+            );
+            const inlineTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+            const disposition = inlineTypes.includes(info.mimeType) ? 'inline' : 'attachment';
+            res.setHeader('Content-Type', info.mimeType);
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader(
+                'Content-Disposition',
+                `${disposition}; filename="${info.originalName.replace(/["\\\r\n]/g, '_')}"`
+            );
+            return res.sendFile(info.filePath);
         } catch (error) {
             return respondError(res, error);
         }

@@ -124,6 +124,11 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
             'api.studio',
             'server.config',
             'sop.view',
+            'scrap.create',
+            'scrap.view',
+            'scrap.edit',
+            'scrap.delete',
+            'scrap.export',
         ]) {
             if (!currentPerms.includes(reqPerm)) currentPerms.push(reqPerm);
         }
@@ -132,6 +137,7 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
             { key: 'trouble.registration', label: 'Trouble Registration', route: '/trouble-registration', parent_key: null },
             { key: 'reoccurrence.monitor', label: 'Re-Occurrence Problem', route: '/reoccurrence', parent_key: null },
             { key: 'cars.module', label: 'CARS & Shorting Reports', route: '/cars', parent_key: null },
+            { key: 'scrap.module', label: 'Laporan Scrap', route: '/scrap', parent_key: null },
             { key: 'active.users', label: 'Monitoring User Aktif', route: '/active-users', parent_key: null },
             { key: 'api.studio', label: 'API Studio (IT)', route: '/api-studio', parent_key: null },
             { key: 'app.server_config', label: 'Server & APK Config', route: '/server-config', parent_key: null },
@@ -155,6 +161,11 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
                         'cars.view',
                         'cars.manage',
                         'cars.template',
+                        'scrap.view',
+                        'scrap.edit',
+                        'scrap.delete',
+                        'scrap.export',
+                        'scrap.manage',
                     ].includes(p))
         );
         user.menus = user.menus.filter(

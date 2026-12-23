@@ -21,9 +21,12 @@ import {
     InspectionFieldError,
     InspectionValidationError,
     LineReplacement,
+    LineReplacementDocument,
     MAX_INSPECTION_PHOTOS_PER_DEFECT,
     MAX_INSPECTION_PHOTOS_PER_LINE,
     MAX_INSPECTION_PHOTO_BYTES,
+    MAX_REPLACEMENT_DOCUMENTS,
+    MAX_REPLACEMENT_DOC_BYTES,
     StagedPhotoMeta,
     ValidatedInspectionPayload,
     actorCanAccessAreaId,
@@ -82,6 +85,88 @@ function normalizeStoredReplacement(
     const types = Array.isArray(obj.types)
         ? obj.types.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
         : [];
+    const parsedSubpartId =
+        requested && obj.subpart_id !== undefined && obj.subpart_id !== null && obj.subpart_id !== ''
+            ? parseStrictPositiveInt(obj.subpart_id)
+            : null;
+    const specificNgPart =
+        requested && typeof obj.specific_ng_part === 'string' && obj.specific_ng_part.trim()
+            ? obj.specific_ng_part.trim().slice(0, 150)
+            : null;
+    const rawItems = requested && Array.isArray(obj.items) ? obj.items : [];
+    const normalizedItems = rawItems
+        .map((it) => {
+            if (!it || typeof it !== 'object') return null;
+            const rec = it as Record<string, unknown>;
+            const target: 'part' | 'subpart' | null =
+                rec.target === 'subpart' ? 'subpart' : rec.target === 'part' ? 'part' : null;
+            const itemQty = parseStrictPositiveInt(rec.qty);
+            if (!target || !itemQty) return null;
+            const itemSpId =
+                rec.subpart_id !== undefined && rec.subpart_id !== null && rec.subpart_id !== ''
+                    ? parseStrictPositiveInt(rec.subpart_id)
+                    : null;
+            const itemSpName =
+                typeof rec.specific_ng_part === 'string' && rec.specific_ng_part.trim()
+                    ? rec.specific_ng_part.trim().slice(0, 150)
+                    : null;
+            const ngTypeName =
+                typeof rec.ng_type_name === 'string' ? rec.ng_type_name.trim().slice(0, 100) : '';
+            return {
+                ng_type_name: ngTypeName,
+                target,
+                ...(itemSpId !== null ? { subpart_id: itemSpId } : {}),
+                ...(itemSpName ? { specific_ng_part: itemSpName } : {}),
+                qty: itemQty,
+            };
+        })
+        .filter((it): it is NonNullable<typeof it> => it !== null);
+    const rawDocs = requested && Array.isArray(obj.documents) ? obj.documents : [];
+    const normalizedDocs: LineReplacementDocument[] = rawDocs
+        .map((doc): LineReplacementDocument | null => {
+            if (!doc || typeof doc !== 'object') return null;
+            const rec = doc as Record<string, unknown>;
+            const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
+            const originalName =
+                typeof rec.original_name === 'string' && rec.original_name.trim()
+                    ? rec.original_name.trim().slice(0, 240)
+                    : '';
+            const storagePath =
+                typeof rec.storage_path === 'string' && rec.storage_path.trim()
+                    ? rec.storage_path.trim()
+                    : '';
+            if (!id || !originalName || !storagePath) return null;
+            return {
+                id,
+                original_name: originalName,
+                mime_type:
+                    typeof rec.mime_type === 'string' && rec.mime_type.trim()
+                        ? rec.mime_type.trim()
+                        : 'application/octet-stream',
+                file_size: Number.isFinite(Number(rec.file_size)) ? Math.max(0, Number(rec.file_size)) : 0,
+                storage_path: storagePath,
+                uploaded_by: rec.uploaded_by != null ? Number(rec.uploaded_by) : 0,
+                uploaded_by_name:
+                    typeof rec.uploaded_by_name === 'string' && rec.uploaded_by_name.trim()
+                        ? rec.uploaded_by_name.trim()
+                        : '-',
+                uploaded_at:
+                    typeof rec.uploaded_at === 'string' && rec.uploaded_at.trim()
+                        ? rec.uploaded_at.trim()
+                        : new Date().toISOString(),
+                note:
+                    typeof rec.note === 'string' && rec.note.trim()
+                        ? rec.note.trim().slice(0, 300)
+                        : null,
+            };
+        })
+        .filter((d): d is LineReplacementDocument => d !== null)
+        .slice(0, MAX_REPLACEMENT_DOCUMENTS);
+    const deliveryStatus: 'not_shipped' | 'shipped' | undefined = requested
+        ? obj.delivery_status === 'shipped'
+            ? 'shipped'
+            : 'not_shipped'
+        : undefined;
     const statusRaw = obj.approval_status;
     const approvalStatus = requested
         ? statusRaw === 'approved' || statusRaw === 'rejected' || statusRaw === 'pending'
@@ -92,6 +177,9 @@ function normalizeStoredReplacement(
         decision,
         requested,
         qty,
+        ...(parsedSubpartId !== null ? { subpart_id: parsedSubpartId } : {}),
+        ...(specificNgPart ? { specific_ng_part: specificNgPart } : {}),
+        ...(normalizedItems.length > 0 ? { items: normalizedItems } : {}),
         types,
         ...(approvalStatus ? { approval_status: approvalStatus } : {}),
         approved_by: obj.approved_by != null ? Number(obj.approved_by) : null,
@@ -107,6 +195,21 @@ function normalizeStoredReplacement(
             typeof obj.approval_note === 'string' && obj.approval_note.trim()
                 ? obj.approval_note.trim()
                 : null,
+        ...(deliveryStatus ? { delivery_status: deliveryStatus } : {}),
+        shipped_by: obj.shipped_by != null ? Number(obj.shipped_by) : null,
+        shipped_by_name:
+            typeof obj.shipped_by_name === 'string' && obj.shipped_by_name.trim()
+                ? obj.shipped_by_name.trim()
+                : null,
+        shipped_at:
+            typeof obj.shipped_at === 'string' && obj.shipped_at.trim()
+                ? obj.shipped_at.trim()
+                : null,
+        delivery_note:
+            typeof obj.delivery_note === 'string' && obj.delivery_note.trim()
+                ? obj.delivery_note.trim().slice(0, 500)
+                : null,
+        ...(requested ? { documents: normalizedDocs } : {}),
     };
 }
 
@@ -122,6 +225,12 @@ function stampReplacementOnCreate(rep?: LineReplacement): LineReplacement | unde
         approved_by_name: null,
         approved_at: null,
         approval_note: null,
+        delivery_status: 'not_shipped',
+        shipped_by: null,
+        shipped_by_name: null,
+        shipped_at: null,
+        delivery_note: null,
+        documents: [],
     };
 }
 
@@ -136,16 +245,30 @@ function reconcileReplacementOnUpdate(
     if (!nextRep.requested) {
         return { decision: 'no', requested: false, qty: 0, types: nextRep.types };
     }
+    const preservedDelivery = {
+        delivery_status: (prevRep?.delivery_status === 'shipped' ? 'shipped' : 'not_shipped') as
+            | 'not_shipped'
+            | 'shipped',
+        shipped_by: prevRep?.shipped_by ?? null,
+        shipped_by_name: prevRep?.shipped_by_name ?? null,
+        shipped_at: prevRep?.shipped_at ?? null,
+        delivery_note: prevRep?.delivery_note ?? null,
+        documents: Array.isArray(prevRep?.documents) ? prevRep.documents : [],
+    };
     const unchanged =
         Boolean(prevRep?.requested) &&
         prevRep?.decision === nextRep.decision &&
         (prevRep?.qty ?? 0) === nextRep.qty &&
+        (prevRep?.subpart_id ?? null) === (nextRep.subpart_id ?? null) &&
+        (prevRep?.specific_ng_part ?? '') === (nextRep.specific_ng_part ?? '') &&
+        JSON.stringify(prevRep?.items || []) === JSON.stringify(nextRep.items || []) &&
         JSON.stringify(prevRep?.types || []) === JSON.stringify(nextRep.types || []);
 
     if (unchanged && prevRep?.approval_status) {
         if (mode === 'approve_edit' && prevRep.approval_status === 'pending') {
             return {
                 ...nextRep,
+                ...preservedDelivery,
                 approval_status: 'approved',
                 approved_by: reviewer.id,
                 approved_by_name: cleanText(reviewer.name || reviewer.username, 150) || reviewer.username,
@@ -155,6 +278,7 @@ function reconcileReplacementOnUpdate(
         }
         return {
             ...nextRep,
+            ...preservedDelivery,
             approval_status: prevRep.approval_status,
             approved_by: prevRep.approved_by ?? null,
             approved_by_name: prevRep.approved_by_name ?? null,
@@ -165,6 +289,7 @@ function reconcileReplacementOnUpdate(
 
     return {
         ...nextRep,
+        ...preservedDelivery,
         approval_status: 'approved',
         approved_by: reviewer.id,
         approved_by_name: cleanText(reviewer.name || reviewer.username, 150) || reviewer.username,
@@ -2688,7 +2813,9 @@ export async function getSupervisorNotifications(
                     "COALESCE(l.replacement->>'approval_status', 'pending') = 'pending'",
                 ];
                 const repParams: unknown[] = [];
-                if (!scope.unrestricted) {
+                // All non-operator roles (Super Admin, Admin QC, Supervisor, Leader, etc.) must receive
+                // Form C replacement notifications across all areas/vendors without being hidden by internal area scopes.
+                if (!nonOperator && !scope.unrestricted) {
                     repParams.push(scope.allowedAreaIds);
                     repConds.push(`b.working_area_id = ANY($${repParams.length}::int[])`);
                 }
@@ -2747,6 +2874,8 @@ export async function getSupervisorNotifications(
                         total_instant_repair: row.total_instant_repair,
                         replacement_qty: rep?.qty ?? (Number(row.total_ng) || 1),
                         decision: rep?.decision ?? 'yes',
+                        specific_ng_part: rep?.specific_ng_part ?? null,
+                        items: rep?.items ?? [],
                         types: rep?.types ?? [],
                         created_at: row.created_at,
                     };
@@ -2791,8 +2920,9 @@ export async function listReplacementRequests(
     }
 
     const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
+    const nonOperator = isSuper || isNonOperatorActor(actor);
     const canApprove = isSuper || hasPermission(actor.permissions, 'inspection.approve');
-    const canViewAll = isSuper || canApprove || hasPermission(actor.permissions, 'inspection.view_all');
+    const canViewAll = isSuper || nonOperator || canApprove || hasPermission(actor.permissions, 'inspection.view_all');
     const scope = await getActorScopeConstraint(actor, pool);
     const hasExt = await hasSimplificationSchema(pool);
 
@@ -2824,7 +2954,7 @@ export async function listReplacementRequests(
         baseParams.push(actor.id);
         baseConds.push(`b.inspector_user_id = $${baseParams.length}`);
     }
-    if (!scope.unrestricted) {
+    if (!nonOperator && !scope.unrestricted) {
         if (!scope.allowedAreaIds.length) {
             baseConds.push('1 = 0');
         } else {
@@ -2847,6 +2977,14 @@ export async function listReplacementRequests(
     } else if (status === 'approved' || status === 'rejected') {
         filterParams.push(status);
         filterConds.push(`COALESCE(l.replacement->>'approval_status', 'pending') = $${filterParams.length}`);
+    }
+
+    const deliveryStatusFilter =
+        typeof query.delivery_status === 'string' ? query.delivery_status.trim() : '';
+    if (deliveryStatusFilter === 'not_shipped') {
+        filterConds.push("COALESCE(l.replacement->>'delivery_status', 'not_shipped') <> 'shipped'");
+    } else if (deliveryStatusFilter === 'shipped') {
+        filterConds.push("COALESCE(l.replacement->>'delivery_status', 'not_shipped') = 'shipped'");
     }
 
     const whereSql = `WHERE ${filterConds.join(' AND ')}`;
@@ -2930,6 +3068,7 @@ export async function listReplacementRequests(
                 row.batch_status === 'active' &&
                 canApprove &&
                 (isSuper || row.inspector_user_id !== actor.id),
+            can_manage_delivery: row.batch_status === 'active' && canApprove,
             self_approval_blocked: !isSuper && row.inspector_user_id === actor.id,
             can_edit_direct: row.batch_status === 'active' && canDirect,
             can_request_edit:
@@ -3191,6 +3330,498 @@ export async function rejectReplacementRequest(
             db.release();
         }
     }, { label: 'rejectReplacementRequest' });
+}
+
+const ALLOWED_REPLACEMENT_DOC_EXTS = new Set([
+    '.pdf',
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.webp',
+    '.xlsx',
+    '.xls',
+    '.docx',
+    '.doc',
+    '.csv',
+]);
+
+function hasValidReplacementDocMagic(buf: Buffer, ext: string): boolean {
+    if (!buf || buf.length < 4) return false;
+    if (ext === '.pdf') return buf.slice(0, 4).toString('ascii') === '%PDF';
+    if (ext === '.jpg' || ext === '.jpeg') return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    if (ext === '.png') return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    if (ext === '.webp') {
+        return buf.length >= 12 && buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP';
+    }
+    if (ext === '.xlsx' || ext === '.docx') {
+        return buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07);
+    }
+    if (ext === '.xls' || ext === '.doc') {
+        return buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0;
+    }
+    if (ext === '.csv') {
+        return !buf.slice(0, 512).includes(0x00);
+    }
+    return false;
+}
+
+export interface UploadedReplacementDocInput {
+    buffer: Buffer;
+    originalname: string;
+    mimetype?: string;
+    size?: number;
+}
+
+export async function updateReplacementDeliveryStatus(
+    actor: AccessUser,
+    rawLineId: unknown,
+    rawBody: unknown,
+    pool: Pool = defaultPool
+) {
+    const lineId = parseStrictPositiveInt(rawLineId);
+    if (!lineId) fail(400, 'ID baris permintaan pengganti tidak valid.');
+    const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    const statusRaw = typeof body.delivery_status === 'string' ? body.delivery_status.trim() : '';
+    if (statusRaw !== 'shipped' && statusRaw !== 'not_shipped') {
+        fail(400, 'Status pengiriman tidak valid. Gunakan "shipped" atau "not_shipped".');
+    }
+    const deliveryNote = cleanText(body.delivery_note, 500);
+
+    return runWithDeadlockRetry(async () => {
+        const db = await pool.connect();
+        try {
+            await db.query('BEGIN');
+            const lineLookup = await db.query(
+                'SELECT id, batch_id FROM inspection_lines WHERE id = $1',
+                [lineId]
+            );
+            if (!lineLookup.rowCount) {
+                fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            }
+            const targetBatchId = lineLookup.rows[0].batch_id as number;
+
+            const batchRes = await db.query(
+                `SELECT id, status AS batch_status, plant, working_area_id, receipt_code
+                 FROM inspection_batches
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [targetBatchId]
+            );
+            if (!batchRes.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            const batchRow = batchRes.rows[0];
+
+            const lineRes = await db.query(
+                `SELECT id, batch_id, part_number, total_ng, replacement
+                 FROM inspection_lines
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [lineId]
+            );
+            if (!lineRes.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            const row = { ...batchRow, ...lineRes.rows[0] };
+            if (row.batch_status !== 'active') {
+                fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diubah.');
+            }
+            const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+            if (!currentRep || !currentRep.requested) {
+                fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
+            }
+
+            const actorName = cleanText(actor.name || actor.username, 150) || actor.username;
+            const nowIso = new Date().toISOString();
+            const updatedRep: LineReplacement = {
+                ...currentRep,
+                delivery_status: statusRaw,
+                shipped_by: statusRaw === 'shipped' ? actor.id : null,
+                shipped_by_name: statusRaw === 'shipped' ? actorName : null,
+                shipped_at: statusRaw === 'shipped' ? nowIso : null,
+                delivery_note: deliveryNote || (statusRaw === 'shipped' ? currentRep.delivery_note ?? null : null),
+            };
+
+            await db.query(
+                'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
+                [JSON.stringify(updatedRep), lineId]
+            );
+
+            await audit(
+                db,
+                actor.id,
+                'inspection.replacement.delivery_update',
+                'inspection_line',
+                lineId,
+                {
+                    batch_id: row.batch_id,
+                    receipt_code: row.receipt_code,
+                    part_number: row.part_number,
+                    delivery_status: currentRep.delivery_status || 'not_shipped',
+                },
+                {
+                    batch_id: row.batch_id,
+                    receipt_code: row.receipt_code,
+                    part_number: row.part_number,
+                    delivery_status: updatedRep.delivery_status,
+                    shipped_by_name: updatedRep.shipped_by_name,
+                    delivery_note: updatedRep.delivery_note,
+                },
+                normalizePlacementPlantFilter(row.plant) || null
+            );
+
+            await db.query('COMMIT');
+            return {
+                updated: true,
+                line_id: lineId,
+                batch_id: row.batch_id,
+                receipt_code: row.receipt_code,
+                replacement: updatedRep,
+            };
+        } catch (error) {
+            await db.query('ROLLBACK').catch(() => undefined);
+            throw error;
+        } finally {
+            db.release();
+        }
+    }, { label: 'updateReplacementDeliveryStatus' });
+}
+
+export async function uploadReplacementDocuments(
+    actor: AccessUser,
+    rawLineId: unknown,
+    files: UploadedReplacementDocInput[],
+    rawBody: unknown,
+    pool: Pool = defaultPool
+) {
+    const lineId = parseStrictPositiveInt(rawLineId);
+    if (!lineId) fail(400, 'ID baris permintaan pengganti tidak valid.');
+    if (!Array.isArray(files) || files.length === 0) {
+        fail(400, 'Pilih minimal 1 file foto atau dokumen surat jalan untuk diunggah.');
+    }
+    if (files.length > MAX_REPLACEMENT_DOCUMENTS) {
+        fail(400, `Maksimal ${MAX_REPLACEMENT_DOCUMENTS} dokumen surat jalan per permintaan pengganti.`);
+    }
+
+    const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    const docNote = cleanText(body.note, 300) || null;
+    const markShipped = body.mark_shipped === true || body.mark_shipped === 'true';
+
+    const validatedFiles: Array<{
+        id: string;
+        buffer: Buffer;
+        ext: string;
+        original_name: string;
+        mime_type: string;
+        file_size: number;
+    }> = [];
+
+    for (const f of files) {
+        if (!f.buffer || f.buffer.length === 0) {
+            fail(400, `File "${f.originalname || 'lampiran'}" kosong dan tidak valid.`);
+        }
+        if (f.buffer.length > MAX_REPLACEMENT_DOC_BYTES) {
+            fail(400, `Ukuran file "${f.originalname || 'lampiran'}" melebihi batas maksimal 10 MB.`);
+        }
+        const ext = path.extname(f.originalname || '').toLowerCase();
+        if (!ALLOWED_REPLACEMENT_DOC_EXTS.has(ext)) {
+            fail(
+                400,
+                `Format file "${ext || 'tidak dikenal'}" tidak diizinkan. Gunakan foto (JPG/PNG/WebP), PDF, Excel, Word, atau CSV.`
+            );
+        }
+        if (!hasValidReplacementDocMagic(f.buffer, ext)) {
+            fail(
+                400,
+                `Isi file "${f.originalname || 'lampiran'}" tidak cocok dengan ekstensinya. Pastikan file tidak rusak.`
+            );
+        }
+        validatedFiles.push({
+            id: randomUUID(),
+            buffer: f.buffer,
+            ext,
+            original_name: cleanText(f.originalname || `surat-jalan${ext}`, 240) || `surat-jalan${ext}`,
+            mime_type: f.mimetype || 'application/octet-stream',
+            file_size: f.buffer.length,
+        });
+    }
+
+    // Write validated files asynchronously BEFORE opening the DB transaction so disk I/O never holds locks
+    const destDir = path.join(UPLOAD_DIR, 'replacement-docs', String(lineId));
+    const writtenAbsPaths: string[] = [];
+    const preparedDocs: LineReplacementDocument[] = [];
+    const actorName = cleanText(actor.name || actor.username, 150) || actor.username;
+    const nowIso = new Date().toISOString();
+
+    try {
+        await fs.promises.mkdir(destDir, { recursive: true });
+        for (const vf of validatedFiles) {
+            const filename = `sj_${vf.id}${vf.ext}`;
+            const destAbs = path.join(destDir, filename);
+            await fs.promises.writeFile(destAbs, vf.buffer);
+            writtenAbsPaths.push(destAbs);
+            preparedDocs.push({
+                id: vf.id,
+                original_name: vf.original_name,
+                mime_type: vf.mime_type,
+                file_size: vf.file_size,
+                storage_path: path.relative(UPLOAD_DIR, destAbs).replace(/\\/g, '/'),
+                uploaded_by: actor.id,
+                uploaded_by_name: actorName,
+                uploaded_at: nowIso,
+                note: docNote,
+            });
+        }
+    } catch (ioErr) {
+        await unlinkFilesQuietly(writtenAbsPaths);
+        throw ioErr;
+    }
+
+    try {
+        return await runWithDeadlockRetry(async () => {
+            const db = await pool.connect();
+            try {
+                await db.query('BEGIN');
+                const lineLookup = await db.query(
+                    'SELECT id, batch_id FROM inspection_lines WHERE id = $1',
+                    [lineId]
+                );
+                if (!lineLookup.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+                const targetBatchId = lineLookup.rows[0].batch_id as number;
+
+                const batchRes = await db.query(
+                    `SELECT id, status AS batch_status, plant, working_area_id, receipt_code
+                     FROM inspection_batches
+                     WHERE id = $1
+                     FOR UPDATE`,
+                    [targetBatchId]
+                );
+                if (!batchRes.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+                const batchRow = batchRes.rows[0];
+
+                const lineRes = await db.query(
+                    `SELECT id, batch_id, part_number, total_ng, replacement
+                     FROM inspection_lines
+                     WHERE id = $1
+                     FOR UPDATE`,
+                    [lineId]
+                );
+                if (!lineRes.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+                const row = { ...batchRow, ...lineRes.rows[0] };
+                if (row.batch_status !== 'active') {
+                    fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diubah.');
+                }
+                const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+                if (!currentRep || !currentRep.requested) {
+                    fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
+                }
+
+                const existingDocs = Array.isArray(currentRep.documents) ? currentRep.documents : [];
+                if (existingDocs.length + preparedDocs.length > MAX_REPLACEMENT_DOCUMENTS) {
+                    fail(
+                        400,
+                        `Maksimal ${MAX_REPLACEMENT_DOCUMENTS} file surat jalan per permintaan (sudah ada ${existingDocs.length}, sisa kuota ${Math.max(0, MAX_REPLACEMENT_DOCUMENTS - existingDocs.length)} file).`
+                    );
+                }
+
+                const nextDeliveryStatus: 'not_shipped' | 'shipped' = markShipped
+                    ? 'shipped'
+                    : currentRep.delivery_status === 'shipped'
+                      ? 'shipped'
+                      : 'not_shipped';
+
+                const updatedRep: LineReplacement = {
+                    ...currentRep,
+                    delivery_status: nextDeliveryStatus,
+                    ...(markShipped && currentRep.delivery_status !== 'shipped'
+                        ? {
+                              shipped_by: actor.id,
+                              shipped_by_name: actorName,
+                              shipped_at: nowIso,
+                          }
+                        : {}),
+                    documents: [...existingDocs, ...preparedDocs],
+                };
+
+                await db.query(
+                    'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
+                    [JSON.stringify(updatedRep), lineId]
+                );
+
+                await audit(
+                    db,
+                    actor.id,
+                    'inspection.replacement.document_upload',
+                    'inspection_line',
+                    lineId,
+                    { batch_id: row.batch_id, doc_count: existingDocs.length },
+                    {
+                        batch_id: row.batch_id,
+                        doc_count: updatedRep.documents?.length || 0,
+                        added: preparedDocs.map((d) => d.original_name),
+                        delivery_status: updatedRep.delivery_status,
+                    },
+                    normalizePlacementPlantFilter(row.plant) || null
+                );
+
+                await db.query('COMMIT');
+                return {
+                    uploaded: preparedDocs.length,
+                    line_id: lineId,
+                    batch_id: row.batch_id,
+                    replacement: updatedRep,
+                };
+            } catch (error) {
+                await db.query('ROLLBACK').catch(() => undefined);
+                throw error;
+            } finally {
+                db.release();
+            }
+        }, { label: 'uploadReplacementDocuments' });
+    } catch (err) {
+        await unlinkFilesQuietly(writtenAbsPaths);
+        throw err;
+    }
+}
+
+export async function deleteReplacementDocument(
+    actor: AccessUser,
+    rawLineId: unknown,
+    rawDocId: unknown,
+    pool: Pool = defaultPool
+) {
+    const lineId = parseStrictPositiveInt(rawLineId);
+    if (!lineId) fail(400, 'ID baris permintaan pengganti tidak valid.');
+    const docId = typeof rawDocId === 'string' ? rawDocId.trim() : '';
+    if (!docId || docId.length > 80) fail(400, 'ID dokumen surat jalan tidak valid.');
+
+    let storageToDelete: string | null = null;
+    const result = await runWithDeadlockRetry(async () => {
+        const db = await pool.connect();
+        try {
+            await db.query('BEGIN');
+            const lineLookup = await db.query(
+                'SELECT id, batch_id FROM inspection_lines WHERE id = $1',
+                [lineId]
+            );
+            if (!lineLookup.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            const targetBatchId = lineLookup.rows[0].batch_id as number;
+
+            const batchRes = await db.query(
+                `SELECT id, status AS batch_status, plant, receipt_code
+                 FROM inspection_batches
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [targetBatchId]
+            );
+            if (!batchRes.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            const batchRow = batchRes.rows[0];
+
+            const lineRes = await db.query(
+                `SELECT id, batch_id, part_number, total_ng, replacement
+                 FROM inspection_lines
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [lineId]
+            );
+            if (!lineRes.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            const row = { ...batchRow, ...lineRes.rows[0] };
+            if (row.batch_status !== 'active') {
+                fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diubah.');
+            }
+            const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+            if (!currentRep || !currentRep.requested) {
+                fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
+            }
+
+            const existingDocs = Array.isArray(currentRep.documents) ? currentRep.documents : [];
+            const targetDoc = existingDocs.find((d) => d.id === docId);
+            if (!targetDoc) fail(404, 'Dokumen surat jalan tidak ditemukan.');
+            storageToDelete = targetDoc.storage_path;
+
+            const updatedRep: LineReplacement = {
+                ...currentRep,
+                documents: existingDocs.filter((d) => d.id !== docId),
+            };
+
+            await db.query(
+                'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
+                [JSON.stringify(updatedRep), lineId]
+            );
+
+            await audit(
+                db,
+                actor.id,
+                'inspection.replacement.document_delete',
+                'inspection_line',
+                lineId,
+                { batch_id: row.batch_id, removed: targetDoc.original_name },
+                { batch_id: row.batch_id, doc_count: updatedRep.documents?.length || 0 },
+                normalizePlacementPlantFilter(row.plant) || null
+            );
+
+            await db.query('COMMIT');
+            return {
+                deleted: true,
+                line_id: lineId,
+                doc_id: docId,
+                replacement: updatedRep,
+            };
+        } catch (error) {
+            await db.query('ROLLBACK').catch(() => undefined);
+            throw error;
+        } finally {
+            db.release();
+        }
+    }, { label: 'deleteReplacementDocument' });
+
+    if (storageToDelete) {
+        const abs = resolveUploadSubpath(storageToDelete);
+        if (abs) await unlinkFilesQuietly([abs]);
+    }
+    return result;
+}
+
+export async function getReplacementDocumentAccess(
+    actor: AccessUser,
+    rawLineId: unknown,
+    rawDocId: unknown,
+    pool: Pool = defaultPool
+) {
+    const lineId = parseStrictPositiveInt(rawLineId);
+    if (!lineId) fail(400, 'ID baris permintaan pengganti tidak valid.');
+    const docId = typeof rawDocId === 'string' ? rawDocId.trim() : '';
+    if (!docId || docId.length > 80) fail(400, 'ID dokumen surat jalan tidak valid.');
+
+    const res = await pool.query(
+        `SELECT l.id, l.total_ng, l.replacement,
+                b.inspector_user_id, b.working_area_id, b.status
+         FROM inspection_lines l
+         JOIN inspection_batches b ON b.id = l.batch_id
+         WHERE l.id = $1`,
+        [lineId]
+    );
+    if (!res.rowCount) fail(404, 'Data permintaan pengganti tidak ditemukan.');
+    const row = res.rows[0];
+
+    const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
+    if (row.status === 'deleted' && !isSuper) fail(404, 'Data tidak ditemukan.');
+    const nonOperator = isSuper || isNonOperatorActor(actor);
+    const canViewAll = isSuper || nonOperator || hasPermission(actor.permissions, 'inspection.view_all');
+    if (!canViewAll && row.inspector_user_id !== actor.id) {
+        fail(403, 'Anda hanya dapat mengunduh dokumen surat jalan milik Anda sendiri.');
+    }
+
+    const rep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+    const doc = rep?.documents?.find((d) => d.id === docId);
+    if (!doc) fail(404, 'Dokumen surat jalan tidak ditemukan.');
+
+    const filePath = resolveUploadSubpath(doc.storage_path);
+    if (!filePath || !fs.existsSync(filePath)) {
+        fail(404, 'Berkas dokumen surat jalan tidak ditemukan di penyimpanan server.');
+    }
+
+    return {
+        filePath,
+        mimeType: doc.mime_type,
+        originalName: doc.original_name,
+    };
 }
 
 export async function getInspectionPhotoAccess(

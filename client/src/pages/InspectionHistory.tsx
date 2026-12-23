@@ -20,6 +20,7 @@ import {
     FileText,
     Loader2,
     PackagePlus,
+    Paperclip,
     Plus,
     RotateCcw,
     Search,
@@ -27,6 +28,8 @@ import {
     SlidersHorizontal,
     Square,
     Trash2,
+    Truck,
+    Upload,
     X,
     XCircle,
 } from 'lucide-react';
@@ -34,7 +37,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { DropdownMenu } from '../components/DropdownMenu';
 import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
-import { ApiError, apiRequest, downloadAuthenticatedFile, isNativeAndroid, saveOrDownloadBlob } from '../utils/api';
+import { ApiError, apiRequest, buildClientHeaders, downloadAuthenticatedFile, isNativeAndroid, resolveApiUrl, saveOrDownloadBlob } from '../utils/api';
 import { triggerNotificationsRefresh } from '../utils/notifications';
 import { App as CapacitorApp } from '@capacitor/app';
 import { toFriendlyErrorMessage } from '../utils/friendlyError';
@@ -138,6 +141,7 @@ interface ReplacementRequestRecord {
     created_at: string;
     updated_at: string;
     can_review: boolean;
+    can_manage_delivery?: boolean;
     self_approval_blocked: boolean;
     can_edit_direct: boolean;
     can_request_edit: boolean;
@@ -232,6 +236,13 @@ export const InspectionHistory: React.FC = () => {
     const [repStatusFilter, setRepStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>(
         'pending'
     );
+    const [repDeliveryFilter, setRepDeliveryFilter] = useState<'' | 'not_shipped' | 'shipped'>('');
+    const [repPlantFilter, setRepPlantFilter] = useState<'' | 'KIIC' | 'GIIC' | 'CUSTOMER'>(() => {
+        const qpTab = searchParams.get('tab');
+        const p = searchParams.get('plant');
+        if (qpTab === 'replacements' && (p === 'KIIC' || p === 'GIIC' || p === 'CUSTOMER')) return p;
+        return '';
+    });
     const [repBatchFilter, setRepBatchFilter] = useState<string>(() => searchParams.get('batch_id') || '');
     const [repPage, setRepPage] = useState(1);
     const [repTotalPages, setRepTotalPages] = useState(1);
@@ -239,6 +250,9 @@ export const InspectionHistory: React.FC = () => {
     const [repPendingTotal, setRepPendingTotal] = useState(0);
     const [loadingReps, setLoadingReps] = useState(false);
     const [repQtyDrafts, setRepQtyDrafts] = useState<Record<number, string>>({});
+    const [repDocNoteDrafts, setRepDocNoteDrafts] = useState<Record<number, string>>({});
+    const [repDeliveryBusyId, setRepDeliveryBusyId] = useState<number | null>(null);
+    const [repDocBusyId, setRepDocBusyId] = useState<number | null>(null);
     const [repBusyLineId, setRepBusyLineId] = useState<number | null>(null);
     const [repRejectTarget, setRepRejectTarget] = useState<{
         line_id: number;
@@ -533,7 +547,8 @@ export const InspectionHistory: React.FC = () => {
                 limit: '20',
                 status: repStatusFilter,
             });
-            if (filterPlant) params.set('plant', filterPlant);
+            if (repPlantFilter) params.set('plant', repPlantFilter);
+            if (repDeliveryFilter) params.set('delivery_status', repDeliveryFilter);
             if (repBatchFilter) params.set('batch_id', repBatchFilter);
             const res = await apiRequest<{
                 items: ReplacementRequestRecord[];
@@ -555,14 +570,20 @@ export const InspectionHistory: React.FC = () => {
         } finally {
             setLoadingReps(false);
         }
-    }, [repPage, repStatusFilter, filterPlant, repBatchFilter]);
+    }, [repPage, repStatusFilter, repDeliveryFilter, repPlantFilter, repBatchFilter]);
 
     useEffect(() => {
         const qpTab = searchParams.get('tab');
         if (qpTab === 'approvals') setActiveTab('approvals');
         else if (qpTab === 'replacements') setActiveTab('replacements');
         const qpPlant = searchParams.get('plant');
-        if (qpPlant === 'KIIC' || qpPlant === 'GIIC' || qpPlant === 'CUSTOMER') setFilterPlant(qpPlant);
+        if (qpPlant === 'KIIC' || qpPlant === 'GIIC' || qpPlant === 'CUSTOMER') {
+            if (qpTab === 'replacements') {
+                setRepPlantFilter(qpPlant);
+            } else {
+                setFilterPlant(qpPlant);
+            }
+        }
         const qpBatchId = searchParams.get('batch_id');
         if (qpBatchId) setRepBatchFilter(qpBatchId);
     }, [searchParams]);
@@ -889,6 +910,341 @@ export const InspectionHistory: React.FC = () => {
         } finally {
             setRepBusyLineId(null);
         }
+    };
+
+    const handleToggleDeliveryStatus = async (
+        lineId: number,
+        batchId: number,
+        nextStatus: 'shipped' | 'not_shipped'
+    ) => {
+        if (repDeliveryBusyId !== null) return;
+        setRepDeliveryBusyId(lineId);
+        try {
+            await apiRequest(`/inspections/replacements/${lineId}/delivery`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    delivery_status: nextStatus,
+                    delivery_note: (repDocNoteDrafts[lineId] || '').trim() || undefined,
+                }),
+            });
+            setBanner({
+                type: 'success',
+                text:
+                    nextStatus === 'shipped'
+                        ? 'Status pengiriman part pengganti diperbarui menjadi Sudah Dikirim.'
+                        : 'Status pengiriman dikembalikan menjadi Belum Dikirim.',
+            });
+            await Promise.all([fetchReplacementRequests(), fetchList()]);
+            if (detailModal && detailModal.id === batchId) {
+                void openDetail(detailModal.id);
+            }
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: toFriendlyErrorMessage(err, 'Gagal memperbarui status pengiriman part pengganti.'),
+            });
+        } finally {
+            setRepDeliveryBusyId(null);
+        }
+    };
+
+    const handleUploadReplacementDocs = async (
+        lineId: number,
+        batchId: number,
+        existingCount: number,
+        fileList: FileList | null
+    ) => {
+        if (!fileList || fileList.length === 0 || repDocBusyId !== null) return;
+        const remaining = Math.max(0, 5 - existingCount);
+        if (remaining <= 0) {
+            setBanner({
+                type: 'error',
+                text: 'Maksimal 5 file surat jalan per permintaan pengganti sudah tercapai.',
+            });
+            return;
+        }
+        const picked = Array.from(fileList).slice(0, remaining);
+        if (fileList.length > remaining) {
+            setBanner({
+                type: 'error',
+                text: `Sisa kuota surat jalan tinggal ${remaining} file (maksimal 5 file per permintaan). Hanya ${remaining} file pertama yang akan diunggah.`,
+            });
+        }
+        setRepDocBusyId(lineId);
+        try {
+            const fd = new FormData();
+            for (const f of picked) {
+                fd.append('files', f, f.name);
+            }
+            const noteVal = (repDocNoteDrafts[lineId] || '').trim();
+            if (noteVal) fd.append('note', noteVal);
+
+            const res = await fetch(resolveApiUrl(`/inspections/replacements/${lineId}/documents`), {
+                method: 'POST',
+                headers: buildClientHeaders(),
+                body: fd,
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(json?.message || 'Gagal mengunggah dokumen surat jalan.');
+            }
+            setRepDocNoteDrafts((prev) => ({ ...prev, [lineId]: '' }));
+            setBanner({
+                type: 'success',
+                text: `${picked.length} file surat jalan berhasil diunggah (${existingCount + picked.length}/5).`,
+            });
+            await fetchReplacementRequests();
+            if (detailModal && detailModal.id === batchId) {
+                void openDetail(detailModal.id);
+            }
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: toFriendlyErrorMessage(err, 'Gagal mengunggah dokumen surat jalan.'),
+            });
+        } finally {
+            setRepDocBusyId(null);
+        }
+    };
+
+    const handleDeleteReplacementDoc = async (lineId: number, batchId: number, docId: string) => {
+        if (repDocBusyId !== null) return;
+        setRepDocBusyId(lineId);
+        try {
+            await apiRequest(`/inspections/replacements/${lineId}/documents/${encodeURIComponent(docId)}`, {
+                method: 'DELETE',
+            });
+            setBanner({
+                type: 'success',
+                text: 'File surat jalan berhasil dihapus.',
+            });
+            await fetchReplacementRequests();
+            if (detailModal && detailModal.id === batchId) {
+                void openDetail(detailModal.id);
+            }
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: toFriendlyErrorMessage(err, 'Gagal menghapus file surat jalan.'),
+            });
+        } finally {
+            setRepDocBusyId(null);
+        }
+    };
+
+    const handleOpenReplacementDoc = async (lineId: number, docId: string, originalName: string, mimeType: string) => {
+        try {
+            const url = `/inspections/replacements/${lineId}/documents/${encodeURIComponent(docId)}`;
+            const isPreviewable = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(mimeType);
+            if (isPreviewable && !isNativeAndroid()) {
+                const res = await fetch(resolveApiUrl(url), { headers: buildClientHeaders() });
+                if (!res.ok) throw new Error('Gagal membuka dokumen surat jalan.');
+                const blob = await res.blob();
+                const objUrl = URL.createObjectURL(blob);
+                window.open(objUrl, '_blank', 'noopener,noreferrer');
+                window.setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+            } else {
+                await downloadAuthenticatedFile(url, originalName);
+            }
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: toFriendlyErrorMessage(err, 'Gagal membuka/mengunduh dokumen surat jalan.'),
+            });
+        }
+    };
+
+    const formatDocSize = (bytes: number) => {
+        if (!bytes) return '0 KB';
+        if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    };
+
+    const renderReplacementDeliveryPanel = (
+        lineId: number,
+        batchId: number,
+        rep: LineReplacementDraft,
+        canManageDelivery: boolean
+    ) => {
+        if (!rep.requested) return null;
+        const isShipped = rep.delivery_status === 'shipped';
+        const docs = rep.documents || [];
+        const docCount = docs.length;
+        const remainingSlots = Math.max(0, 5 - docCount);
+        const isDeliveryBusy = repDeliveryBusyId === lineId;
+        const isDocBusy = repDocBusyId === lineId;
+
+        return (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/55 p-3 space-y-2.5">
+                {/* Status Pengiriman + Toggle untuk Admin QC / SPV / Super Admin */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                isShipped
+                                    ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300'
+                                    : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                        >
+                            <Truck className="w-3 h-3" />
+                            {isShipped ? 'Sudah Dikirim' : 'Belum Dikirim'}
+                        </span>
+                        {isShipped && rep.shipped_by_name && (
+                            <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                                oleh <strong>{rep.shipped_by_name}</strong>
+                                {rep.shipped_at ? ` · ${formatDateTime(rep.shipped_at)}` : ''}
+                            </span>
+                        )}
+                        {rep.delivery_note && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                · Catatan: {rep.delivery_note}
+                            </span>
+                        )}
+                    </div>
+                    {canManageDelivery && (
+                        <button
+                            type="button"
+                            disabled={isDeliveryBusy}
+                            onClick={() =>
+                                void handleToggleDeliveryStatus(
+                                    lineId,
+                                    batchId,
+                                    isShipped ? 'not_shipped' : 'shipped'
+                                )
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 ${
+                                isShipped
+                                    ? 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    : 'bg-sky-600 hover:bg-sky-500 text-white'
+                            }`}
+                        >
+                            {isDeliveryBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                                <Truck className="w-3 h-3" />
+                            )}
+                            {isShipped ? 'Ubah ke Belum Dikirim' : 'Tandai Sudah Dikirim'}
+                        </button>
+                    )}
+                </div>
+
+                {/* Lampiran Surat Jalan / Dokumen Pengiriman (Maks. 5 File) */}
+                <div className="space-y-2 border-t border-slate-200/80 dark:border-slate-800 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                            <Paperclip className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                            Lampiran Surat Jalan / Dokumen ({docCount}/5)
+                        </span>
+                        {canManageDelivery && remainingSlots === 0 && (
+                            <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                Batas maksimal 5 file tercapai
+                            </span>
+                        )}
+                    </div>
+
+                    {docs.length > 0 ? (
+                        <div className="space-y-1.5">
+                            {docs.map((doc, idx) => (
+                                <div
+                                    key={doc.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px]"
+                                >
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-1.5">
+                                            <span className="font-mono text-[10px] font-bold text-teal-700 dark:text-teal-300 shrink-0">
+                                                SJ #{idx + 1}
+                                            </span>
+                                            <span className="font-semibold text-slate-900 dark:text-white truncate">
+                                                {doc.original_name}
+                                            </span>
+                                            <span className="text-[10px] text-slate-400 shrink-0">
+                                                ({formatDocSize(doc.file_size)})
+                                            </span>
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                            Diunggah oleh {doc.uploaded_by_name} · {formatDateTime(doc.uploaded_at)}
+                                            {doc.note ? ` · ${doc.note}` : ''}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                void handleOpenReplacementDoc(
+                                                    lineId,
+                                                    doc.id,
+                                                    doc.original_name,
+                                                    doc.mime_type
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-md border border-teal-500/40 px-2 py-1 text-[10px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer"
+                                        >
+                                            <Download className="w-3 h-3" /> Lihat / Unduh
+                                        </button>
+                                        {canManageDelivery && (
+                                            <button
+                                                type="button"
+                                                disabled={isDocBusy}
+                                                onClick={() =>
+                                                    void handleDeleteReplacementDoc(lineId, batchId, doc.id)
+                                                }
+                                                className="inline-flex items-center gap-0.5 rounded-md border border-rose-500/40 px-2 py-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-50"
+                                                title="Hapus surat jalan"
+                                            >
+                                                <Trash2 className="w-3 h-3" />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Belum ada surat jalan / bukti pengiriman yang diunggah.
+                        </p>
+                    )}
+
+                    {canManageDelivery && remainingSlots > 0 && (
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                            <input
+                                type="text"
+                                maxLength={300}
+                                value={repDocNoteDrafts[lineId] || ''}
+                                onChange={(e) =>
+                                    setRepDocNoteDrafts((prev) => ({ ...prev, [lineId]: e.target.value }))
+                                }
+                                placeholder="Catatan surat jalan (opsional, mis. SJ-001 · kirim tahap 1: 5 pcs)..."
+                                className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                            />
+                            <label
+                                className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 px-3 py-1.5 text-[11px] font-semibold text-white transition cursor-pointer shrink-0 ${
+                                    isDocBusy ? 'opacity-60 pointer-events-none' : ''
+                                }`}
+                            >
+                                {isDocBusy ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                    <Upload className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                    Upload Surat Jalan (sisa {remainingSlots})
+                                </span>
+                                <input
+                                    type="file"
+                                    multiple
+                                    accept="image/*,.pdf,.xlsx,.xls,.docx,.doc,.csv"
+                                    className="sr-only"
+                                    onChange={(e) => {
+                                        void handleUploadReplacementDocs(lineId, batchId, docCount, e.target.files);
+                                        e.target.value = '';
+                                    }}
+                                />
+                            </label>
+                        </div>
+                    )}
+                </div>
+            </div>
+        );
     };
 
     const pendingCount = editRequests.filter((r) => r.status === 'pending').length;
@@ -1373,8 +1729,18 @@ export const InspectionHistory: React.FC = () => {
                                                     </span>
                                                 )}
                                                 {(row.replacement_count || 0) > 0 && (
-                                                    <span
-                                                        className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setRepBatchFilter(String(row.id));
+                                                            setRepPlantFilter('');
+                                                            setRepStatusFilter(
+                                                                (row.pending_replacement_count || 0) > 0 ? 'pending' : 'all'
+                                                            );
+                                                            setRepPage(1);
+                                                            setActiveTab('replacements');
+                                                        }}
+                                                        className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
                                                             (row.pending_replacement_count || 0) > 0
                                                                 ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
                                                                 : 'bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300'
@@ -1384,7 +1750,7 @@ export const InspectionHistory: React.FC = () => {
                                                         {(row.pending_replacement_count || 0) > 0
                                                             ? `Pengganti (${row.pending_replacement_count})`
                                                             : 'Pengganti'}
-                                                    </span>
+                                                    </button>
                                                 )}
                                             </div>
                                         </div>
@@ -1645,8 +2011,18 @@ export const InspectionHistory: React.FC = () => {
                                                             </span>
                                                         )}
                                                         {(row.replacement_count || 0) > 0 && (
-                                                            <span
-                                                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setRepBatchFilter(String(row.id));
+                                                                    setRepPlantFilter('');
+                                                                    setRepStatusFilter(
+                                                                        (row.pending_replacement_count || 0) > 0 ? 'pending' : 'all'
+                                                                    );
+                                                                    setRepPage(1);
+                                                                    setActiveTab('replacements');
+                                                                }}
+                                                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold cursor-pointer hover:ring-1 hover:ring-amber-500/50 ${
                                                                     (row.pending_replacement_count || 0) > 0
                                                                         ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
                                                                         : 'bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300'
@@ -1656,7 +2032,7 @@ export const InspectionHistory: React.FC = () => {
                                                                 {(row.pending_replacement_count || 0) > 0
                                                                     ? `Pengganti Pending (${row.pending_replacement_count})`
                                                                     : `Pengganti (${row.replacement_count})`}
-                                                            </span>
+                                                            </button>
                                                         )}
                                                         {row.trouble_registration_id && (
                                                             <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
@@ -1853,6 +2229,33 @@ export const InspectionHistory: React.FC = () => {
                                             : 'Semua'}
                                 </button>
                             ))}
+                            <select
+                                aria-label="Filter Status Pengiriman"
+                                value={repDeliveryFilter}
+                                onChange={(e) => {
+                                    setRepDeliveryFilter(e.target.value as '' | 'not_shipped' | 'shipped');
+                                    setRepPage(1);
+                                }}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                                <option value="">Semua Pengiriman</option>
+                                <option value="not_shipped">Belum Dikirim</option>
+                                <option value="shipped">Sudah Dikirim</option>
+                            </select>
+                            <select
+                                aria-label="Filter Plant Permintaan Pengganti"
+                                value={repPlantFilter}
+                                onChange={(e) => {
+                                    setRepPlantFilter(e.target.value as '' | 'KIIC' | 'GIIC' | 'CUSTOMER');
+                                    setRepPage(1);
+                                }}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                                <option value="">Semua Plant</option>
+                                <option value="CUSTOMER">Customer / Vendor</option>
+                                <option value="KIIC">KIIC</option>
+                                <option value="GIIC">GIIC</option>
+                            </select>
                             {repBatchFilter && (
                                 <button
                                     type="button"
@@ -1881,7 +2284,7 @@ export const InspectionHistory: React.FC = () => {
                                 Tidak ada permintaan part pengganti pada status ini.
                             </p>
                             <p className="text-xs text-slate-500 dark:text-slate-400">
-                                Permintaan dari Form C (Input Inspeksi Vendor / Super Admin) akan muncul di sini untuk ditinjau dan disetujui oleh SPV, Admin QC, atau Super Admin.
+                                Permintaan pengganti yang dicentang pada Detail Jenis NG (Ganti Part Utama atau Ganti Spesifik Part NG) akan muncul di sini untuk ditinjau dan disetujui oleh SPV, Admin QC, atau Super Admin.
                             </p>
                         </div>
                     ) : (
@@ -1929,6 +2332,21 @@ export const InspectionHistory: React.FC = () => {
                                                             Rusak Parah
                                                         </span>
                                                     )}
+                                                    <span
+                                                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                                            rep.delivery_status === 'shipped'
+                                                                ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300'
+                                                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                                        }`}
+                                                    >
+                                                        <Truck className="w-3 h-3" />
+                                                        {rep.delivery_status === 'shipped'
+                                                            ? 'Sudah Dikirim'
+                                                            : 'Belum Dikirim'}
+                                                        {(rep.documents?.length || 0) > 0
+                                                            ? ` · ${rep.documents!.length} SJ`
+                                                            : ''}
+                                                    </span>
                                                 </div>
                                                 <p className="text-xs text-slate-600 dark:text-slate-400">
                                                     Pemohon:{' '}
@@ -1976,8 +2394,31 @@ export const InspectionHistory: React.FC = () => {
                                                 <div className="text-xs text-slate-600 dark:text-slate-300">
                                                     {item.part_name} {item.model ? `· Model ${item.model}` : ''}
                                                 </div>
-                                                {rep.types.length > 0 && (
+                                                {rep.items && rep.items.length > 0 ? (
+                                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                                        {rep.items.map((ri, idx) => (
+                                                            <span
+                                                                key={idx}
+                                                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                                                    ri.target === 'subpart'
+                                                                        ? 'border-teal-500/35 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
+                                                                        : 'border-amber-500/35 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                                                                }`}
+                                                            >
+                                                                {ri.target === 'subpart'
+                                                                    ? `Ganti Spesifik Part NG: ${ri.specific_ng_part || '-'}`
+                                                                    : 'Ganti Part Utama'}
+                                                                {ri.ng_type_name ? ` · ${ri.ng_type_name}` : ''} ({ri.qty} pcs)
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                ) : (rep.specific_ng_part || rep.types.length > 0) ? (
                                                     <div className="flex flex-wrap gap-1 pt-1">
+                                                        {rep.specific_ng_part && (
+                                                            <span className="rounded-md border border-teal-500/35 bg-teal-50 dark:bg-teal-950/40 px-2 py-0.5 text-[11px] font-semibold text-teal-800 dark:text-teal-200">
+                                                                Spesifik Part NG: {rep.specific_ng_part}
+                                                            </span>
+                                                        )}
                                                         {rep.types.map((t, idx) => (
                                                             <span
                                                                 key={idx}
@@ -1987,7 +2428,7 @@ export const InspectionHistory: React.FC = () => {
                                                             </span>
                                                         ))}
                                                     </div>
-                                                )}
+                                                ) : null}
                                             </div>
 
                                             <div className="md:col-span-6 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -2047,6 +2488,14 @@ export const InspectionHistory: React.FC = () => {
                                                     ) : null}
                                                 </div>
                                             </div>
+                                        )}
+
+                                        {/* Status Pengiriman & Upload Surat Jalan (Maks. 5 file, parsial OK) */}
+                                        {renderReplacementDeliveryPanel(
+                                            item.line_id,
+                                            item.batch_id,
+                                            rep,
+                                            Boolean(item.can_manage_delivery ?? capabilities.can_approve)
                                         )}
 
                                         {/* Quick Approval Bar for SPV, Admin QC, Super Admin */}
@@ -2598,7 +3047,7 @@ export const InspectionHistory: React.FC = () => {
                                             <div className="rounded-xl border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/60 dark:bg-amber-950/20 p-3 space-y-2">
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                     <div className="font-semibold text-slate-900 dark:text-white break-words">
-                                                        Form C ·{' '}
+                                                        Permintaan Pengganti ·{' '}
                                                         {line.replacement.requested
                                                             ? `Part Pengganti Diminta (${line.replacement.qty || line.total_ng} pcs)`
                                                             : 'Pengganti Tidak Diperlukan'}
@@ -2623,10 +3072,37 @@ export const InspectionHistory: React.FC = () => {
                                                         </span>
                                                     )}
                                                 </div>
-                                                {line.replacement.types.length > 0 && (
-                                                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                                                        Jenis NG Pengganti: {line.replacement.types.join(', ')}
-                                                    </p>
+                                                {line.replacement.items && line.replacement.items.length > 0 ? (
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {line.replacement.items.map((ri, idx) => (
+                                                            <span
+                                                                key={idx}
+                                                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                                                    ri.target === 'subpart'
+                                                                        ? 'border-teal-500/35 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
+                                                                        : 'border-amber-500/35 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                                                                }`}
+                                                            >
+                                                                {ri.target === 'subpart'
+                                                                    ? `Ganti Spesifik Part NG: ${ri.specific_ng_part || '-'}`
+                                                                    : 'Ganti Part Utama'}
+                                                                {ri.ng_type_name ? ` · ${ri.ng_type_name}` : ''} ({ri.qty} pcs)
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <>
+                                                        {line.replacement.specific_ng_part && (
+                                                            <p className="text-[11px] font-semibold text-teal-800 dark:text-teal-300">
+                                                                Spesifik Part NG: {line.replacement.specific_ng_part}
+                                                            </p>
+                                                        )}
+                                                        {line.replacement.types.length > 0 && (
+                                                            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                                                Jenis NG Pengganti: {line.replacement.types.join(', ')}
+                                                            </p>
+                                                        )}
+                                                    </>
                                                 )}
                                                 {line.replacement.requested &&
                                                     line.replacement.approval_status &&
@@ -2643,6 +3119,13 @@ export const InspectionHistory: React.FC = () => {
                                                                 ? ` · Catatan: ${line.replacement.approval_note}`
                                                                 : ''}
                                                         </p>
+                                                    )}
+                                                {line.replacement.requested &&
+                                                    renderReplacementDeliveryPanel(
+                                                        line.id,
+                                                        detailModal.id,
+                                                        line.replacement,
+                                                        Boolean(detailModal.capabilities.can_approve)
                                                     )}
                                                 {line.replacement.requested &&
                                                     (line.replacement.approval_status || 'pending') === 'pending' &&

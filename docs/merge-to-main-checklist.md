@@ -156,7 +156,7 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
 5. **Verifikasi read-only hasil migrasi di `system_qgate`:**
    ```sql
    SELECT id, applied_at FROM qgate_schema_migrations ORDER BY id;
-   -- Cek 003 sampai 017, 019_inspection_replacement, dan 020_replacement_approval_admin_qc. Bootstrap 018 & index concurrency 021 (inspection_lines_part_number_batch_idx, inspection_batches_active_plant_date_idx, inspection_edit_requests_batch_status_idx, inspection_line_defects_ng_line_idx) dibuat idempoten saat startup server atau lewat SQL 021_concurrency_indexes.up.sql.
+   -- Cek 003 sampai 017, 019_inspection_replacement, dan 020_replacement_approval_admin_qc. Bootstrap 018, index concurrency 021, serta tabel & menu Laporan Scrap 022 (`scrap_reports`, `scrap.module`) dibuat idempoten saat startup server atau lewat SQL `021_concurrency_indexes.up.sql` & `022_scrap_reports.up.sql`.
 
    SELECT key, parent_key, route, is_available FROM menu_registry ORDER BY sort_order, key;
    -- Semua menu termasuk subnav KIIC/GIIC (videos, scan_logs, workstations, master, import.excel, barcodes) harus is_available = true

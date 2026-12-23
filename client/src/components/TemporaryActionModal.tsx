@@ -23,6 +23,7 @@ import {
   prepareInspectionPhoto,
 } from '../utils/imageUpload';
 import { QrBarcodeScannerModal } from './QrBarcodeScannerModal';
+import { SearchableSelect, SearchableOption } from './SearchableSelect';
 import { hapticSuccess, hapticTap } from '../utils/haptics';
 
 export interface TemporaryActionBatchContext {
@@ -70,21 +71,20 @@ interface AreaOption {
   plant?: string;
 }
 
-interface PartOption {
-  id: number;
-  part_number: string;
-  part_name?: string;
-  material_description?: string;
-  model?: string;
-  barcode?: string;
-  plant?: string;
+interface BatchNgPartOption {
+  key: string;
+  partVariantId: number | null;
+  partNumber: string;
+  partName: string;
+  model: string;
+  totalNg: number;
+  totalRepairOk: number;
+  defectSummary: string;
 }
 
 interface TempActionPartDraft {
   localKey: string;
-  partQuery: string;
-  partSuggestions: PartOption[];
-  searchingParts: boolean;
+  selectedPartKey: string;
   partVariantId: number | null;
   partNumber: string;
   partName: string;
@@ -98,26 +98,20 @@ interface TempActionPartDraft {
 
 const MAX_TEMP_ACTION_PARTS = 30;
 
-function createBlankTempPart(): TempActionPartDraft {
+function createBlankTempPart(preset?: BatchNgPartOption): TempActionPartDraft {
   return {
     localKey: generateUuid(),
-    partQuery: '',
-    partSuggestions: [],
-    searchingParts: false,
-    partVariantId: null,
-    partNumber: '',
-    partName: '',
-    model: '',
+    selectedPartKey: preset?.key || '',
+    partVariantId: preset?.partVariantId ?? null,
+    partNumber: preset?.partNumber || '',
+    partName: preset?.partName || '',
+    model: preset?.model || '',
     totalOk: '0',
     totalNg: '0',
     totalRepairOk: '0',
     remark: '',
     photos: [],
   };
-}
-
-function resolvePartDisplayName(p: PartOption): string {
-  return (p.part_name || p.material_description || '').trim();
 }
 
 interface TemporaryActionModalProps {
@@ -191,6 +185,9 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
   const [workingAreaId, setWorkingAreaId] = useState<string>('');
   const [areaName, setAreaName] = useState('');
 
+  const [batchNgParts, setBatchNgParts] = useState<BatchNgPartOption[]>([]);
+  const [loadingBatchParts, setLoadingBatchParts] = useState(false);
+
   const [parts, setParts] = useState<TempActionPartDraft[]>([createBlankTempPart()]);
   const [activePartIndex, setActivePartIndex] = useState<number>(0);
 
@@ -203,9 +200,10 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
   const [scanStatus, setScanStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
 
-  const searchTimersRef = useRef<Record<string, number>>({});
   const partsRef = useRef<TempActionPartDraft[]>(parts);
   partsRef.current = parts;
+  const batchNgPartsRef = useRef<BatchNgPartOption[]>(batchNgParts);
+  batchNgPartsRef.current = batchNgParts;
 
   const revokeAllDraftPhotos = useCallback((list: TempActionPartDraft[]) => {
     for (const p of list) {
@@ -222,7 +220,7 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
       setAreaSearch('');
       setParts((prev) => {
         revokeAllDraftPhotos(prev);
-        return [createBlankTempPart()];
+        return [createBlankTempPart(batchNgParts.length === 1 ? batchNgParts[0] : undefined)];
       });
       setActivePartIndex(0);
       setError('');
@@ -258,75 +256,104 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
     void loadRecords(batch.id);
 
     let alive = true;
-    const loadAreas = async () => {
+    setLoadingBatchParts(true);
+    const loadAreasAndBatchParts = async () => {
       try {
         const plantQs = batch.plant ? `?plant=${encodeURIComponent(batch.plant)}` : '';
-        const res = await apiRequest<{ working_areas?: AreaOption[] }>(
-          `/irq/options${plantQs}`
-        );
-        if (alive && Array.isArray(res.working_areas)) {
-          setAreas(res.working_areas);
+        const [optRes, detailRes] = await Promise.allSettled([
+          apiRequest<{ working_areas?: AreaOption[] }>(`/irq/options${plantQs}`),
+          apiRequest<{
+            item?: {
+              lines?: Array<{
+                part_variant_id?: number | null;
+                part_number: string;
+                part_name?: string;
+                model?: string;
+                total_ng: number;
+                total_instant_repair?: number;
+                defects?: Array<{ ng_type_name?: string; subpart_name?: string; ng_qty?: number }>;
+              }>;
+            };
+          }>(`/inspections/${batch.id}`),
+        ]);
+
+        if (!alive) return;
+        if (optRes.status === 'fulfilled' && Array.isArray(optRes.value.working_areas)) {
+          setAreas(optRes.value.working_areas);
         }
-      } catch {
-        // ignore optional area prefetch error
+        if (detailRes.status === 'fulfilled') {
+          const rawLines = detailRes.value.item?.lines || [];
+          const ngOnly = rawLines.filter((l) => Number(l.total_ng) > 0);
+          const sourceLines = ngOnly.length > 0 ? ngOnly : rawLines;
+          const map = new Map<string, BatchNgPartOption>();
+          for (const ln of sourceLines) {
+            const pn = (ln.part_number || '').trim();
+            if (!pn) continue;
+            const key = ln.part_variant_id ? `id:${ln.part_variant_id}` : `pn:${pn.toLowerCase()}`;
+            const defectNames = Array.from(
+              new Set(
+                (ln.defects || [])
+                  .map((d) =>
+                    d.ng_type_name
+                      ? `${d.ng_type_name}${d.subpart_name ? ` (${d.subpart_name})` : ''}`
+                      : ''
+                  )
+                  .filter(Boolean)
+              )
+            );
+            const existing = map.get(key);
+            if (existing) {
+              existing.totalNg += Number(ln.total_ng) || 0;
+              existing.totalRepairOk += Number(ln.total_instant_repair) || 0;
+              if (defectNames.length) {
+                const merged = new Set([
+                  ...existing.defectSummary.split(', ').filter(Boolean),
+                  ...defectNames,
+                ]);
+                existing.defectSummary = Array.from(merged).join(', ');
+              }
+            } else {
+              map.set(key, {
+                key,
+                partVariantId: ln.part_variant_id ?? null,
+                partNumber: pn,
+                partName: (ln.part_name || '').trim(),
+                model: (ln.model || '').trim(),
+                totalNg: Number(ln.total_ng) || 0,
+                totalRepairOk: Number(ln.total_instant_repair) || 0,
+                defectSummary: defectNames.join(', '),
+              });
+            }
+          }
+          const resolved = Array.from(map.values());
+          setBatchNgParts(resolved);
+          if (resolved.length === 1) {
+            setParts([createBlankTempPart(resolved[0])]);
+          }
+        }
+      } finally {
+        if (alive) setLoadingBatchParts(false);
       }
     };
-    void loadAreas();
+    void loadAreasAndBatchParts();
 
     return () => {
       alive = false;
-      Object.values(searchTimersRef.current).forEach((id) => window.clearTimeout(id));
-      searchTimersRef.current = {};
     };
   }, [batch, loadRecords, resetForm]);
 
-  const handlePartQueryChange = useCallback(
-    (index: number, localKey: string, nextQuery: string) => {
-      updatePart(index, (prev) => ({
-        ...prev,
-        partQuery: nextQuery,
-        ...(nextQuery.trim().length < 2 ? { partSuggestions: [], searchingParts: false } : {}),
-      }));
-
-      if (searchTimersRef.current[localKey]) {
-        window.clearTimeout(searchTimersRef.current[localKey]);
-        delete searchTimersRef.current[localKey];
-      }
-
-      const q = nextQuery.trim();
-      if (!batch || q.length < 2) return;
-
-      searchTimersRef.current[localKey] = window.setTimeout(async () => {
-        setParts((prev) =>
-          prev.map((item) =>
-            item.localKey === localKey ? { ...item, searchingParts: true } : item
-          )
-        );
-        try {
-          const qs = new URLSearchParams({ q, limit: '15' });
-          if (batch.plant) qs.set('plant', batch.plant);
-          const res = await apiRequest<{ items?: PartOption[] }>(
-            `/irq/parts/search?${qs.toString()}`
-          );
-          setParts((prev) =>
-            prev.map((item) =>
-              item.localKey === localKey
-                ? { ...item, partSuggestions: res.items || [], searchingParts: false }
-                : item
-            )
-          );
-        } catch {
-          setParts((prev) =>
-            prev.map((item) =>
-              item.localKey === localKey
-                ? { ...item, partSuggestions: [], searchingParts: false }
-                : item
-            )
-          );
-        }
-      }, 220);
-    },
-    [batch, updatePart]
+  const partSelectOptions: SearchableOption[] = useMemo(
+    () =>
+      batchNgParts.map((p) => ({
+        value: p.key,
+        label: p.partNumber,
+        badge: p.totalNg > 0 ? `NG ${p.totalNg} pcs` : 'Batch ini',
+        description: [p.partName, p.model ? `Model: ${p.model}` : '', p.defectSummary]
+          .filter(Boolean)
+          .join(' · '),
+        keywords: `${p.partNumber} ${p.partName} ${p.model} ${p.defectSummary}`,
+      })),
+    [batchNgParts]
   );
 
   useEffect(() => {
@@ -381,54 +408,33 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
       }
 
       const targetIndex = Math.min(Math.max(0, target.index), Math.max(0, partsRef.current.length - 1));
-      try {
-        const qs = new URLSearchParams({ q: code, limit: '5' });
-        if (batch.plant) qs.set('plant', batch.plant);
-        const res = await apiRequest<{ items?: PartOption[] }>(
-          `/irq/parts/search?${qs.toString()}`
-        );
-        const found =
-          (res.items || []).find(
-            (p) =>
-              p.part_number.trim().toLowerCase() === lower ||
-              (p.barcode || '').trim().toLowerCase() === lower
-          ) || (res.items || [])[0];
+      const matchedNgPart = batchNgPartsRef.current.find(
+        (p) =>
+          p.partNumber.trim().toLowerCase() === lower ||
+          p.partNumber.trim().toLowerCase().includes(lower) ||
+          lower.includes(p.partNumber.trim().toLowerCase())
+      );
 
-        if (found) {
-          const displayName = resolvePartDisplayName(found);
-          updatePart(targetIndex, (prev) => ({
-            ...prev,
-            partVariantId: found.id,
-            partNumber: found.part_number,
-            partName: displayName,
-            model: found.model || '',
-            partQuery: '',
-            partSuggestions: [],
-          }));
-          setScanStatus({
-            type: 'ok',
-            text: `Part #${targetIndex + 1} ditemukan: ${found.part_number}${displayName ? ` (${displayName})` : ''}`,
-          });
-          hapticSuccess();
-          window.setTimeout(() => setScanTarget(null), 500);
-        } else {
-          updatePart(targetIndex, (prev) => ({
-            ...prev,
-            partNumber: code,
-            partVariantId: null,
-          }));
-          setScanStatus({
-            type: 'err',
-            text: `Part "${code}" tidak ada di master, diisikan ke Part #${targetIndex + 1}.`,
-          });
-        }
-      } catch {
+      if (matchedNgPart) {
         updatePart(targetIndex, (prev) => ({
           ...prev,
-          partNumber: code,
-          partVariantId: null,
+          selectedPartKey: matchedNgPart.key,
+          partVariantId: matchedNgPart.partVariantId,
+          partNumber: matchedNgPart.partNumber,
+          partName: matchedNgPart.partName,
+          model: matchedNgPart.model,
         }));
-        setScanStatus({ type: 'ok', text: `Part #${targetIndex + 1} diisi: ${code}` });
+        setScanStatus({
+          type: 'ok',
+          text: `Part #${targetIndex + 1} cocok dengan part NG: ${matchedNgPart.partNumber}${matchedNgPart.partName ? ` (${matchedNgPart.partName})` : ''}`,
+        });
+        hapticSuccess();
+        window.setTimeout(() => setScanTarget(null), 500);
+      } else {
+        setScanStatus({
+          type: 'err',
+          text: `Part "${code}" tidak termasuk part yang dilaporkan NG pada struk ${batch.receipt_code}. Pilih dari daftar part NG.`,
+        });
       }
     },
     [areas, batch, updatePart]
@@ -589,7 +595,7 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
       );
       setParts((prev) => {
         revokeAllDraftPhotos(prev);
-        return [createBlankTempPart()];
+        return [createBlankTempPart(batchNgParts.length === 1 ? batchNgParts[0] : undefined)];
       });
       setActivePartIndex(0);
 
@@ -829,102 +835,66 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Part Search */}
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={part.partQuery}
-                          onChange={(e) => handlePartQueryChange(idx, part.localKey, e.target.value)}
-                          placeholder="Cari Part Number, Part Name, atau Model di Master..."
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-8 pr-8 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                        />
-                        {part.searchingParts && (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                        )}
-                        {part.partSuggestions.length > 0 && (
-                          <div className="absolute z-20 left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
-                            {part.partSuggestions.map((p) => {
-                              const displayName = resolvePartDisplayName(p);
-                              return (
-                                <button
-                                  key={p.id}
-                                  type="button"
-                                  onClick={() =>
-                                    updatePart(idx, (prev) => ({
-                                      ...prev,
-                                      partVariantId: p.id,
-                                      partNumber: p.part_number,
-                                      partName: displayName,
-                                      model: p.model || '',
-                                      partQuery: '',
-                                      partSuggestions: [],
-                                    }))
-                                  }
-                                  className="w-full text-left px-3 py-2 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition cursor-pointer"
-                                >
-                                  <div className="font-mono text-xs font-bold text-slate-900 dark:text-white">
-                                    {p.part_number}
-                                  </div>
-                                  <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                                    {displayName} {p.model ? `• Model: ${p.model}` : ''}
-                                  </div>
-                                </button>
-                              );
-                            })}
+                      {/* Searchable Select strictly scoped to NG Parts on this batch */}
+                      <div className="space-y-1.5">
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                          Pilih Part yang Dilaporkan NG ({batchNgParts.length}) *
+                        </label>
+                        {loadingBatchParts ? (
+                          <div className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-500">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500" />
+                            <span>Memuat daftar part NG pada struk ini...</span>
                           </div>
+                        ) : (
+                          <SearchableSelect
+                            options={partSelectOptions}
+                            value={part.selectedPartKey}
+                            clearable
+                            disabled={partSelectOptions.length === 0}
+                            placeholder={
+                              partSelectOptions.length > 0
+                                ? '-- Cari & pilih Part NG pada struk ini --'
+                                : 'Tidak ada part NG ditemukan pada struk ini'
+                            }
+                            searchPlaceholder="Cari Part Number, Nama Part, Model, atau Jenis NG..."
+                            emptyText="Part NG tidak ditemukan pada struk ini."
+                            onChange={(val) => {
+                              const picked = batchNgParts.find((p) => p.key === val);
+                              updatePart(idx, (prev) => ({
+                                ...prev,
+                                selectedPartKey: val,
+                                partVariantId: picked?.partVariantId ?? null,
+                                partNumber: picked?.partNumber || '',
+                                partName: picked?.partName || '',
+                                model: picked?.model || '',
+                              }));
+                            }}
+                          />
                         )}
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                            Part Number *
-                          </label>
-                          <input
-                            type="text"
-                            value={part.partNumber}
-                            onChange={(e) =>
-                              updatePart(idx, (prev) => ({
-                                ...prev,
-                                partNumber: e.target.value,
-                                partVariantId: null,
-                              }))
-                            }
-                            placeholder="Part Number"
-                            required
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                          />
+                      {part.partNumber && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 px-3 py-2 text-[11px]">
+                          <div className="min-w-0">
+                            <span className="block text-[10px] text-slate-500">Part Number</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white truncate block">
+                              {part.partNumber}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="block text-[10px] text-slate-500">Part Name</span>
+                            <span className="font-medium text-slate-800 dark:text-slate-200 truncate block">
+                              {part.partName || '-'}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="block text-[10px] text-slate-500">Model</span>
+                            <span className="font-medium text-slate-800 dark:text-slate-200 truncate block">
+                              {part.model || '-'}
+                            </span>
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                            Part Name
-                          </label>
-                          <input
-                            type="text"
-                            value={part.partName}
-                            onChange={(e) =>
-                              updatePart(idx, (prev) => ({ ...prev, partName: e.target.value }))
-                            }
-                            placeholder="Nama Part"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                            Model
-                          </label>
-                          <input
-                            type="text"
-                            value={part.model}
-                            onChange={(e) =>
-                              updatePart(idx, (prev) => ({ ...prev, model: e.target.value }))
-                            }
-                            placeholder="Model kendaraan"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                          />
-                        </div>
-                      </div>
+                      )}
 
                       {/* Numeric Totals */}
                       <div className="grid grid-cols-3 gap-2.5">
