@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.24",
-  "versionCode": 26,
-  "notes": "APK System-QGate v2.0.24: Memperbaiki tampilan kartu putih bersih (.glass-card) pada Mode Terang di halaman Re-Occurrence Problem dan Modul CARS, menambahkan panel Pratinjau Langsung Template real-time serta tombol Preview/Perbesar modal di Template Builder, dan memperbarui SOP pengguna beserta gambar panduannya (mendukung update in-place tanpa uninstall)."
+  "versionName": "2.0.25",
+  "versionCode": 27,
+  "notes": "APK System-QGate v2.0.25: Form C permintaan part pengganti (tetap tampil saat Repair OK = NG, Qty Pengganti boleh > NG, dapat diedit dari Riwayat Input), notifikasi lonceng 3 tab (Re-Occ, Pengganti, Edit) untuk SPV, Admin QC & Super Admin, approval mencatat & menampilkan nama approver, serta input multi-part pada Temporary Action (mendukung update in-place tanpa uninstall)."
 }

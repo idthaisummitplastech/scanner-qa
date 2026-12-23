@@ -1,6 +1,6 @@
 # SOP Pengguna System-QGate (Web & APK Android)
 
-**Versi Dokumen:** 2.0.24 (Panduan Lengkap Bergambar & Penanda Langkah — Termasuk Re-Occurrence, Temporary Action, Trouble 4M, CARS & Pratinjau Langsung Template)  
+**Versi Dokumen:** 2.0.25 (Panduan Lengkap Bergambar & Penanda Langkah — Termasuk Form C Pengganti, Approval Nama Approver, Multi-Part Temporary Action, Re-Occurrence, Trouble 4M, CARS & Pratinjau Langsung Template)  
 **Berlaku Untuk:** Plant KIIC (Karawang), Plant GIIC (Cikarang), dan Area Customer / Supplier  
 **Perangkat:** Browser Komputer/HP (Chrome, Microsoft Edge, Firefox), PWA, dan APK Android (Honeywell EDA52)
 
@@ -64,7 +64,7 @@ Menu: **Unduh Aplikasi Android** (`/download-app`)
 
 | No. | Elemen pada Layar | Yang Anda Lakukan (Aksi User) | Yang Sistem Kerjakan & Hasilnya |
 | :--- | :--- | :--- | :--- |
-| **1** | **Badge Versi Rilis APK** | Periksa nomor versi yang tampil (mis. `v2.0.24 (26)`). | Sistem membaca metadata `release.json` dan file APK aktif di server untuk memastikan installer siap unduh dan cocok untuk **update menimpa langsung (*in-place update*)**. |
+| **1** | **Badge Versi Rilis APK** | Periksa nomor versi yang tampil (mis. `v2.0.25 (27)`). | Sistem membaca metadata `release.json` dan file APK aktif di server untuk memastikan installer siap unduh dan cocok untuk **update menimpa langsung (*in-place update*)**. |
 | **2** | **Tombol Unduh System-QGate.apk** | Tekan tombol hijau **Unduh System-QGate.apk**. Jika Android meminta izin pertama kali, pilih **Setelan -> Izinkan dari sumber ini**, lalu tekan **Install / Update**. | Karena `applicationId` (`com.qgate.inspection`), `versionCode` yang selalu naik, dan kunci tanda tangan (*keystore*) selalu konsisten, Android menimpa APK lama **tanpa uninstall** sehingga sesi login, URL server, dan antrean offline tetap aman. |
 | **3** | **Tombol Salin Link Unduhan** | Klik untuk menyalin tautan unduhan langsung ke clipboard, lalu kirim lewat WhatsApp atau grup tim QC. | Sistem menyalin tautan HTTP/HTTPS server aktif sehingga perangkat lain bisa langsung mengunduh file `.apk` terbaru. |
 | **4** | **QR Code Unduh di HP** | Arahkan kamera HP / Honeywell ke QR Code di kanan layar untuk membuka tautan unduhan langsung di perangkat Android. | Sistem menyematkan alamat unduhan aktif ke dalam QR Code secara dinamis sesuai domain/IP yang dipakai. |

@@ -9,7 +9,7 @@
 
 ## Android APK In-Place Update Standard (Wajib)
 - **Package / `applicationId`**: `com.qgate.inspection` (JANGAN pernah diubah).
-- **Selalu naikkan `versionCode` (`+1`)** pada setiap build APK baru di `client/android/app/build.gradle` (saat ini: `versionCode 26`, `versionName "2.0.24"`), lalu sinkronkan dengan `server/apk-releases/release.json` dan `.github/workflows/build-android-apk.yml`.
+- **Selalu naikkan `versionCode` (`+1`)** pada setiap build APK baru di `client/android/app/build.gradle` (saat ini: `versionCode 27`, `versionName "2.0.25"`), lalu sinkronkan dengan `server/apk-releases/release.json` dan `.github/workflows/build-android-apk.yml`.
 - **Signing Keystore Konsisten**: Setiap build lokal/rilis berikutnya harus menggunakan signing key yang sama agar pengguna di HP Android & Honeywell EDA52 cukup **timpa install (update langsung)** tanpa harus uninstall terlebih dahulu (data URL server, draft inspeksi, antrean offline, dan sesi login tetap tersimpan).
   - Jangan mengganti jalur tanda tangan (`debug.keystore` vs `qgate-release.jks`) diam-diam tanpa memberi tahu pengguna terlebih dahulu, karena perubahan signature memaksa 1× uninstall.
   - Untuk rilis produksi permanen lintas mesin / GitHub Actions, gunakan 1 keystore permanen melalui `client/android/keystore.properties` (gitignored) dan GitHub Secrets (`QGATE_KEYSTORE_BASE64`, `QGATE_KEYSTORE_PASSWORD`, `QGATE_KEY_ALIAS`, `QGATE_KEY_PASSWORD`).
