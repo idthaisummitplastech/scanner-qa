@@ -161,7 +161,7 @@ app.use(
 );
 
 // SPA fallback: serve index.html for all non-API routes
-app.get("*", (_req: Request, res: Response, next: NextFunction) => {
+app.get("/{*path}", (_req: Request, res: Response, next: NextFunction) => {
   // Skip API routes
   if (_req.path.startsWith("/api/") || _req.path.startsWith("/uploads")) {
     return next();

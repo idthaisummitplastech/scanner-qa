@@ -1,6 +1,6 @@
 import { RefObject, useEffect, useRef } from 'react';
 
-export function useDialogFocus<T extends HTMLElement>(ref: RefObject<T>, onClose: () => void, busy = false, enabled = true) {
+export function useDialogFocus<T extends HTMLElement>(ref: RefObject<T | null>, onClose: () => void, busy = false, enabled = true) {
     const latest = useRef({ onClose, busy });
     latest.current = { onClose, busy };
     useEffect(() => {

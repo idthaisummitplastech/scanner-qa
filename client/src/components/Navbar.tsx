@@ -19,6 +19,7 @@ import {
   ClipboardEdit,
   AlertTriangle,
   AlertOctagon,
+  PackagePlus,
   Menu,
   ChevronDown,
   Sun,
@@ -68,6 +69,24 @@ interface ReoccurrenceNotificationItem {
   prev_occurred_date: string | null;
 }
 
+interface ReplacementNotificationItem {
+  line_id: number;
+  batch_id: number;
+  receipt_code: string;
+  plant: 'KIIC' | 'GIIC' | 'CUSTOMER' | string;
+  working_date: string;
+  working_area_name: string;
+  inspector_name: string;
+  part_number: string;
+  part_name: string;
+  total_ng: number;
+  total_instant_repair: number;
+  replacement_qty: number;
+  decision: 'yes' | 'irreparable' | string;
+  types: string[];
+  created_at: string;
+}
+
 interface NotificationFeed {
   enabled: boolean;
   can_approve?: boolean;
@@ -76,6 +95,8 @@ interface NotificationFeed {
   reoccurrence_count?: number;
   reoccurrence_working_date?: string;
   reoccurrence_items?: ReoccurrenceNotificationItem[];
+  replacement_count?: number;
+  replacement_items?: ReplacementNotificationItem[];
   total_badge_count?: number;
 }
 
@@ -113,9 +134,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
     items: [],
     reoccurrence_count: 0,
     reoccurrence_items: [],
+    replacement_count: 0,
+    replacement_items: [],
     total_badge_count: 0,
   });
-  const [notifTab, setNotifTab] = useState<'reoccurrence' | 'approvals'>('reoccurrence');
+  const [notifTab, setNotifTab] = useState<'reoccurrence' | 'replacements' | 'approvals'>('reoccurrence');
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [pageVisible, setPageVisible] = useState(true);
   const prefersReduced = useReducedMotion();
@@ -133,6 +156,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
         items: [],
         reoccurrence_count: 0,
         reoccurrence_items: [],
+        replacement_count: 0,
+        replacement_items: [],
         total_badge_count: 0,
       });
       setIsNotifOpen(false);
@@ -146,6 +171,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
         if (alive && res) {
           const pendingCount = res.pending_count || 0;
           const reoccCount = res.reoccurrence_count || 0;
+          const replCount = res.replacement_count || 0;
           setNotif({
             enabled: Boolean(res.enabled),
             can_approve: Boolean(res.can_approve ?? res.pending_count !== undefined),
@@ -154,9 +180,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
             reoccurrence_count: reoccCount,
             reoccurrence_working_date: res.reoccurrence_working_date,
             reoccurrence_items: res.reoccurrence_items || [],
-            total_badge_count: res.total_badge_count ?? pendingCount + reoccCount,
+            replacement_count: replCount,
+            replacement_items: res.replacement_items || [],
+            total_badge_count: res.total_badge_count ?? pendingCount + reoccCount + replCount,
           });
-          if (reoccCount === 0 && pendingCount > 0) {
+          if (reoccCount === 0 && replCount > 0) {
+            setNotifTab('replacements');
+          } else if (reoccCount === 0 && pendingCount > 0) {
             setNotifTab('approvals');
           } else if (reoccCount > 0) {
             setNotifTab('reoccurrence');
@@ -503,12 +533,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
             {/* Interactive Network Speed & Server Telemetry */}
             <NetworkStatusWidget />
 
-            {/* Notification Bell (Admin QC / Supervisor / Super Admin — Re-Occurrence Alerts + Edit Approvals) */}
+            {/* Notification Bell (Admin QC / Supervisor / Super Admin: Re-Occurrence, Form C Replacements & Edit Approvals) */}
             {isAuthenticated && notif.enabled && (
               <div className="relative" ref={notifContainerRef}>
                 {(() => {
                   const reoccCount = notif.reoccurrence_count || 0;
-                  const totalBadge = notif.total_badge_count ?? notif.pending_count + reoccCount;
+                  const replCount = notif.replacement_count || 0;
+                  const totalBadge =
+                    notif.total_badge_count ?? notif.pending_count + reoccCount + replCount;
                   const hasReocc = reoccCount > 0;
                   return (
                     <>
@@ -524,7 +556,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                         }}
                         aria-expanded={isNotifOpen}
                         aria-label={`Notifikasi kualitas (${totalBadge} aktif)`}
-                        title="Alert Re-Occurrence & Pengajuan Edit Operator"
+                        title="Alert Re-Occurrence, Permintaan Pengganti & Pengajuan Edit"
                         className={`relative w-9 h-9 rounded-xl border flex items-center justify-center active:scale-95 transition cursor-pointer ${
                           hasReocc
                             ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-500/40'
@@ -535,12 +567,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                       >
                         <motion.span
                           animate={
-                            hasReocc && !prefersReduced && pageVisible
+                            (hasReocc || replCount > 0) && !prefersReduced && pageVisible
                               ? { rotate: [0, -14, 14, -8, 8, 0] }
                               : { rotate: 0 }
                           }
                           transition={
-                            hasReocc && !prefersReduced && pageVisible
+                            (hasReocc || replCount > 0) && !prefersReduced && pageVisible
                               ? { duration: 0.9, repeat: Infinity, repeatDelay: 5.5, ease: 'easeInOut' }
                               : { duration: 0.2 }
                           }
@@ -564,25 +596,31 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                       </button>
 
                       {isNotifOpen && (
-                        <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-[410px] max-w-[calc(100vw-1.5rem)] rounded-2xl glass-modal shadow-2xl z-50 overflow-hidden text-left animate-panel-enter">
+                        <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-[430px] max-w-[calc(100vw-1.5rem)] rounded-2xl glass-modal shadow-2xl z-50 overflow-hidden text-left animate-panel-enter">
                           <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-200/70 dark:border-slate-800 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-xs font-extrabold text-slate-900 dark:text-white">
                                 Pusat Notifikasi Kualitas
                               </p>
                               <Link
-                                to={notifTab === 'reoccurrence' ? '/reoccurrence' : '/inspections?tab=approvals'}
+                                to={
+                                  notifTab === 'reoccurrence'
+                                    ? '/reoccurrence'
+                                    : notifTab === 'replacements'
+                                      ? '/inspections?tab=replacements'
+                                      : '/inspections?tab=approvals'
+                                }
                                 onClick={() => setIsNotifOpen(false)}
                                 className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
                               >
                                 {notifTab === 'reoccurrence' ? 'Buka Monitor' : 'Lihat Semua'}
                               </Link>
                             </div>
-                            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900/80 border border-slate-300/60 dark:border-slate-800">
+                            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900/80 border border-slate-300/60 dark:border-slate-800">
                               <button
                                 type="button"
                                 onClick={() => setNotifTab('reoccurrence')}
-                                className={`relative py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                className={`relative py-1.5 px-1.5 rounded-lg text-[10px] sm:text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
                                   notifTab === 'reoccurrence'
                                     ? 'text-white'
                                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -595,15 +633,36 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                                     className="absolute inset-0 rounded-lg bg-rose-600 shadow-sm"
                                   />
                                 )}
-                                <span className="relative z-10 flex items-center gap-1">
-                                  <AlertOctagon className="w-3 h-3" />
-                                  Re-Occurrence ({reoccCount})
+                                <span className="relative z-10 flex items-center gap-1 truncate">
+                                  <AlertOctagon className="w-3 h-3 shrink-0" />
+                                  <span>Re-Occ ({reoccCount})</span>
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setNotifTab('replacements')}
+                                className={`relative py-1.5 px-1.5 rounded-lg text-[10px] sm:text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
+                                  notifTab === 'replacements'
+                                    ? 'text-white'
+                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                }`}
+                              >
+                                {notifTab === 'replacements' && (
+                                  <motion.span
+                                    layoutId="navbar-notif-tab"
+                                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                                    className="absolute inset-0 rounded-lg bg-amber-600 shadow-sm"
+                                  />
+                                )}
+                                <span className="relative z-10 flex items-center gap-1 truncate">
+                                  <PackagePlus className="w-3 h-3 shrink-0" />
+                                  <span>Pengganti ({replCount})</span>
                                 </span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setNotifTab('approvals')}
-                                className={`relative py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                className={`relative py-1.5 px-1.5 rounded-lg text-[10px] sm:text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
                                   notifTab === 'approvals'
                                     ? 'text-white'
                                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -616,8 +675,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                                     className="absolute inset-0 rounded-lg bg-teal-600 shadow-sm"
                                   />
                                 )}
-                                <span className="relative z-10">
-                                  Approval Edit ({notif.pending_count})
+                                <span className="relative z-10 truncate">
+                                  Edit ({notif.pending_count})
                                 </span>
                               </button>
                             </div>
@@ -663,12 +722,56 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                                       </span>
                                     </div>
                                     <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                                      {item.ng_type_name} &mdash; {item.spesifik_part_ng}
+                                      {item.ng_type_name} · {item.spesifik_part_ng}
                                     </p>
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
                                       <span className="truncate">{item.part_name}</span>
                                       <span className="shrink-0 font-semibold">
                                         {item.total_ng_qty} NG
+                                      </span>
+                                    </p>
+                                  </button>
+                                ))
+                              )
+                            ) : notifTab === 'replacements' ? (
+                              (notif.replacement_items || []).length === 0 ? (
+                                <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                                  Tidak ada permintaan part pengganti yang menunggu approval.
+                                </p>
+                              ) : (
+                                (notif.replacement_items || []).map((item) => (
+                                  <button
+                                    key={item.line_id}
+                                    type="button"
+                                    onClick={() => {
+                                      setIsNotifOpen(false);
+                                      navigate(
+                                        `/inspections?tab=replacements&plant=${encodeURIComponent(item.plant)}&batch_id=${item.batch_id}`
+                                      );
+                                    }}
+                                    className="w-full text-left px-4 py-3 hover:bg-amber-50/70 dark:hover:bg-amber-950/25 transition space-y-1 cursor-pointer"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold">
+                                          {item.plant}
+                                        </span>
+                                        <span className="text-xs font-extrabold font-mono text-slate-900 dark:text-white truncate">
+                                          {item.part_number}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-600 text-white font-extrabold shrink-0">
+                                        Minta {item.replacement_qty} pcs
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                                      {item.inspector_name} · {item.working_area_name}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                                      <span className="truncate font-mono">{item.receipt_code}</span>
+                                      <span className="shrink-0">
+                                        NG {item.total_ng} · Repair {item.total_instant_repair}
+                                        {item.decision === 'irreparable' ? ' · Rusak parah' : ''}
                                       </span>
                                     </p>
                                   </button>

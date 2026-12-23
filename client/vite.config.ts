@@ -29,12 +29,14 @@ export default defineConfig({
   ],
   build: {
     chunkSizeWarningLimit: 1200,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          "vendor-motion": ["motion", "gsap", "@gsap/react", "lenis"],
-          "vendor-docs": ["jspdf", "jspdf-autotable"],
-          "vendor-scanner": ["html5-qrcode", "qrcode"],
+        codeSplitting: {
+          groups: [
+            { name: "vendor-motion", test: /node_modules[\\/](motion|motion-dom|motion-utils|framer-motion|gsap|@gsap[\\/]react|lenis)[\\/]/ },
+            { name: "vendor-docs", test: /node_modules[\\/](jspdf|jspdf-autotable)[\\/]/ },
+            { name: "vendor-scanner", test: /node_modules[\\/](html5-qrcode|qrcode)[\\/]/ },
+          ],
         },
       },
     },

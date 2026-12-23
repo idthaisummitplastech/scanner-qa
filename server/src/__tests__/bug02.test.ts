@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { authenticator } from 'otplib';
+import { generateSecret, generateSync } from 'otplib';
 
 // Mock pool
 vi.mock('../db', () => ({
@@ -27,8 +27,8 @@ describe('BUG-02: verify-mfa missing plant in query, JWT payload, and response',
   });
 
   it('should include plant in SQL SELECT, JWT payload, and response user object', async () => {
-    const mockMfaSecret = authenticator.generateSecret();
-    const validCode = authenticator.generate(mockMfaSecret);
+    const mockMfaSecret = generateSecret();
+    const validCode = generateSync({ secret: mockMfaSecret });
 
     const tempToken = jwt.sign(
       { id: 42, stage: 'mfa_pending' },

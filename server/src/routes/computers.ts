@@ -141,7 +141,7 @@ router.post('/', async (req: Request, res: Response) => {
 // 3. Update workstation
 router.put('/:code', async (req: Request, res: Response) => {
   try {
-    const code = req.params.code.toUpperCase();
+    const code = String(req.params.code).toUpperCase();
     const { name, location, ip_address, is_active, plant } = req.body;
 
     if (name && typeof name === 'string' && name.trim().length > 100) {
@@ -226,7 +226,7 @@ router.put('/:code', async (req: Request, res: Response) => {
 // 4. Delete workstation
 router.delete('/:code', async (req: Request, res: Response) => {
   try {
-    const code = req.params.code.toUpperCase();
+    const code = String(req.params.code).toUpperCase();
 
     // 1. Unbind operator users assigned to this computer
     await pool.query(`UPDATE users SET assigned_computer_code = NULL WHERE assigned_computer_code = $1`, [code]);

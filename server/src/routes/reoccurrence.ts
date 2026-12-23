@@ -19,18 +19,18 @@ router.use(requireAuth);
 
 const tempActionUpload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_INSPECTION_PHOTO_BYTES, files: 3 },
+    limits: { fileSize: MAX_INSPECTION_PHOTO_BYTES, files: 90 },
 });
 
 function parseTempActionMultipart(req: Request, res: Response, next: NextFunction) {
     if (!req.is('multipart/form-data')) return next();
-    return tempActionUpload.array('photos', 3)(req, res, (err) => {
+    return tempActionUpload.any()(req, res, (err) => {
         if (err) {
             if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
                 return res.status(400).json({ success: false, message: 'Ukuran setiap foto maksimal 1 MB.' });
             }
             if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_COUNT') {
-                return res.status(400).json({ success: false, message: 'Maksimal 3 foto lampiran untuk Temporary Action.' });
+                return res.status(400).json({ success: false, message: 'Terlalu banyak lampiran foto untuk Temporary Action.' });
             }
             return res.status(400).json({ success: false, message: err instanceof Error ? err.message : 'Gagal membaca foto.' });
         }
@@ -135,7 +135,10 @@ router.post('/temporary-actions/:batchId', parseTempActionMultipart, async (req:
     try {
         const files = Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : [];
         const created = await createTemporaryAction(req.params.batchId, req.body || {}, files, req.user!);
-        return res.status(201).json({ success: true, item: created });
+        if (Array.isArray(created)) {
+            return res.status(201).json({ success: true, item: created[0] || null, items: created, count: created.length });
+        }
+        return res.status(201).json({ success: true, item: created, items: [created], count: 1 });
     } catch (error) {
         return respondErr(res, error);
     }

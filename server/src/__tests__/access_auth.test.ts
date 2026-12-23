@@ -3,7 +3,7 @@ import express from 'express';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
-import { authenticator } from 'otplib';
+import { generateSecret, generateSync } from 'otplib';
 import { JWT_SECRET, getTestDatabaseUrl } from '../config';
 vi.mock('../db', () => ({ pool: { query: vi.fn() } }));
 import { pool } from '../db';
@@ -67,18 +67,18 @@ describe('Stage 2 current DB access', () => {
     it('filters menu permissions and chooses first available landing or profile', async () => { expect((await getAccessUser(8))!.landing_route).toBe('/logs'); query.mockResolvedValue({ rows: [row({ permissions: [] })] } as never); expect((await getAccessUser(8))!.landing_route).toBe('/profile'); query.mockResolvedValue({ rows: [row({ menus: [] })] } as never); expect((await getAccessUser(8))!.landing_route).toBe('/profile'); query.mockResolvedValue({ rows: [row({ must_change_password: true })] } as never); expect((await getAccessUser(8))!.landing_route).toBe('/profile'); });
     it('rejects disabled account/role during password login and MFA completion', async () => {
         query.mockResolvedValue({ rows: [] } as never);
-        vi.mocked(pool.query).mockResolvedValue({ rows: [{ id: 8, password_hash: await bcrypt.hash('StrongPass#2026', 10), mfa_enabled: true, mfa_secret: authenticator.generateSecret() }] } as never);
+        vi.mocked(pool.query).mockResolvedValue({ rows: [{ id: 8, password_hash: await bcrypt.hash('StrongPass#2026', 10), mfa_enabled: true, mfa_secret: generateSecret() }] } as never);
         expect((await request(app).post('/api/auth/login').send({ username: 'disabled', password: 'StrongPass#2026' })).status).toBe(401);
         expect((await request(app).post('/api/auth/verify-mfa').send({ temp_token: jwt.sign({ id: 8, stage: 'mfa_pending' }, JWT_SECRET), code: '123456' })).status).toBe(401);
     });
     it('uses the same safe landing for successful password and MFA login', async () => {
-        const secret = authenticator.generateSecret();
+        const secret = generateSecret();
         vi.mocked(pool.query).mockResolvedValue({ rows: [{ id: 8, username: 'active', password_hash: await bcrypt.hash('StrongPass#2026', 10), mfa_enabled: false, mfa_secret: secret }] } as never);
         const password = await request(app).post('/api/auth/login').send({ username: 'active', password: 'StrongPass#2026' });
         expect(password.status).toBe(200);
         expect(password.body.user.landing_route).toBe('/logs');
         vi.mocked(pool.query).mockResolvedValue({ rows: [{ id: 8, username: 'active', mfa_enabled: true, mfa_secret: secret }] } as never);
-        const mfa = await request(app).post('/api/auth/verify-mfa').send({ temp_token: jwt.sign({ id: 8, stage: 'mfa_pending' }, JWT_SECRET), code: authenticator.generate(secret) });
+        const mfa = await request(app).post('/api/auth/verify-mfa').send({ temp_token: jwt.sign({ id: 8, stage: 'mfa_pending' }, JWT_SECRET), code: generateSync({ secret: secret }) });
         expect(mfa.status).toBe(200);
         expect(mfa.body.user.landing_route).toBe('/logs');
     });

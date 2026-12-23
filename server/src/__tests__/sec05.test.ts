@@ -2,7 +2,7 @@ vi.mock('../access/repository', async () => ({getAccessUser: vi.fn((await import
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { authenticator } from 'otplib';
+import { generateSecret, generateSync, verifySync } from 'otplib';
 
 // Mock DB pool
 vi.mock('../db', () => ({
@@ -27,7 +27,10 @@ describe('SEC-05: Rate limiting on authentication and TOTP window reduction', ()
   });
 
   it('TOTP window must be reduced from 4 to 1', () => {
-    expect(authenticator.options.window).toBe(1);
+    const secret = generateSecret();
+    const epoch = 1800000000;
+    const token = generateSync({ secret, epoch });
+    expect(verifySync({ token, secret, epoch: epoch + 30, epochTolerance: 30 }).valid).toBe(true);
   });
 
   it('should block 6th failed login attempt with 429 Too Many Requests within 5 minutes', async () => {

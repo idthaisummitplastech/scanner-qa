@@ -11,6 +11,7 @@ import {
 import {
     UploadedPhotoInput,
     approveEditRequest,
+    approveReplacementRequest,
     createEditRequest,
     createInspectionBatch,
     exportInspectionsCsv,
@@ -22,7 +23,9 @@ import {
     getSupervisorNotifications,
     listEditRequests,
     listInspections,
+    listReplacementRequests,
     rejectEditRequest,
+    rejectReplacementRequest,
     restoreInspection,
     softDeleteInspection,
     updateInspectionDirect,
@@ -262,6 +265,46 @@ router.post(
     async (req, res) => {
         try {
             const result = await rejectEditRequest(req.user!, req.params.reqId, req.body);
+            return res.json({ success: true, ...result });
+        } catch (error) {
+            return respondError(res, error);
+        }
+    }
+);
+
+// Form C Replacement requests & approval queue endpoints (MUST precede /:id)
+router.get(
+    '/replacements',
+    requirePermission('inspection.view_own', 'inspection.history'),
+    async (req, res) => {
+        try {
+            const result = await listReplacementRequests(req.user!, req.query);
+            return res.json({ success: true, ...result });
+        } catch (error) {
+            return respondError(res, error);
+        }
+    }
+);
+
+router.post(
+    '/replacements/:lineId/approve',
+    requirePermission('inspection.approve', 'inspection.history'),
+    async (req, res) => {
+        try {
+            const result = await approveReplacementRequest(req.user!, req.params.lineId, req.body);
+            return res.json({ success: true, ...result });
+        } catch (error) {
+            return respondError(res, error);
+        }
+    }
+);
+
+router.post(
+    '/replacements/:lineId/reject',
+    requirePermission('inspection.approve', 'inspection.history'),
+    async (req, res) => {
+        try {
+            const result = await rejectReplacementRequest(req.user!, req.params.lineId, req.body);
             return res.json({ success: true, ...result });
         } catch (error) {
             return respondError(res, error);

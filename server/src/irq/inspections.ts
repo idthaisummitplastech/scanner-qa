@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import FileType from 'file-type';
+import { fileTypeFromBuffer } from 'file-type';
 import { pool as defaultPool, UPLOAD_DIR } from '../db';
 import type { AccessUser } from '../access/repository';
 import { audit, fail as adminFail } from '../access/administration';
@@ -19,6 +19,7 @@ import { hasPermission } from '../access/catalog';
 import {
     InspectionFieldError,
     InspectionValidationError,
+    LineReplacement,
     MAX_INSPECTION_PHOTOS_PER_DEFECT,
     MAX_INSPECTION_PHOTOS_PER_LINE,
     MAX_INSPECTION_PHOTO_BYTES,
@@ -36,6 +37,127 @@ import {
     validateReason,
     validateUuid,
 } from './validation';
+
+async function hasReplacementSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const res = await db.query(
+        `SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'inspection_lines'
+              AND column_name = 'replacement'
+         ) AS ok`
+    );
+    return Boolean(res.rows[0]?.ok);
+}
+
+function normalizeStoredReplacement(
+    raw: unknown,
+    fallbackNgQty: number
+): LineReplacement | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const obj = raw as Record<string, unknown>;
+    const decision = obj.decision;
+    if (decision !== 'yes' && decision !== 'no' && decision !== 'irreparable') return undefined;
+    const requested = Boolean(obj.requested ?? decision !== 'no');
+    const rawQty = Number(obj.qty);
+    const qty = requested
+        ? Number.isSafeInteger(rawQty) && rawQty > 0
+            ? rawQty
+            : Math.max(1, fallbackNgQty || 1)
+        : 0;
+    const types = Array.isArray(obj.types)
+        ? obj.types.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        : [];
+    const statusRaw = obj.approval_status;
+    const approvalStatus = requested
+        ? statusRaw === 'approved' || statusRaw === 'rejected' || statusRaw === 'pending'
+            ? statusRaw
+            : 'pending'
+        : undefined;
+    return {
+        decision,
+        requested,
+        qty,
+        types,
+        ...(approvalStatus ? { approval_status: approvalStatus } : {}),
+        approved_by: obj.approved_by != null ? Number(obj.approved_by) : null,
+        approved_by_name:
+            typeof obj.approved_by_name === 'string' && obj.approved_by_name.trim()
+                ? obj.approved_by_name.trim()
+                : null,
+        approved_at:
+            typeof obj.approved_at === 'string' && obj.approved_at.trim()
+                ? obj.approved_at.trim()
+                : null,
+        approval_note:
+            typeof obj.approval_note === 'string' && obj.approval_note.trim()
+                ? obj.approval_note.trim()
+                : null,
+    };
+}
+
+function stampReplacementOnCreate(rep?: LineReplacement): LineReplacement | undefined {
+    if (!rep) return undefined;
+    if (!rep.requested) {
+        return { decision: 'no', requested: false, qty: 0, types: rep.types };
+    }
+    return {
+        ...rep,
+        approval_status: 'pending',
+        approved_by: null,
+        approved_by_name: null,
+        approved_at: null,
+        approval_note: null,
+    };
+}
+
+function reconcileReplacementOnUpdate(
+    nextRep: LineReplacement | undefined,
+    prevRep: LineReplacement | undefined,
+    mode: 'approve_edit' | 'direct_edit',
+    reviewer: AccessUser,
+    reviewNote?: string | null
+): LineReplacement | undefined {
+    if (!nextRep) return undefined;
+    if (!nextRep.requested) {
+        return { decision: 'no', requested: false, qty: 0, types: nextRep.types };
+    }
+    const unchanged =
+        Boolean(prevRep?.requested) &&
+        prevRep?.decision === nextRep.decision &&
+        (prevRep?.qty ?? 0) === nextRep.qty &&
+        JSON.stringify(prevRep?.types || []) === JSON.stringify(nextRep.types || []);
+
+    if (unchanged && prevRep?.approval_status) {
+        if (mode === 'approve_edit' && prevRep.approval_status === 'pending') {
+            return {
+                ...nextRep,
+                approval_status: 'approved',
+                approved_by: reviewer.id,
+                approved_by_name: cleanText(reviewer.name || reviewer.username, 150) || reviewer.username,
+                approved_at: new Date().toISOString(),
+                approval_note: reviewNote ? cleanText(reviewNote, 500) : null,
+            };
+        }
+        return {
+            ...nextRep,
+            approval_status: prevRep.approval_status,
+            approved_by: prevRep.approved_by ?? null,
+            approved_by_name: prevRep.approved_by_name ?? null,
+            approved_at: prevRep.approved_at ?? null,
+            approval_note: prevRep.approval_note ?? null,
+        };
+    }
+
+    return {
+        ...nextRep,
+        approval_status: 'approved',
+        approved_by: reviewer.id,
+        approved_by_name: cleanText(reviewer.name || reviewer.username, 150) || reviewer.username,
+        approved_at: new Date().toISOString(),
+        approval_note: reviewNote ? cleanText(reviewNote, 500) : null,
+    };
+}
 
 async function hasDefectPhotoTroubleSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
     const res = await db.query(
@@ -102,7 +224,7 @@ async function prepareValidatedPhotos(
                 });
                 continue;
             }
-            const detected = await FileType.fromBuffer(file.buffer);
+            const detected = await fileTypeFromBuffer(file.buffer);
             const ext = detected ? PHOTO_MIME_TO_EXT[detected.mime] : undefined;
             if (!detected || !ext) {
                 errors.push({
@@ -164,7 +286,7 @@ async function prepareValidatedDefectPhotos(
                 });
                 continue;
             }
-            const detected = await FileType.fromBuffer(file.buffer);
+            const detected = await fileTypeFromBuffer(file.buffer);
             const ext = detected ? PHOTO_MIME_TO_EXT[detected.mime] : undefined;
             if (!detected || !ext) {
                 errors.push({
@@ -298,6 +420,7 @@ export interface InspectionLineRecord {
     total_ok: number;
     total_ng: number;
     total_instant_repair: number;
+    replacement?: LineReplacement;
     remarks: string;
     defects: InspectionDefectRecord[];
     photos: InspectionPhotoRecord[];
@@ -348,6 +471,7 @@ export interface InspectionBatchDetail {
     created_at: string;
     updated_at: string;
     client_submitted_at?: string | null;
+    temporary_actions?: { id: number; part_number: string; part_name: string; total_ok: number; total_ng: number; total_repair_ok: number; remark: string; working_area_name_snapshot: string }[];
     trouble_registration?: {
         id: number;
         status: string;
@@ -369,6 +493,7 @@ export interface InspectionBatchDetail {
     capabilities: {
         can_request_edit: boolean;
         can_edit_direct: boolean;
+        can_approve?: boolean;
         can_delete: boolean;
         can_restore: boolean;
         can_register_trouble?: boolean;
@@ -394,6 +519,7 @@ function toNormalizedInputPayload(validated: ValidatedInspectionPayload) {
             total_ok: line.total_ok,
             total_ng: line.total_ng,
             total_instant_repair: line.total_instant_repair,
+            replacement: line.replacement,
             remarks: line.remarks,
             keep_photo_ids: line.keep_photo_ids,
             staged_photos: line.staged_photos,
@@ -436,6 +562,7 @@ function summarizeLines(
 
 async function fetchBatchSnapshotForAudit(batchId: number, db: Pick<PoolClient, 'query'>) {
     const hasExt = await hasSimplificationSchema(db);
+    const hasReplacement = await hasReplacementSchema(db);
     const batchRes = await db.query(
         `SELECT b.id, b.receipt_code, ${hasExt ? 'b.plant, b.qgate_id, b.qgate_name_snapshot,' : ''}
                 to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
@@ -453,7 +580,7 @@ async function fetchBatchSnapshotForAudit(batchId: number, db: Pick<PoolClient, 
                 l.part_variant_id, l.part_number, l.part_name, l.model,
                 l.product_type, l.manufactured_by, l.customer,
                 ${hasExt ? 'l.subpart_id, l.subpart_name_snapshot,' : ''}
-                l.total_ok, l.total_ng, l.total_instant_repair, l.remarks
+                l.total_ok, l.total_ng, l.total_instant_repair, l.remarks${hasReplacement ? ', l.replacement' : ''}
          FROM inspection_lines l
          WHERE l.batch_id = $1
          ORDER BY l.line_order ASC, l.id ASC`,
@@ -502,6 +629,7 @@ async function fetchBatchSnapshotForAudit(batchId: number, db: Pick<PoolClient, 
         total_ok: l.total_ok,
         total_ng: l.total_ng,
         total_instant_repair: l.total_instant_repair,
+        replacement: normalizeStoredReplacement(l.replacement, Number(l.total_ng) || 0),
         remarks: l.remarks,
         defects: defectsByLine.get(l.id as number) || [],
     }));
@@ -638,6 +766,7 @@ async function insertValidatedLines(
     options: {
         hasExt: boolean;
         hasDefectExt: boolean;
+        hasReplacement?: boolean;
         actorId: number;
         newPhotosByLine?: Map<number, ValidatedPhotoInput[]>;
         newPhotosByDefect?: Map<string, ValidatedPhotoInput[]>;
@@ -705,6 +834,12 @@ async function insertValidatedLines(
                   ]
               );
         const lineId = lineRes.rows[0].id as number;
+        if (options.hasReplacement && line.replacement) {
+            await db.query('UPDATE inspection_lines SET replacement = $1::jsonb WHERE id = $2', [
+                JSON.stringify(line.replacement),
+                lineId,
+            ]);
+        }
         for (let dIdx = 0; dIdx < line.defects.length; dIdx++) {
             const defect = line.defects[dIdx];
             const defRes = options.hasDefectExt
@@ -789,6 +924,9 @@ async function applyValidatedPayloadToBatch(
     db: Pick<PoolClient, 'query'>,
     options: {
         actorId: number;
+        replacementMode?: 'approve_edit' | 'direct_edit';
+        reviewer?: AccessUser;
+        reviewNote?: string | null;
         newPhotosByLine?: Map<number, ValidatedPhotoInput[]>;
         newPhotosByDefect?: Map<string, ValidatedPhotoInput[]>;
         writtenPaths: string[];
@@ -797,6 +935,35 @@ async function applyValidatedPayloadToBatch(
 ) {
     const hasExt = await hasSimplificationSchema(db);
     const hasDefectExt = await hasDefectPhotoTroubleSchema(db);
+    const hasReplacement = await hasReplacementSchema(db);
+    const prevReplacementByKey = new Map<string, LineReplacement>();
+    const prevReplacementByOrder = new Map<number, LineReplacement>();
+    if (hasReplacement) {
+        const oldLinesRes = await db.query(
+            'SELECT line_order, part_variant_id, total_ng, replacement FROM inspection_lines WHERE batch_id = $1 ORDER BY line_order ASC',
+            [batchId]
+        );
+        for (const r of oldLinesRes.rows) {
+            const norm = normalizeStoredReplacement(r.replacement, Number(r.total_ng) || 0);
+            if (!norm) continue;
+            prevReplacementByOrder.set(Number(r.line_order), norm);
+            prevReplacementByKey.set(`${r.line_order}:${r.part_variant_id}`, norm);
+        }
+    }
+    if (options.replacementMode && options.reviewer) {
+        for (const line of validated.lines) {
+            const prev =
+                prevReplacementByKey.get(`${line.line_order}:${line.part_variant_id}`) ||
+                prevReplacementByOrder.get(line.line_order);
+            line.replacement = reconcileReplacementOnUpdate(
+                line.replacement,
+                prev,
+                options.replacementMode,
+                options.reviewer,
+                options.reviewNote
+            );
+        }
+    }
     const keepPhotoMap = new Map<number, ExistingPhotoRow>();
     const keptIdsAll = new Set<number>([
         ...validated.lines.flatMap((l) => l.keep_photo_ids),
@@ -879,6 +1046,7 @@ async function applyValidatedPayloadToBatch(
     await insertValidatedLines(batchId, validated, db, {
         hasExt,
         hasDefectExt,
+        hasReplacement,
         actorId: options.actorId,
         newPhotosByLine: options.newPhotosByLine,
         newPhotosByDefect: options.newPhotosByDefect,
@@ -896,6 +1064,7 @@ async function loadBatchDetailInternal(
 ): Promise<InspectionBatchDetail | null> {
     const hasExt = await hasSimplificationSchema(db);
     const hasDefectExt = await hasDefectPhotoTroubleSchema(db);
+    const hasReplacement = await hasReplacementSchema(db);
     const batchRes = await db.query(
         `SELECT b.id, b.receipt_code, b.operation_id::text AS operation_id,
                 ${hasExt ? 'b.plant, b.qgate_id, b.qgate_name_snapshot AS qgate_name,' : ''}
@@ -928,7 +1097,7 @@ async function loadBatchDetailInternal(
                 l.part_variant_id, l.part_number, l.part_name, l.model,
                 l.product_type, l.manufactured_by, l.customer,
                 ${hasExt ? 'l.subpart_id, l.subpart_name_snapshot AS subpart_name,' : ''}
-                l.total_ok, l.total_ng, l.total_instant_repair, l.remarks
+                l.total_ok, l.total_ng, l.total_instant_repair, l.remarks${hasReplacement ? ', l.replacement' : ''}
          FROM inspection_lines l
          LEFT JOIN inspection_methods m ON m.id = l.method_id
          WHERE l.batch_id = $1
@@ -1018,6 +1187,7 @@ async function loadBatchDetailInternal(
         total_ok: l.total_ok as number,
         total_ng: l.total_ng as number,
         total_instant_repair: l.total_instant_repair as number,
+        replacement: normalizeStoredReplacement(l.replacement, Number(l.total_ng) || 0),
         remarks: l.remarks as string,
         defects: defectsByLine.get(l.id as number) || [],
         photos: photosByLine.get(l.id as number) || [],
@@ -1070,6 +1240,9 @@ async function loadBatchDetailInternal(
           )
         : { rows: [] };
     const troubleReg = troubleRes.rows[0] || null;
+    const actions = await db.query(
+        `SELECT id, part_number, part_name, total_ok, total_ng, total_repair_ok, remark, working_area_name_snapshot
+         FROM inspection_temporary_actions WHERE batch_id = $1 ORDER BY id`, [batchId]);
 
     return {
         id: b.id,
@@ -1098,6 +1271,7 @@ async function loadBatchDetailInternal(
         created_at: b.created_at,
         updated_at: b.updated_at,
         client_submitted_at: b.client_submitted_at || null,
+        temporary_actions: actions.rows,
         trouble_registration: troubleReg,
         totals: summarizeLines(lines),
         lines,
@@ -1106,6 +1280,7 @@ async function loadBatchDetailInternal(
         capabilities: {
             can_request_edit: canRequestEdit,
             can_edit_direct: b.status === 'active' && canDirect,
+            can_approve: b.status === 'active' && (isSuper || hasPermission(actor.permissions, 'inspection.approve')),
             can_delete: b.status === 'active' && hasPermission(actor.permissions, 'inspection.delete'),
             can_restore: b.status === 'deleted' && isSuper,
             can_register_trouble: b.status === 'active' && (isSuper || hasPermission(actor.permissions, 'trouble.manage')),
@@ -1291,9 +1466,14 @@ export async function createInspectionBatch(
         }
 
         const batchId = insertRes.rows[0].id as number;
+        const hasReplacement = await hasReplacementSchema(db);
+        for (const line of validated.lines) {
+            line.replacement = stampReplacementOnCreate(line.replacement);
+        }
         await insertValidatedLines(batchId, validated, db, {
             hasExt,
             hasDefectExt,
+            hasReplacement,
             actorId: actor.id,
             newPhotosByLine: validatedPhotos,
             newPhotosByDefect: validatedDefectPhotos,
@@ -1483,6 +1663,7 @@ export async function listInspections(
     );
     const total = countRes.rows[0].total as number;
 
+    const hasReplacement = await hasReplacementSchema(pool);
     const hasTempTable = Boolean(
         (
             await pool.query(
@@ -1506,6 +1687,8 @@ export async function listInspections(
                 COALESCE(agg.total_ng, 0)::int AS total_ng,
                 COALESCE(agg.total_instant_repair, 0)::int AS total_instant_repair,
                 COALESCE(agg.part_summary, '') AS part_summary,
+                COALESCE(agg.replacement_count, 0)::int AS replacement_count,
+                COALESCE(agg.pending_replacement_count, 0)::int AS pending_replacement_count,
                 ${hasExt ? '(SELECT COUNT(*)::int FROM inspection_line_photos p WHERE p.batch_id = b.id)' : '0'} AS photo_count,
                 ${hasTempTable ? '(SELECT COUNT(*)::int FROM inspection_temporary_actions ta WHERE ta.batch_id = b.id)' : '0'} AS temp_action_count,
                 ${hasDefectExt ? 'tr.id AS trouble_registration_id, tr.status AS trouble_status, tr.severity AS trouble_severity,' : 'NULL::int AS trouble_registration_id, NULL::text AS trouble_status, NULL::text AS trouble_severity,'}
@@ -1519,7 +1702,9 @@ export async function listInspections(
                    COALESCE(SUM(l.total_ok), 0)::int AS total_ok,
                    COALESCE(SUM(l.total_ng), 0)::int AS total_ng,
                    COALESCE(SUM(l.total_instant_repair), 0)::int AS total_instant_repair,
-                   string_agg(l.part_number, ', ' ORDER BY l.line_order ASC) AS part_summary
+                   string_agg(l.part_number, ', ' ORDER BY l.line_order ASC) AS part_summary,
+                   ${hasReplacement ? "COUNT(*) FILTER (WHERE (l.replacement->>'requested') = 'true')::int" : '0'} AS replacement_count,
+                   ${hasReplacement ? "COUNT(*) FILTER (WHERE (l.replacement->>'requested') = 'true' AND COALESCE(l.replacement->>'approval_status', 'pending') = 'pending')::int" : '0'} AS pending_replacement_count
             FROM inspection_lines l
             WHERE l.batch_id = b.id
          ) agg ON true
@@ -1575,7 +1760,7 @@ export async function listInspections(
         actor_capabilities: {
             is_super_admin: isSuper,
             can_view_all: canViewAll,
-            can_approve: hasPermission(actor.permissions, 'inspection.approve'),
+            can_approve: isSuper || hasPermission(actor.permissions, 'inspection.approve'),
             can_delete: canDelete,
             can_edit_all: canDirect,
             can_edit_own: canEditOwn,
@@ -1945,11 +2130,15 @@ export async function approveEditRequest(
 
         const validated = await validateAndResolveInspectionPayload(actor, reqRow.proposed_payload, db, {
             enforceAreaScope: !isSuper,
+            allowReplacementByReviewer: true,
         });
 
         const beforeBatch = await fetchBatchSnapshotForAudit(batch.id, db);
         await applyValidatedPayloadToBatch(batch.id, validated, db, {
             actorId: reqRow.requested_by || actor.id,
+            replacementMode: 'approve_edit',
+            reviewer: actor,
+            reviewNote: reviewNote || null,
             writtenPaths,
             filesToDeleteAfterCommit,
         });
@@ -2133,12 +2322,16 @@ export async function updateInspectionDirect(
 
         const validated = await validateAndResolveInspectionPayload(actor, body, db, {
             enforceAreaScope: !isSuper,
+            allowReplacementByReviewer: true,
             uploadedPhotoCountsByLine: countMapFromValidatedPhotos(validatedPhotos),
             uploadedPhotoCountsByDefect: countMapFromDefectPhotos(validatedDefectPhotos),
         });
         const beforeBatch = await fetchBatchSnapshotForAudit(batchId, db);
         await applyValidatedPayloadToBatch(batchId, validated, db, {
             actorId: actor.id,
+            replacementMode: 'direct_edit',
+            reviewer: actor,
+            reviewNote: editNote || null,
             newPhotosByLine: validatedPhotos,
             newPhotosByDefect: validatedDefectPhotos,
             writtenPaths,
@@ -2361,9 +2554,11 @@ export async function getSupervisorNotifications(
             enabled: false,
             pending_count: 0,
             reoccurrence_count: 0,
+            replacement_count: 0,
             total_badge_count: 0,
             items: [],
             reoccurrence_items: [],
+            replacement_items: [],
         };
     }
 
@@ -2378,11 +2573,15 @@ export async function getSupervisorNotifications(
 
     let pendingCount = 0;
     let editItems: unknown[] = [];
+    let replacementCount = 0;
+    let replacementItems: unknown[] = [];
 
-    if (canApprove) {
+    if (canApprove || nonOperator) {
         const scope = await getActorScopeConstraint(actor, pool);
         if (scope.unrestricted || scope.allowedAreaIds.length) {
             const hasExt = await hasSimplificationSchema(pool);
+            const hasReplacement = await hasReplacementSchema(pool);
+            if (canApprove) {
             const conditions: string[] = ["r.status = 'pending'", "b.status = 'active'"];
             const params: unknown[] = [];
 
@@ -2430,6 +2629,78 @@ export async function getSupervisorNotifications(
             ]);
             pendingCount = countRes.rows[0]?.total || 0;
             editItems = itemsRes.rows;
+            }
+            if (hasReplacement) {
+                const repConds: string[] = [
+                    "b.status = 'active'",
+                    "(l.replacement->>'requested') = 'true'",
+                    "COALESCE(l.replacement->>'approval_status', 'pending') = 'pending'",
+                ];
+                const repParams: unknown[] = [];
+                if (!scope.unrestricted) {
+                    repParams.push(scope.allowedAreaIds);
+                    repConds.push(`b.working_area_id = ANY($${repParams.length}::int[])`);
+                }
+                const plantFilter = normalizePlacementPlantFilter(query.plant);
+                if (plantFilter) {
+                    repParams.push(plantFilter);
+                    if (hasExt) {
+                        repConds.push(`b.plant = $${repParams.length}`);
+                    } else {
+                        repConds.push(
+                            `EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${repParams.length})`
+                        );
+                    }
+                }
+                const repWhere = `WHERE ${repConds.join(' AND ')}`;
+                const [repCountRes, repItemsRes] = await Promise.all([
+                    pool.query(
+                        `SELECT COUNT(*)::int AS total
+                         FROM inspection_lines l
+                         JOIN inspection_batches b ON b.id = l.batch_id
+                         ${repWhere}`,
+                        repParams
+                    ),
+                    pool.query(
+                        `SELECT l.id AS line_id, b.id AS batch_id, b.receipt_code,
+                                ${hasExt ? 'b.plant,' : "'KIIC'::text AS plant,"}
+                                to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                                b.working_area_name_snapshot AS working_area_name,
+                                b.inspector_name_snapshot AS inspector_name,
+                                l.part_number, l.part_name,
+                                l.total_ng, l.total_instant_repair,
+                                l.replacement,
+                                b.created_at
+                         FROM inspection_lines l
+                         JOIN inspection_batches b ON b.id = l.batch_id
+                         ${repWhere}
+                         ORDER BY b.created_at DESC, l.id DESC
+                         LIMIT 10`,
+                        repParams
+                    ),
+                ]);
+                replacementCount = repCountRes.rows[0]?.total || 0;
+                replacementItems = repItemsRes.rows.map((row: Record<string, unknown>) => {
+                    const rep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+                    return {
+                        line_id: row.line_id,
+                        batch_id: row.batch_id,
+                        receipt_code: row.receipt_code,
+                        plant: row.plant,
+                        working_date: row.working_date,
+                        working_area_name: row.working_area_name,
+                        inspector_name: row.inspector_name,
+                        part_number: row.part_number,
+                        part_name: row.part_name,
+                        total_ng: row.total_ng,
+                        total_instant_repair: row.total_instant_repair,
+                        replacement_qty: rep?.qty ?? (Number(row.total_ng) || 1),
+                        decision: rep?.decision ?? 'yes',
+                        types: rep?.types ?? [],
+                        created_at: row.created_at,
+                    };
+                });
+            }
         }
     }
 
@@ -2440,11 +2711,391 @@ export async function getSupervisorNotifications(
         can_approve: canApprove,
         pending_count: pendingCount,
         reoccurrence_count: reocc.count,
+        replacement_count: replacementCount,
         reoccurrence_working_date: reocc.working_date,
-        total_badge_count: pendingCount + reocc.count,
+        total_badge_count: pendingCount + reocc.count + replacementCount,
         items: editItems,
         reoccurrence_items: reocc.items,
+        replacement_items: replacementItems,
     };
+}
+
+export async function listReplacementRequests(
+    actor: AccessUser,
+    query: Record<string, unknown>,
+    pool: Pool = defaultPool
+) {
+    const page = parseStrictPositiveInt(query.page) || 1;
+    const rawLimit = parseStrictPositiveInt(query.limit) || 20;
+    const limit = Math.min(100, Math.max(1, rawLimit));
+    const offset = (page - 1) * limit;
+
+    const hasReplacement = await hasReplacementSchema(pool);
+    if (!hasReplacement) {
+        return {
+            items: [],
+            pending_total: 0,
+            pagination: { page, limit, total: 0, total_pages: 1 },
+        };
+    }
+
+    const isSuper = await isSystemSuperAdmin(actor.role_id, pool);
+    const canApprove = isSuper || hasPermission(actor.permissions, 'inspection.approve');
+    const canViewAll = isSuper || canApprove || hasPermission(actor.permissions, 'inspection.view_all');
+    const scope = await getActorScopeConstraint(actor, pool);
+    const hasExt = await hasSimplificationSchema(pool);
+
+    const baseConds: string[] = ["(l.replacement->>'requested') = 'true'"];
+    const baseParams: unknown[] = [];
+
+    if (!isSuper) {
+        baseConds.push("b.status = 'active'");
+    }
+    const plantFilter = normalizePlacementPlantFilter(query.plant);
+    if (plantFilter) {
+        baseParams.push(plantFilter);
+        if (hasExt) {
+            baseConds.push(`b.plant = $${baseParams.length}`);
+        } else {
+            baseConds.push(
+                `EXISTS (SELECT 1 FROM inspection_working_areas a WHERE a.id = b.working_area_id AND upper(a.plant) = $${baseParams.length})`
+            );
+        }
+    }
+    if (query.batch_id) {
+        const bId = parseStrictPositiveInt(query.batch_id);
+        if (bId) {
+            baseParams.push(bId);
+            baseConds.push(`b.id = $${baseParams.length}`);
+        }
+    }
+    if (!canViewAll) {
+        baseParams.push(actor.id);
+        baseConds.push(`b.inspector_user_id = $${baseParams.length}`);
+    }
+    if (!scope.unrestricted) {
+        if (!scope.allowedAreaIds.length) {
+            baseConds.push('1 = 0');
+        } else {
+            baseParams.push(scope.allowedAreaIds);
+            baseConds.push(`b.working_area_id = ANY($${baseParams.length}::int[])`);
+        }
+    }
+
+    const pendingConds = [
+        ...baseConds,
+        "b.status = 'active'",
+        "COALESCE(l.replacement->>'approval_status', 'pending') = 'pending'",
+    ];
+
+    const status = typeof query.status === 'string' ? query.status.trim() : 'pending';
+    const filterConds = [...baseConds];
+    const filterParams = [...baseParams];
+    if (status === 'pending') {
+        filterConds.push("COALESCE(l.replacement->>'approval_status', 'pending') = 'pending'");
+    } else if (status === 'approved' || status === 'rejected') {
+        filterParams.push(status);
+        filterConds.push(`COALESCE(l.replacement->>'approval_status', 'pending') = $${filterParams.length}`);
+    }
+
+    const whereSql = `WHERE ${filterConds.join(' AND ')}`;
+    const pendingWhereSql = `WHERE ${pendingConds.join(' AND ')}`;
+
+    const [countRes, pendingCountRes] = await Promise.all([
+        pool.query(
+            `SELECT COUNT(*)::int AS total
+             FROM inspection_lines l
+             JOIN inspection_batches b ON b.id = l.batch_id
+             ${whereSql}`,
+            filterParams
+        ),
+        pool.query(
+            `SELECT COUNT(*)::int AS total
+             FROM inspection_lines l
+             JOIN inspection_batches b ON b.id = l.batch_id
+             ${pendingWhereSql}`,
+            baseParams
+        ),
+    ]);
+
+    const total = countRes.rows[0]?.total || 0;
+    const pendingTotal = pendingCountRes.rows[0]?.total || 0;
+
+    const listParams = [...filterParams, limit, offset];
+    const rowsRes = await pool.query(
+        `SELECT l.id AS line_id, l.line_order, b.id AS batch_id, b.receipt_code,
+                ${hasExt ? 'b.plant,' : "'KIIC'::text AS plant,"}
+                to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                b.shift_name_snapshot AS shift_name,
+                b.working_area_id, b.working_area_name_snapshot AS working_area_name,
+                b.inspector_user_id, b.inspector_name_snapshot AS inspector_name,
+                b.status AS batch_status,
+                l.part_number, l.part_name, l.model,
+                l.total_ok, l.total_ng, l.total_instant_repair,
+                l.replacement, l.remarks,
+                b.created_at, b.updated_at
+         FROM inspection_lines l
+         JOIN inspection_batches b ON b.id = l.batch_id
+         ${whereSql}
+         ORDER BY CASE WHEN COALESCE(l.replacement->>'approval_status', 'pending') = 'pending' THEN 0 ELSE 1 END,
+                  b.created_at DESC, l.id DESC
+         LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+        listParams
+    );
+
+    const canDirect = isSuper || hasPermission(actor.permissions, 'inspection.edit_all');
+    const canEditOwn = hasPermission(actor.permissions, 'inspection.edit_own');
+
+    const items = rowsRes.rows.map((row: Record<string, unknown>) => {
+        const rep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0)!;
+        const createdMs = new Date(row.created_at as string).getTime();
+        const within24h = Date.now() - createdMs <= OPERATOR_EDIT_WINDOW_MS;
+        const isOwner = row.inspector_user_id === actor.id;
+        return {
+            line_id: row.line_id,
+            line_order: row.line_order,
+            batch_id: row.batch_id,
+            receipt_code: row.receipt_code,
+            plant: row.plant,
+            working_date: row.working_date,
+            shift_name: row.shift_name,
+            working_area_id: row.working_area_id,
+            working_area_name: row.working_area_name,
+            inspector_user_id: row.inspector_user_id,
+            inspector_name: row.inspector_name,
+            batch_status: row.batch_status,
+            part_number: row.part_number,
+            part_name: row.part_name,
+            model: row.model,
+            total_ok: row.total_ok,
+            total_ng: row.total_ng,
+            total_instant_repair: row.total_instant_repair,
+            replacement: rep,
+            remarks: row.remarks,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            can_review:
+                rep.approval_status === 'pending' &&
+                row.batch_status === 'active' &&
+                canApprove &&
+                (isSuper || row.inspector_user_id !== actor.id),
+            self_approval_blocked: !isSuper && row.inspector_user_id === actor.id,
+            can_edit_direct: row.batch_status === 'active' && canDirect,
+            can_request_edit:
+                row.batch_status === 'active' && !canDirect && canEditOwn && isOwner && within24h,
+        };
+    });
+
+    return {
+        items,
+        pending_total: pendingTotal,
+        pagination: {
+            page,
+            limit,
+            total,
+            total_pages: Math.max(1, Math.ceil(total / limit)),
+        },
+    };
+}
+
+export async function approveReplacementRequest(
+    actor: AccessUser,
+    rawLineId: unknown,
+    rawBody: unknown,
+    pool: Pool = defaultPool
+) {
+    const lineId = parseStrictPositiveInt(rawLineId);
+    if (!lineId) fail(400, 'ID baris permintaan pengganti tidak valid.');
+    const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    const reviewNote = cleanText(body.review_note, 500);
+    const hasQtyOverride = body.qty !== undefined && body.qty !== null && body.qty !== '';
+    const overrideQty = hasQtyOverride ? parseStrictPositiveInt(body.qty) : null;
+    if (hasQtyOverride && !overrideQty) {
+        fail(400, 'Jumlah part pengganti (Qty) harus berupa bilangan bulat minimal 1.');
+    }
+
+    const db = await pool.connect();
+    try {
+        await db.query('BEGIN');
+        const lineRes = await db.query(
+            `SELECT l.id, l.batch_id, l.part_number, l.total_ng, l.total_instant_repair, l.replacement,
+                    b.status AS batch_status, b.plant, b.working_area_id, b.inspector_user_id, b.receipt_code
+             FROM inspection_lines l
+             JOIN inspection_batches b ON b.id = l.batch_id
+             WHERE l.id = $1
+             FOR UPDATE OF l, b`,
+            [lineId]
+        );
+        if (!lineRes.rowCount) {
+            fail(404, 'Data permintaan pengganti tidak ditemukan.');
+        }
+        const row = lineRes.rows[0];
+        if (row.batch_status !== 'active') {
+            fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diproses.');
+        }
+        const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+        if (!currentRep || !currentRep.requested) {
+            fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
+        }
+        if (currentRep.approval_status && currentRep.approval_status !== 'pending') {
+            fail(409, 'Permintaan pengganti ini sudah diproses sebelumnya. Gunakan Edit Data jika perlu mengubah jumlah.');
+        }
+
+        const isSuper = await isSystemSuperAdmin(actor.role_id, db);
+        if (!isSuper && row.inspector_user_id === actor.id) {
+            fail(403, 'Pemohon tidak diperbolehkan menyetujui permintaan pengganti milik sendiri.');
+        }
+        if (!isSuper) {
+            const areaOk = await actorCanAccessAreaId(actor, row.working_area_id, db);
+            if (!areaOk) {
+                fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
+            }
+        }
+
+        const approverName = cleanText(actor.name || actor.username, 150) || actor.username;
+        const nowIso = new Date().toISOString();
+        const updatedRep: LineReplacement = {
+            ...currentRep,
+            qty: overrideQty ?? currentRep.qty,
+            approval_status: 'approved',
+            approved_by: actor.id,
+            approved_by_name: approverName,
+            approved_at: nowIso,
+            approval_note: reviewNote || null,
+        };
+
+        await db.query(
+            'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
+            [JSON.stringify(updatedRep), lineId]
+        );
+
+        await audit(
+            db,
+            actor.id,
+            'inspection.replacement.approve',
+            'inspection_line',
+            lineId,
+            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: currentRep },
+            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: updatedRep },
+            normalizePlacementPlantFilter(row.plant) || null
+        );
+
+        await db.query('COMMIT');
+        return {
+            approved: true,
+            line_id: lineId,
+            batch_id: row.batch_id,
+            receipt_code: row.receipt_code,
+            approved_by_name: approverName,
+            replacement: updatedRep,
+        };
+    } catch (error) {
+        try {
+            await db.query('ROLLBACK');
+        } catch {
+            // ignore rollback error
+        }
+        throw error;
+    } finally {
+        db.release();
+    }
+}
+
+export async function rejectReplacementRequest(
+    actor: AccessUser,
+    rawLineId: unknown,
+    rawBody: unknown,
+    pool: Pool = defaultPool
+) {
+    const lineId = parseStrictPositiveInt(rawLineId);
+    if (!lineId) fail(400, 'ID baris permintaan pengganti tidak valid.');
+    const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    const reviewNote = validateReason(body.review_note, 'review_note', 'Alasan penolakan', 5);
+
+    const db = await pool.connect();
+    try {
+        await db.query('BEGIN');
+        const lineRes = await db.query(
+            `SELECT l.id, l.batch_id, l.part_number, l.total_ng, l.replacement,
+                    b.status AS batch_status, b.plant, b.working_area_id, b.inspector_user_id, b.receipt_code
+             FROM inspection_lines l
+             JOIN inspection_batches b ON b.id = l.batch_id
+             WHERE l.id = $1
+             FOR UPDATE OF l, b`,
+            [lineId]
+        );
+        if (!lineRes.rowCount) {
+            fail(404, 'Data permintaan pengganti tidak ditemukan.');
+        }
+        const row = lineRes.rows[0];
+        if (row.batch_status !== 'active') {
+            fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diproses.');
+        }
+        const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+        if (!currentRep || !currentRep.requested) {
+            fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
+        }
+        if (currentRep.approval_status && currentRep.approval_status !== 'pending') {
+            fail(409, 'Permintaan pengganti ini sudah diproses sebelumnya.');
+        }
+
+        const isSuper = await isSystemSuperAdmin(actor.role_id, db);
+        if (!isSuper && row.inspector_user_id === actor.id) {
+            fail(403, 'Pemohon tidak diperbolehkan memproses permintaan pengganti milik sendiri.');
+        }
+        if (!isSuper) {
+            const areaOk = await actorCanAccessAreaId(actor, row.working_area_id, db);
+            if (!areaOk) {
+                fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
+            }
+        }
+
+        const approverName = cleanText(actor.name || actor.username, 150) || actor.username;
+        const nowIso = new Date().toISOString();
+        const updatedRep: LineReplacement = {
+            ...currentRep,
+            approval_status: 'rejected',
+            approved_by: actor.id,
+            approved_by_name: approverName,
+            approved_at: nowIso,
+            approval_note: reviewNote,
+        };
+
+        await db.query(
+            'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
+            [JSON.stringify(updatedRep), lineId]
+        );
+
+        await audit(
+            db,
+            actor.id,
+            'inspection.replacement.reject',
+            'inspection_line',
+            lineId,
+            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: currentRep },
+            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: updatedRep },
+            normalizePlacementPlantFilter(row.plant) || null
+        );
+
+        await db.query('COMMIT');
+        return {
+            rejected: true,
+            line_id: lineId,
+            batch_id: row.batch_id,
+            receipt_code: row.receipt_code,
+            approved_by_name: approverName,
+            replacement: updatedRep,
+        };
+    } catch (error) {
+        try {
+            await db.query('ROLLBACK');
+        } catch {
+            // ignore rollback error
+        }
+        throw error;
+    } finally {
+        db.release();
+    }
 }
 
 export async function getInspectionPhotoAccess(
@@ -2664,6 +3315,7 @@ async function fetchInspectionExportRows(
     }
 
     const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const hasReplacement = await hasReplacementSchema(pool);
 
     const batchesRes = await pool.query(
         `SELECT b.id, b.receipt_code,
@@ -2680,6 +3332,8 @@ async function fetchInspectionExportRows(
                 COALESCE(agg.total_ng, 0)::int AS total_ng,
                 COALESCE(agg.total_instant_repair, 0)::int AS total_instant_repair,
                 COALESCE(agg.part_summary, '') AS part_summary,
+                COALESCE(agg.replacement_count, 0)::int AS replacement_count,
+                COALESCE(agg.pending_replacement_count, 0)::int AS pending_replacement_count,
                 ${hasExt ? '(SELECT COUNT(*)::int FROM inspection_line_photos p WHERE p.batch_id = b.id)' : '0'} AS photo_count
          FROM inspection_batches b
          LEFT JOIN users u ON u.id = b.inspector_user_id
@@ -2688,7 +3342,9 @@ async function fetchInspectionExportRows(
                    COALESCE(SUM(l.total_ok), 0)::int AS total_ok,
                    COALESCE(SUM(l.total_ng), 0)::int AS total_ng,
                    COALESCE(SUM(l.total_instant_repair), 0)::int AS total_instant_repair,
-                   string_agg(l.part_number, ', ' ORDER BY l.line_order ASC) AS part_summary
+                   string_agg(l.part_number, ', ' ORDER BY l.line_order ASC) AS part_summary,
+                   ${hasReplacement ? "COUNT(*) FILTER (WHERE (l.replacement->>'requested') = 'true')::int" : '0'} AS replacement_count,
+                   ${hasReplacement ? "COUNT(*) FILTER (WHERE (l.replacement->>'requested') = 'true' AND COALESCE(l.replacement->>'approval_status', 'pending') = 'pending')::int" : '0'} AS pending_replacement_count
             FROM inspection_lines l
             WHERE l.batch_id = b.id
          ) agg ON true

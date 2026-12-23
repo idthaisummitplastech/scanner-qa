@@ -1,5 +1,12 @@
 # System-QGate Project Memory & Engineering Rules
 
+## Project
+- Proyek lanjutan menggunakan TypeScript, React/Vite, Capacitor Android, Express, PostgreSQL (pg) dan npm di Windows.
+- Instal dari root dengan `npm ci`, `npm --prefix client ci` dan `npm --prefix server ci`.
+- Jalankan `npm run dev` untuk client dan server. Build keduanya dengan `npm run build`.
+- Jalankan `npm test` untuk Vitest server. Integrasi membutuhkan basis data uji terpisah. Skrip test default client belum berisi tes.
+- Jalankan `npm run lint` untuk kedua modul. Untuk typecheck jalankan `npx tsc --noEmit` di masing-masing direktori `client` dan `server`.
+
 ## Android APK In-Place Update Standard (Wajib)
 - **Package / `applicationId`**: `com.qgate.inspection` (JANGAN pernah diubah).
 - **Selalu naikkan `versionCode` (`+1`)** pada setiap build APK baru di `client/android/app/build.gradle` (saat ini: `versionCode 26`, `versionName "2.0.24"`), lalu sinkronkan dengan `server/apk-releases/release.json` dan `.github/workflows/build-android-apk.yml`.

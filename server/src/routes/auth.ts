@@ -2,7 +2,7 @@ import { validatePasswordComplexity } from '../utils/password';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { authenticator } from 'otplib';
+import { generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
 import { pool } from '../db';
 import { requireAuth } from '../middleware/auth';
@@ -14,10 +14,7 @@ import { JWT_SECRET } from '../config';
 const router = Router();
 
 // Configure TOTP tolerance (window: 1 gives +/- 30 seconds leeway for standard RFC 6238 time drift)
-authenticator.options = {
-  window: 1,
-  step: 30,
-};
+
 
 // 1. Login step 1: Check password
 router.post('/login', loginLimiter, async (req: Request, res: Response) => {
@@ -149,7 +146,7 @@ router.post('/verify-mfa', mfaLimiter, async (req: Request, res: Response) => {
     }
 
     const cleanedCode = code.toString().replace(/\s+/g, '');
-    const isValid = authenticator.check(cleanedCode, user.mfa_secret);
+    const isValid = verifySync({ token: cleanedCode, secret: user.mfa_secret, epochTolerance: 30 }).valid;
 
     if (!isValid) {
       recordFailedLoginAttempt(user.username, getClientIp(req));
@@ -202,9 +199,9 @@ router.get('/mfa-setup', requireAuth, async (req: Request, res: Response) => {
     const userResult = await pool.query(`SELECT username, email FROM users WHERE id = $1`, [req.user!.id]);
     const user = userResult.rows[0];
 
-    const secret = authenticator.generateSecret();
+    const secret = generateSecret();
     const serviceName = 'System-QGate';
-    const otpauth = authenticator.keyuri(user.username, serviceName, secret);
+    const otpauth = generateURI({ issuer: serviceName, label: user.username, secret });
     const qrCodeUrl = await QRCode.toDataURL(otpauth);
 
     return res.json({
@@ -227,7 +224,7 @@ router.post('/mfa-enable', requireAuth, async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Secret and 6-digit OTP code are required.' });
     }
 
-    const isValid = authenticator.check(code.toString().trim(), secret);
+    const isValid = verifySync({ token: code.toString().trim(), secret: secret, epochTolerance: 30 }).valid;
     if (!isValid) {
       return res.status(400).json({ success: false, message: 'Invalid OTP code. Please ensure QR code was scanned properly.' });
     }

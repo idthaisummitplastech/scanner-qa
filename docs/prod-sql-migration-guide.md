@@ -1,6 +1,6 @@
 # Dokumentasi Lengkap SQL & Migrasi Database Production (`system_qgate`)
 
-Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`017`), grant, verifikasi, dan rollback** yang wajib diikuti saat menaikkan branch `development` ke `main` (Production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`) agar **tidak terjadi error** saat startup maupun operasional.
+Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`019`), grant, verifikasi, dan rollback** yang wajib diikuti saat menaikkan branch `development` ke `main` (Production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`) agar **tidak terjadi error** saat startup maupun operasional.
 
 > **Penting:**
 > - Workflow Production ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) **TIDAK** menjalankan migrasi database otomatis.
@@ -19,7 +19,7 @@ Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`017`)
 | 4 | Aplikasi gagal baca/tulis tabel baru (`42501 permission denied for table ...`) setelah migrasi | Jalankan `GRANT` tabel & sequence untuk `<DB_APP_USER_PROD>` sesudah migrasi selesai (Tahap 4). |
 | 5 | Form Input Inspeksi menolak submit karena belum ada QGate aktif | Verifikasi `inspection_qgates` di KIIC & GIIC aktif pasca migrasi `010` (Tahap 5). |
 | 6 | Folder video SOP eksisting di Prod tertimpa/duplikat saat Part Master ditambah/diimpor | `ensureBarcodeFolderForPart` memeriksa `lower(barcode)` terlebih dulu; Pre-Flight & Post-Check memverifikasi jumlah `barcode_folders` & `folder_videos` tetap utuh. |
-| 7 | Checksum mismatch di `qgate_schema_migrations` | Gunakan runner `tsx` resmi (`003`–`017`) dengan `MIGRATION_DATABASE_URL`, **bukan** copy-paste `.up.sql` mentah saja. |
+| 7 | Checksum mismatch di `qgate_schema_migrations` | Gunakan runner `tsx` resmi (`003`–`019`) dengan `MIGRATION_DATABASE_URL`, **bukan** copy-paste `.up.sql` mentah saja. |
 
 ---
 
@@ -181,14 +181,14 @@ COMMIT;
 
 ---
 
-## Tahap 3 — Eksekusi Migrasi `003` s.d. `017` (Wajib Via Runner `tsx`)
+## Tahap 3 — Eksekusi Migrasi `003` s.d. `019` (Wajib Via Runner `tsx`)
 
 Gunakan runner resmi di `server/scripts/migrations/` karena:
 - Melakukan **`dry-run` validasi** sebelum menulis ke DB.
 - Memakai **`pg_advisory_xact_lock`** + transaksi atomik (`BEGIN`/`COMMIT`/`ROLLBACK`).
 - Mencatat checksum resmi ke tabel **`qgate_schema_migrations`** dan bersifat **idempotent** (aman dijalankan ulang).
 
-### Peta Lengkap 15 Migrasi (`003` → `017`)
+### Peta Lengkap 17 Migrasi (`003` → `019`)
 
 | No | ID Migrasi | Runner Script | Perubahan Skema Utama |
 | :-: | :--- | :--- | :--- |
@@ -207,6 +207,9 @@ Gunakan runner resmi di `server/scripts/migrations/` karena:
 | 015 | `015_live_presence_api_studio` | `run-live-presence-api-studio.ts` | Buat tabel `user_live_sessions` (Monitor User Aktif Web/PWA/APK), `external_api_keys`, `external_api_endpoints` (seed 6 endpoint baca-saja siap pakai), dan `external_api_logs`. |
 | 016 | `016_operator_migrasi_inspection_access` | `run-operator-migrasi-inspection.ts` | Memastikan seluruh akun operator lama/hasil migrasi (`Operator Migrasi`) serta `Operator` mendapat izin & menu `Input Inspeksi` (`inspection.form`) dan `Riwayat Input` (`inspection.history`). |
 | 017 | `017_app_server_config` | `run-app-server-config.ts` | Buat tabel `app_runtime_config` (pengaturan URL server LAN/Internet & migrasi otomatis APK Android) + izin `server.config` & menu Super Admin `app.server_config` (`/server-config`). |
+| 018 | `018_reoccurrence_temp_action_4m_cars` | `run-phase3-quality.ts` | Temp. Action dan CARS. |
+| 019 | `019_inspection_replacement` | `run-inspection-replacement.ts` | Tambahkan kolom JSONB inspection_lines.replacement sebelum menjalankan API baru. Rollback down menghapus data Bagian C. |
+| 020 | `020_replacement_approval_admin_qc` | `run-replacement-approval-admin-qc.ts` | Tambah indeks parsial `inspection_lines_replacement_req_idx` untuk notifikasi & antrean Form C serta berikan izin `inspection.approve` ke role sistem **Admin QC** (selain Supervisor & Super Admin). |
 
 ### Perintah Eksekusi di PowerShell Server Production
 
@@ -224,7 +227,7 @@ $env:MIGRATION_DATABASE_URL = "postgresql://<DB_OWNER_PROD>:<PASSWORD_OWNER>@127
 # - 003: "unknown": []
 # - 004: "ready": true
 
-# Langkah B: Apply berurutan 003 s.d. 018 (masing-masing dry-run lalu apply)
+# Langkah B: Apply berurutan 003 s.d. 019 (masing-masing dry-run lalu apply)
 $migrations = @(
   "scripts/migrations/run.ts",
   "scripts/migrations/run-administration.ts",
@@ -241,7 +244,9 @@ $migrations = @(
   "scripts/migrations/run-live-presence-api-studio.ts",
   "scripts/migrations/run-operator-migrasi-inspection.ts",
   "scripts/migrations/run-app-server-config.ts",
-  "scripts/migrations/run-phase3-quality.ts"
+  "scripts/migrations/run-phase3-quality.ts",
+  "scripts/migrations/run-inspection-replacement.ts",
+  "scripts/migrations/run-replacement-approval-admin-qc.ts"
 )
 
 foreach ($mig in $migrations) {
@@ -312,7 +317,7 @@ Jalankan seluruh query berikut di **`system_qgate`** Production dan cocokkan has
 
 ```sql
 -- 5.1 Cek daftar migrasi tercatat
--- EKSPEKTASI: TEPAT 16 baris (003_access_foundation s.d. 018_reoccurrence_temp_action_4m_cars)
+-- Cek 003 sampai 017, 019_inspection_replacement, dan 020_replacement_approval_admin_qc. Bootstrap 018 diverifikasi terpisah melalui tabel Phase 3.
 SELECT id, applied_at
 FROM qgate_schema_migrations
 ORDER BY id;

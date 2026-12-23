@@ -1453,9 +1453,7 @@ export const VideoManagement: React.FC<VideoManagementProps> = ({ forcedPlant })
               <input
                 type="file"
                 ref={folderInputRef}
-                /* @ts-expect-error webkitdirectory is a non-standard attribute */
                 webkitdirectory=""
-                directory=""
                 multiple
                 onChange={(e) => {
                   handleFileSelection(e.target.files);

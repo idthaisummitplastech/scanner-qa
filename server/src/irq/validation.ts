@@ -52,6 +52,56 @@ export interface ValidatedDefect {
     staged_photos: StagedPhotoMeta[];
 }
 
+export interface LineReplacement {
+    decision: 'yes' | 'no' | 'irreparable';
+    requested: boolean;
+    qty: number;
+    types: string[];
+    approval_status?: 'pending' | 'approved' | 'rejected';
+    approved_by?: number | null;
+    approved_by_name?: string | null;
+    approved_at?: string | null;
+    approval_note?: string | null;
+}
+
+export function parseReplacement(
+    input: unknown,
+    canReplace: boolean,
+    totalNg: number | null,
+    repaired?: number | null,
+): LineReplacement | undefined {
+    void repaired;
+    if (!canReplace || !totalNg || totalNg <= 0 || !input || typeof input !== 'object') return;
+    const { decision, types = [], qty } = input as Record<string, unknown>;
+    if (
+        (decision !== 'yes' && decision !== 'no' && decision !== 'irreparable') ||
+        !Array.isArray(types) ||
+        types.length > MAX_DEFECTS_PER_LINE ||
+        types.some((value) => typeof value !== 'string' || value.length > 100)
+    ) {
+        return;
+    }
+
+    const requested = decision !== 'no';
+    let parsedQty = 0;
+    if (requested) {
+        if (qty === undefined || qty === null || qty === '') {
+            parsedQty = totalNg;
+        } else {
+            const parsed = parseStrictPositiveInt(qty);
+            if (parsed === null || parsed > MAX_QTY) return;
+            parsedQty = parsed;
+        }
+    }
+
+    return {
+        decision,
+        requested,
+        qty: parsedQty,
+        types: [...new Set(types.map((value) => value.trim()).filter(Boolean))],
+    };
+}
+
 export interface ValidatedLine {
     line_order: number;
     method_id: number;
@@ -69,6 +119,7 @@ export interface ValidatedLine {
     total_ok: number;
     total_ng: number;
     total_instant_repair: number;
+    replacement?: LineReplacement;
     remarks: string;
     defects: ValidatedDefect[];
     keep_photo_ids: number[];
@@ -257,6 +308,7 @@ export function canonicalInspectionHash(validated: ValidatedInspectionPayload): 
             total_ok: line.total_ok,
             total_ng: line.total_ng,
             total_instant_repair: line.total_instant_repair,
+            ...(line.replacement && { replacement: line.replacement }),
             remarks: line.remarks,
             defects: [...line.defects]
                 .sort((a, b) => a.ng_type_id - b.ng_type_id || (a.subpart_id || 0) - (b.subpart_id || 0))
@@ -301,6 +353,7 @@ export async function validateAndResolveInspectionPayload(
     db: Pick<PoolClient, 'query'>,
     options: {
         enforceAreaScope?: boolean;
+        allowReplacementByReviewer?: boolean;
         uploadedPhotoCountsByLine?: Map<number, number>;
         uploadedPhotoCountsByDefect?: Map<string, number>;
         skipSmePhotoCheck?: boolean;
@@ -629,6 +682,22 @@ export async function validateAndResolveInspectionPayload(
 
     const validatedLines: ValidatedLine[] = [];
 
+    let canReplace = false;
+    if (rawLines.some((row) => row?.replacement != null)) {
+        if (options.allowReplacementByReviewer || (await isSystemSuperAdmin(actor.role_id, db))) {
+            canReplace = true;
+        } else if (actor.plant === 'CUSTOMER' && areaRow && (await hasPlacementSchema(db))) {
+            const custAreaId = (
+                await db.query('SELECT customer_working_area_id FROM users WHERE id = $1', [actor.id])
+            ).rows[0]?.customer_working_area_id as number | null | undefined;
+            if (custAreaId) {
+                canReplace = custAreaId === areaRow.id;
+            } else {
+                canReplace = areaRow.site_plant === 'CUSTOMER' || areaRow.area_type === 'external';
+            }
+        }
+    }
+
     for (let i = 0; i < rawLines.length; i++) {
         const rawLine = rawLines[i];
         if (!rawLine || typeof rawLine !== 'object' || Array.isArray(rawLine)) {
@@ -776,6 +845,16 @@ export async function validateAndResolveInspectionPayload(
         }
 
         const remarks = cleanText(l.remarks, 500);
+        const replacement = parseReplacement(l.replacement, canReplace, totalNg, totalRepair);
+        if (l.replacement != null && !replacement) {
+            fieldErrors.push({
+                field: 'replacement',
+                lineIndex: i,
+                message: !canReplace
+                    ? 'Anda tidak berhak mengisi Bagian C di area ini.'
+                    : 'Periksa Bagian C. Permintaan pengganti membutuhkan Total NG > 0, Qty pengganti minimal 1 (boleh melebihi Total NG), dan jenis NG maksimal 100 karakter.',
+            });
+        }
         const rawDefects = isSme ? [] : l.defects === undefined ? [] : l.defects;
         if (!Array.isArray(rawDefects)) {
             fieldErrors.push({
@@ -978,6 +1057,7 @@ export async function validateAndResolveInspectionPayload(
                 total_ok: totalOk,
                 total_ng: totalNg,
                 total_instant_repair: totalRepair,
+                replacement,
                 remarks,
                 defects: validatedDefects,
                 keep_photo_ids: keepPhotoIds,

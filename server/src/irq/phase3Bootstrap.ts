@@ -141,6 +141,22 @@ async function runPhase3Bootstrap(database: Pick<Pool, 'query'> | PoolClient): P
                  WHERE lower(r.name) IN ('super admin', 'admin qc', 'supervisor')
                  ON CONFLICT DO NOTHING`
             );
+
+            // Migration 019/020 idempotent bootstrap: Form C replacement JSONB + Admin QC inspection.approve
+            await database.query(`ALTER TABLE inspection_lines ADD COLUMN IF NOT EXISTS replacement JSONB`);
+            await database.query(
+                `CREATE INDEX IF NOT EXISTS inspection_lines_replacement_req_idx
+                 ON inspection_lines(batch_id)
+                 WHERE (replacement->>'requested') = 'true'`
+            );
+            await database.query(
+                `INSERT INTO role_permissions (role_id, permission_id)
+                 SELECT r.id, p.id
+                 FROM roles r
+                 JOIN permissions p ON p.key = 'inspection.approve'
+                 WHERE lower(r.name) = 'admin qc' AND r.is_system = true
+                 ON CONFLICT DO NOTHING`
+            );
         }
 
         phase3Done = true;

@@ -828,47 +828,104 @@ export async function createTemporaryAction(
     }
     if (!areaName) fail(400, 'Area wajib diisi untuk Temporary Action.');
 
-    const partVariantId = parseStrictPositiveInt(body.part_variant_id);
-    let partNumber = cleanText(body.part_number, 120);
-    let partName = cleanText(body.part_name, 240);
-    let model = cleanText(body.model, 120);
-    if (partVariantId) {
-        const pvRes = await pool.query(
-            `SELECT p.part_number, p.part_name, p.model
-             FROM part_variants pv JOIN parts p ON p.id = pv.part_id
-             WHERE pv.id = $1`,
-            [partVariantId]
-        );
-        if (pvRes.rows[0]) {
-            if (!partNumber) partNumber = pvRes.rows[0].part_number || '';
-            if (!partName) partName = pvRes.rows[0].part_name || '';
-            if (!model) model = pvRes.rows[0].model || '';
-        }
-    }
-    if (!partNumber) fail(400, 'Part Number wajib diisi untuk Temporary Action.');
+    const rawItems = Array.isArray(body.items) ? body.items : null;
+    const isMulti = rawItems !== null;
+    const itemInputs: Array<Record<string, unknown>> = isMulti
+        ? rawItems.filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+        : [body];
 
-    const totalOk = Math.max(0, Math.floor(Number(body.total_ok) || 0));
-    const totalNg = Math.max(0, Math.floor(Number(body.total_ng) || 0));
-    const totalRepairOk = Math.max(0, Math.floor(Number(body.total_repair_ok) || 0));
-    const remark = cleanText(body.remark, 1000);
-
-    if (files.length > 3) {
-        fail(400, 'Maksimal 3 foto lampiran untuk setiap Temporary Action.');
+    if (itemInputs.length === 0) {
+        fail(400, 'Minimal 1 part wajib diisi untuk Temporary Action.');
     }
-    const validatedPhotos: Array<{ buf: Buffer; mime: string; ext: string; originalName: string }> = [];
+    if (itemInputs.length > 30) {
+        fail(400, 'Maksimal 30 part dalam satu kali simpan Temporary Action.');
+    }
+
+    // Group uploaded photos either by part_photos_<idx> (multi-part) or legacy photos (single-part)
+    const filesByItemIndex = new Map<number, Express.Multer.File[]>();
     for (const f of files) {
-        if (f.size > MAX_INSPECTION_PHOTO_BYTES) {
-            fail(400, `Ukuran foto "${f.originalname}" melebihi batas 1 MB.`);
+        const match = /^part_photos_(\d+)$/.exec(f.fieldname || '');
+        const idx = match ? Number(match[1]) : f.fieldname === 'photos' ? 0 : -1;
+        if (idx < 0 || idx >= itemInputs.length) {
+            fail(400, `Field lampiran foto "${f.fieldname}" tidak valid.`);
         }
-        const magic = detectImageMagic(f.buffer);
-        if (!magic) {
-            return fail(400, `File "${f.originalname}" bukan gambar JPG/PNG/WebP yang valid.`);
+        const list = filesByItemIndex.get(idx) || [];
+        list.push(f);
+        if (list.length > 3) {
+            fail(400, `Maksimal 3 foto lampiran untuk Part #${idx + 1}.`);
         }
-        validatedPhotos.push({
-            buf: f.buffer,
-            mime: magic.mime,
-            ext: magic.ext,
-            originalName: cleanText(f.originalname, 200) || `photo${magic.ext}`,
+        filesByItemIndex.set(idx, list);
+    }
+
+    interface PreparedTempItem {
+        partVariantId: number | null;
+        partNumber: string;
+        partName: string;
+        model: string;
+        totalOk: number;
+        totalNg: number;
+        totalRepairOk: number;
+        remark: string;
+        photos: Array<{ buf: Buffer; mime: string; ext: string; originalName: string }>;
+    }
+
+    const preparedItems: PreparedTempItem[] = [];
+    for (let i = 0; i < itemInputs.length; i++) {
+        const row = itemInputs[i];
+        const partVariantId = parseStrictPositiveInt(row.part_variant_id);
+        let partNumber = cleanText(row.part_number, 120);
+        let partName = cleanText(row.part_name, 240);
+        let model = cleanText(row.model, 120);
+        if (partVariantId) {
+            const pvRes = await pool.query(
+                `SELECT part_number, material_description AS part_name, model
+                 FROM part_variants
+                 WHERE id = $1`,
+                [partVariantId]
+            );
+            if (pvRes.rows[0]) {
+                if (!partNumber) partNumber = pvRes.rows[0].part_number || '';
+                if (!partName) partName = pvRes.rows[0].part_name || '';
+                if (!model) model = pvRes.rows[0].model || '';
+            }
+        }
+        if (!partNumber) {
+            fail(400, `Part #${i + 1}: Part Number wajib diisi untuk Temporary Action.`);
+        }
+
+        const totalOk = Math.max(0, Math.floor(Number(row.total_ok) || 0));
+        const totalNg = Math.max(0, Math.floor(Number(row.total_ng) || 0));
+        const totalRepairOk = Math.max(0, Math.floor(Number(row.total_repair_ok) || 0));
+        const remark = cleanText(row.remark, 1000);
+
+        const rowFiles = filesByItemIndex.get(i) || [];
+        const validatedPhotos: Array<{ buf: Buffer; mime: string; ext: string; originalName: string }> = [];
+        for (const f of rowFiles) {
+            if (f.size > MAX_INSPECTION_PHOTO_BYTES) {
+                fail(400, `Part #${i + 1}: Ukuran foto "${f.originalname}" melebihi batas 1 MB.`);
+            }
+            const magic = detectImageMagic(f.buffer);
+            if (!magic) {
+                return fail(400, `Part #${i + 1}: File "${f.originalname}" bukan gambar JPG/PNG/WebP yang valid.`);
+            }
+            validatedPhotos.push({
+                buf: f.buffer,
+                mime: magic.mime,
+                ext: magic.ext,
+                originalName: cleanText(f.originalname, 200) || `photo${magic.ext}`,
+            });
+        }
+
+        preparedItems.push({
+            partVariantId,
+            partNumber,
+            partName,
+            model,
+            totalOk,
+            totalNg,
+            totalRepairOk,
+            remark,
+            photos: validatedPhotos,
         });
     }
 
@@ -876,73 +933,77 @@ export async function createTemporaryAction(
     const savedDiskPaths: string[] = [];
     try {
         await client.query('BEGIN');
-        const ins = await client.query(
-            `INSERT INTO inspection_temporary_actions (
-                batch_id, plant, working_area_id, working_area_name_snapshot,
-                part_variant_id, part_number, part_name, model,
-                total_ok, total_ng, total_repair_ok, remark,
-                created_by, created_by_name
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-             RETURNING *`,
-            [
-                batchId,
-                batch.plant || 'KIIC',
-                workingAreaId,
-                areaName,
-                partVariantId,
-                partNumber,
-                partName,
-                model,
-                totalOk,
-                totalNg,
-                totalRepairOk,
-                remark,
-                actor.id,
-                actor.name || actor.username,
-            ]
-        );
-        const created = ins.rows[0];
-
+        const createdItems: Record<string, unknown>[] = [];
         const photoDir = path.join(UPLOAD_DIR, 'temp-action-photos', String(batch.plant || 'KIIC'));
         fs.mkdirSync(photoDir, { recursive: true });
 
-        for (let idx = 0; idx < validatedPhotos.length; idx++) {
-            const vp = validatedPhotos[idx];
-            const fname = `ta_${created.id}_${idx + 1}_${crypto.randomBytes(6).toString('hex')}${vp.ext}`;
-            const fullPath = path.join(photoDir, fname);
-            fs.writeFileSync(fullPath, vp.buf);
-            savedDiskPaths.push(fullPath);
+        for (const item of preparedItems) {
+            const ins = await client.query(
+                `INSERT INTO inspection_temporary_actions (
+                    batch_id, plant, working_area_id, working_area_name_snapshot,
+                    part_variant_id, part_number, part_name, model,
+                    total_ok, total_ng, total_repair_ok, remark,
+                    created_by, created_by_name
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+                 RETURNING *`,
+                [
+                    batchId,
+                    batch.plant || 'KIIC',
+                    workingAreaId,
+                    areaName,
+                    item.partVariantId,
+                    item.partNumber,
+                    item.partName,
+                    item.model,
+                    item.totalOk,
+                    item.totalNg,
+                    item.totalRepairOk,
+                    item.remark,
+                    actor.id,
+                    actor.name || actor.username,
+                ]
+            );
+            const created = ins.rows[0];
+            createdItems.push(created);
 
-            const relPath = path.relative(UPLOAD_DIR, fullPath).replace(/\\/g, '/');
-            await client.query(
-                `INSERT INTO inspection_temporary_action_photos (
-                    temp_action_id, photo_order, original_name, mime_type, file_size, storage_path
-                 ) VALUES ($1, $2, $3, $4, $5, $6)`,
-                [created.id, idx + 1, vp.originalName, vp.mime, vp.buf.length, relPath]
+            for (let idx = 0; idx < item.photos.length; idx++) {
+                const vp = item.photos[idx];
+                const fname = `ta_${created.id}_${idx + 1}_${crypto.randomBytes(6).toString('hex')}${vp.ext}`;
+                const fullPath = path.join(photoDir, fname);
+                fs.writeFileSync(fullPath, vp.buf);
+                savedDiskPaths.push(fullPath);
+
+                const relPath = path.relative(UPLOAD_DIR, fullPath).replace(/\\/g, '/');
+                await client.query(
+                    `INSERT INTO inspection_temporary_action_photos (
+                        temp_action_id, photo_order, original_name, mime_type, file_size, storage_path
+                     ) VALUES ($1, $2, $3, $4, $5, $6)`,
+                    [created.id, idx + 1, vp.originalName, vp.mime, vp.buf.length, relPath]
+                );
+            }
+
+            await audit(
+                client,
+                actor.id,
+                'temporary_action.create',
+                'inspection_temporary_actions',
+                created.id,
+                null,
+                {
+                    batch_id: batchId,
+                    receipt_code: batch.receipt_code,
+                    part_number: item.partNumber,
+                    total_ok: item.totalOk,
+                    total_ng: item.totalNg,
+                    total_repair_ok: item.totalRepairOk,
+                    photos: item.photos.length,
+                },
+                batch.plant || 'KIIC'
             );
         }
 
-        await audit(
-            client,
-            actor.id,
-            'temporary_action.create',
-            'inspection_temporary_actions',
-            created.id,
-            null,
-            {
-                batch_id: batchId,
-                receipt_code: batch.receipt_code,
-                part_number: partNumber,
-                total_ok: totalOk,
-                total_ng: totalNg,
-                total_repair_ok: totalRepairOk,
-                photos: validatedPhotos.length,
-            },
-            batch.plant || 'KIIC'
-        );
         await client.query('COMMIT');
-
-        return created;
+        return isMulti ? createdItems : createdItems[0];
     } catch (err) {
         await client.query('ROLLBACK');
         for (const p of savedDiskPaths) {

@@ -3,7 +3,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import jwt from 'jsonwebtoken';
-import FileType from 'file-type';
+import { fileTypeFromFile, type FileTypeResult } from 'file-type';
 import { pool, UPLOAD_DIR } from '../db';
 import { requireAdmin } from '../middleware/auth';
 import { generateSignedStreamUrl, verifyStreamToken } from '../utils/signedUrl';
@@ -119,7 +119,7 @@ router.get('/folders', requireAdmin, async (req: Request, res: Response) => {
 // 2. Get single folder with all its videos/images
 router.get('/folders/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const folderId = parseInt(req.params.id, 10);
+    const folderId = parseInt(String(req.params.id), 10);
     const folderResult = await pool.query(
       `SELECT id, barcode, plant, part_name, description, folder_path, created_at, updated_at 
        FROM barcode_folders 
@@ -230,7 +230,7 @@ router.post('/folders', requireAdmin, async (req: Request, res: Response) => {
 // 4. Update barcode folder details (or rename folder / change plant)
 router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const folderId = parseInt(req.params.id, 10);
+    const folderId = parseInt(String(req.params.id), 10);
     const { barcode, part_name, description, plant } = req.body;
 
     const existing = await pool.query(`SELECT id, barcode, plant, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
@@ -328,7 +328,7 @@ router.put('/folders/:id', requireAdmin, async (req: Request, res: Response) => 
 // 5. Delete barcode folder (and its physical videos) - ADMIN ONLY
 router.delete('/folders/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const folderId = parseInt(req.params.id, 10);
+    const folderId = parseInt(String(req.params.id), 10);
     const existing = await pool.query(`SELECT id, barcode, plant, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
     if (existing.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Folder not found.' });
@@ -374,7 +374,7 @@ router.delete('/folders/:id', requireAdmin, async (req: Request, res: Response) 
 // 6. Upload videos/images to a barcode folder
 router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const folderId = parseInt(req.params.id, 10);
+    const folderId = parseInt(String(req.params.id), 10);
     const folderResult = await pool.query(`SELECT id, barcode, folder_path FROM barcode_folders WHERE id = $1`, [folderId]);
     if (folderResult.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Target barcode folder not found.' });
@@ -404,9 +404,9 @@ router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Respo
         // Validate magic bytes with file-type for all saved files
         const validatedFiles: { file: Express.Multer.File; mime: string }[] = [];
         for (const file of files) {
-          let detected: FileType.FileTypeResult | undefined;
+          let detected: FileTypeResult | undefined;
           try {
-            detected = await FileType.fromFile(file.path);
+            detected = await fileTypeFromFile(file.path);
           } catch (ftErr) {
             console.error('Magic byte validation error:', ftErr);
           }
@@ -493,7 +493,7 @@ router.post('/folders/:id/upload', requireAdmin, async (req: Request, res: Respo
 // 7. Update display duration for a photo - ADMIN ONLY
 router.patch('/videos/:id/duration', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const videoId = parseInt(req.params.id, 10);
+    const videoId = parseInt(String(req.params.id), 10);
     const { display_duration_seconds } = req.body;
     const duration = parseInt(display_duration_seconds, 10);
     if (isNaN(duration) || duration < 1) {
@@ -519,7 +519,7 @@ router.patch('/videos/:id/duration', requireAdmin, async (req: Request, res: Res
 // 8. Delete individual video/photo - ADMIN ONLY
 router.delete('/videos/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const videoId = parseInt(req.params.id, 10);
+    const videoId = parseInt(String(req.params.id), 10);
     const videoResult = await pool.query(
       `SELECT v.id, v.filename, f.folder_path 
        FROM folder_videos v
@@ -554,7 +554,7 @@ router.delete('/videos/:id', requireAdmin, async (req: Request, res: Response) =
 // 9. Reorder media items in a folder - ADMIN ONLY
 router.put('/folders/:id/reorder', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const folderId = parseInt(req.params.id, 10);
+    const folderId = parseInt(String(req.params.id), 10);
     const { order } = req.body; // Array of media IDs in new order
 
     if (!Array.isArray(order) || order.length === 0) {
@@ -595,7 +595,7 @@ router.put('/folders/:id/reorder', requireAdmin, async (req: Request, res: Respo
 // 9. Renew stream token before expiry
 router.get('/stream/:id/renew', async (req: Request, res: Response) => {
   try {
-    const videoId = parseInt(req.params.id, 10);
+    const videoId = parseInt(String(req.params.id), 10);
     if (isNaN(videoId)) {
       return res.status(400).json({ success: false, message: 'Invalid video ID.' });
     }
@@ -648,7 +648,7 @@ router.get('/stream/:id/renew', async (req: Request, res: Response) => {
 // 10. Stream video with HTTP 206 Range requests (Instant preview without download)
 router.get('/stream/:id', async (req: Request, res: Response) => {
   try {
-    const videoId = parseInt(req.params.id, 10);
+    const videoId = parseInt(String(req.params.id), 10);
     if (isNaN(videoId)) {
       return res.status(400).json({ success: false, message: 'Invalid video ID.' });
     }

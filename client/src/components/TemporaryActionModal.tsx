@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   ImagePlus,
   Loader2,
+  Plus,
   QrCode,
   Search,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, buildClientHeaders, resolveApiUrl } from '../utils/api';
+import { generateUuid } from '../utils/browser';
 import {
   formatPhotoSizeKb,
   MAX_INSPECTION_PHOTOS_PER_LINE,
@@ -71,10 +73,51 @@ interface AreaOption {
 interface PartOption {
   id: number;
   part_number: string;
-  part_name: string;
-  model: string;
+  part_name?: string;
+  material_description?: string;
+  model?: string;
   barcode?: string;
   plant?: string;
+}
+
+interface TempActionPartDraft {
+  localKey: string;
+  partQuery: string;
+  partSuggestions: PartOption[];
+  searchingParts: boolean;
+  partVariantId: number | null;
+  partNumber: string;
+  partName: string;
+  model: string;
+  totalOk: string;
+  totalNg: string;
+  totalRepairOk: string;
+  remark: string;
+  photos: Array<{ file: File; previewUrl: string }>;
+}
+
+const MAX_TEMP_ACTION_PARTS = 30;
+
+function createBlankTempPart(): TempActionPartDraft {
+  return {
+    localKey: generateUuid(),
+    partQuery: '',
+    partSuggestions: [],
+    searchingParts: false,
+    partVariantId: null,
+    partNumber: '',
+    partName: '',
+    model: '',
+    totalOk: '0',
+    totalNg: '0',
+    totalRepairOk: '0',
+    remark: '',
+    photos: [],
+  };
+}
+
+function resolvePartDisplayName(p: PartOption): string {
+  return (p.part_name || p.material_description || '').trim();
 }
 
 interface TemporaryActionModalProps {
@@ -148,52 +191,49 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
   const [workingAreaId, setWorkingAreaId] = useState<string>('');
   const [areaName, setAreaName] = useState('');
 
-  const [partQuery, setPartQuery] = useState('');
-  const [partSuggestions, setPartSuggestions] = useState<PartOption[]>([]);
-  const [searchingParts, setSearchingParts] = useState(false);
-  const [partVariantId, setPartVariantId] = useState<number | null>(null);
-  const [partNumber, setPartNumber] = useState('');
-  const [partName, setPartName] = useState('');
-  const [model, setModel] = useState('');
+  const [parts, setParts] = useState<TempActionPartDraft[]>([createBlankTempPart()]);
+  const [activePartIndex, setActivePartIndex] = useState<number>(0);
 
-  const [totalOk, setTotalOk] = useState<string>('0');
-  const [totalNg, setTotalNg] = useState<string>('0');
-  const [totalRepairOk, setTotalRepairOk] = useState<string>('0');
-  const [remark, setRemark] = useState('');
-
-  const [photos, setPhotos] = useState<Array<{ file: File; previewUrl: string }>>([]);
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  const [scanTarget, setScanTarget] = useState<'area' | 'part' | null>(null);
+  const [scanTarget, setScanTarget] = useState<{ mode: 'area' } | { mode: 'part'; index: number } | null>(null);
   const [scanStatus, setScanStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchTimersRef = useRef<Record<string, number>>({});
+  const partsRef = useRef<TempActionPartDraft[]>(parts);
+  partsRef.current = parts;
+
+  const revokeAllDraftPhotos = useCallback((list: TempActionPartDraft[]) => {
+    for (const p of list) {
+      for (const ph of p.photos) {
+        URL.revokeObjectURL(ph.previewUrl);
+      }
+    }
+  }, []);
 
   const resetForm = useCallback(
     (b: TemporaryActionBatchContext | null) => {
       setWorkingAreaId(b?.working_area_id ? String(b.working_area_id) : '');
       setAreaName(b?.working_area_name || '');
       setAreaSearch('');
-      setPartQuery('');
-      setPartSuggestions([]);
-      setPartVariantId(null);
-      setPartNumber('');
-      setPartName('');
-      setModel('');
-      setTotalOk('0');
-      setTotalNg('0');
-      setTotalRepairOk('0');
-      setRemark('');
-      setPhotos((prev) => {
-        prev.forEach((p) => URL.revokeObjectURL(p.previewUrl));
-        return [];
+      setParts((prev) => {
+        revokeAllDraftPhotos(prev);
+        return [createBlankTempPart()];
       });
+      setActivePartIndex(0);
       setError('');
       setSuccessMsg('');
+    },
+    [revokeAllDraftPhotos]
+  );
+
+  const updatePart = useCallback(
+    (index: number, updater: (prev: TempActionPartDraft) => TempActionPartDraft) => {
+      setParts((prev) => prev.map((item, idx) => (idx === index ? updater(item) : item)));
     },
     []
   );
@@ -212,7 +252,6 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
     }
   }, []);
 
-  // Load existing actions & working areas when modal opens
   useEffect(() => {
     if (!batch) return;
     resetForm(batch);
@@ -236,41 +275,60 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
 
     return () => {
       alive = false;
+      Object.values(searchTimersRef.current).forEach((id) => window.clearTimeout(id));
+      searchTimersRef.current = {};
     };
   }, [batch, loadRecords, resetForm]);
 
-  // Debounced Part Master search
-  useEffect(() => {
-    if (!batch) return;
-    const q = partQuery.trim();
-    if (q.length < 2) {
-      setPartSuggestions([]);
-      return;
-    }
-    let alive = true;
-    const timer = window.setTimeout(async () => {
-      setSearchingParts(true);
-      try {
-        const qs = new URLSearchParams({ q, limit: '15' });
-        if (batch.plant) qs.set('plant', batch.plant);
-        const res = await apiRequest<{ items?: PartOption[] }>(
-          `/irq/parts/search?${qs.toString()}`
-        );
-        if (alive) setPartSuggestions(res.items || []);
-      } catch {
-        if (alive) setPartSuggestions([]);
-      } finally {
-        if (alive) setSearchingParts(false);
+  const handlePartQueryChange = useCallback(
+    (index: number, localKey: string, nextQuery: string) => {
+      updatePart(index, (prev) => ({
+        ...prev,
+        partQuery: nextQuery,
+        ...(nextQuery.trim().length < 2 ? { partSuggestions: [], searchingParts: false } : {}),
+      }));
+
+      if (searchTimersRef.current[localKey]) {
+        window.clearTimeout(searchTimersRef.current[localKey]);
+        delete searchTimersRef.current[localKey];
       }
-    }, 220);
 
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [partQuery, batch]);
+      const q = nextQuery.trim();
+      if (!batch || q.length < 2) return;
 
-  // Escape key close
+      searchTimersRef.current[localKey] = window.setTimeout(async () => {
+        setParts((prev) =>
+          prev.map((item) =>
+            item.localKey === localKey ? { ...item, searchingParts: true } : item
+          )
+        );
+        try {
+          const qs = new URLSearchParams({ q, limit: '15' });
+          if (batch.plant) qs.set('plant', batch.plant);
+          const res = await apiRequest<{ items?: PartOption[] }>(
+            `/irq/parts/search?${qs.toString()}`
+          );
+          setParts((prev) =>
+            prev.map((item) =>
+              item.localKey === localKey
+                ? { ...item, partSuggestions: res.items || [], searchingParts: false }
+                : item
+            )
+          );
+        } catch {
+          setParts((prev) =>
+            prev.map((item) =>
+              item.localKey === localKey
+                ? { ...item, partSuggestions: [], searchingParts: false }
+                : item
+            )
+          );
+        }
+      }, 220);
+    },
+    [batch, updatePart]
+  );
+
   useEffect(() => {
     if (!batch) return;
     const onKey = (e: KeyboardEvent) => {
@@ -295,12 +353,12 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
   }, [areas, areaSearch]);
 
   const applyScannedCode = useCallback(
-    async (rawCode: string, mode: 'area' | 'part') => {
+    async (rawCode: string, target: { mode: 'area' } | { mode: 'part'; index: number }) => {
       const code = rawCode.trim();
       if (!code || !batch) return;
       const lower = code.toLowerCase();
 
-      if (mode === 'area') {
+      if (target.mode === 'area') {
         const matched = areas.find(
           (a) =>
             (a.code || '').trim().toLowerCase() === lower ||
@@ -322,46 +380,58 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
         return;
       }
 
-      // mode === 'part'
+      const targetIndex = Math.min(Math.max(0, target.index), Math.max(0, partsRef.current.length - 1));
       try {
         const qs = new URLSearchParams({ q: code, limit: '5' });
         if (batch.plant) qs.set('plant', batch.plant);
         const res = await apiRequest<{ items?: PartOption[] }>(
           `/irq/parts/search?${qs.toString()}`
         );
-        const found = (res.items || []).find(
-          (p) =>
-            p.part_number.trim().toLowerCase() === lower ||
-            (p.barcode || '').trim().toLowerCase() === lower
-        ) || (res.items || [])[0];
+        const found =
+          (res.items || []).find(
+            (p) =>
+              p.part_number.trim().toLowerCase() === lower ||
+              (p.barcode || '').trim().toLowerCase() === lower
+          ) || (res.items || [])[0];
 
         if (found) {
-          setPartVariantId(found.id);
-          setPartNumber(found.part_number);
-          setPartName(found.part_name || '');
-          setModel(found.model || '');
-          setPartQuery('');
-          setPartSuggestions([]);
+          const displayName = resolvePartDisplayName(found);
+          updatePart(targetIndex, (prev) => ({
+            ...prev,
+            partVariantId: found.id,
+            partNumber: found.part_number,
+            partName: displayName,
+            model: found.model || '',
+            partQuery: '',
+            partSuggestions: [],
+          }));
           setScanStatus({
             type: 'ok',
-            text: `Part ditemukan: ${found.part_number} (${found.part_name})`,
+            text: `Part #${targetIndex + 1} ditemukan: ${found.part_number}${displayName ? ` (${displayName})` : ''}`,
           });
           hapticSuccess();
           window.setTimeout(() => setScanTarget(null), 500);
         } else {
-          setPartNumber(code);
-          setPartVariantId(null);
+          updatePart(targetIndex, (prev) => ({
+            ...prev,
+            partNumber: code,
+            partVariantId: null,
+          }));
           setScanStatus({
             type: 'err',
-            text: `Part "${code}" tidak ada di master — diisikan ke Part Number.`,
+            text: `Part "${code}" tidak ada di master, diisikan ke Part #${targetIndex + 1}.`,
           });
         }
       } catch {
-        setPartNumber(code);
-        setScanStatus({ type: 'ok', text: `Part Number diisi: ${code}` });
+        updatePart(targetIndex, (prev) => ({
+          ...prev,
+          partNumber: code,
+          partVariantId: null,
+        }));
+        setScanStatus({ type: 'ok', text: `Part #${targetIndex + 1} diisi: ${code}` });
       }
     },
-    [areas, batch]
+    [areas, batch, updatePart]
   );
 
   // Listen to Honeywell EDA52 hardware scanner while modal is open
@@ -370,19 +440,26 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
     const onHwScan = (ev: Event) => {
       const code = (ev as CustomEvent<{ code?: string }>).detail?.code;
       if (!code) return;
-      const mode = scanTarget || 'part';
-      void applyScannedCode(code, mode);
+      if (scanTarget) {
+        void applyScannedCode(code, scanTarget);
+        return;
+      }
+      const emptyIdx = partsRef.current.findIndex((p) => !p.partNumber.trim());
+      const idx = emptyIdx >= 0 ? emptyIdx : activePartIndex;
+      void applyScannedCode(code, { mode: 'part', index: idx });
     };
     window.addEventListener('qgate:hardware-scan', onHwScan);
     return () => window.removeEventListener('qgate:hardware-scan', onHwScan);
-  }, [batch, scanTarget, applyScannedCode]);
+  }, [batch, scanTarget, activePartIndex, applyScannedCode]);
 
-  const handlePhotoFiles = async (fileList: FileList | null) => {
+  const handlePhotoFiles = async (partIndex: number, fileList: FileList | null) => {
     if (!fileList || !fileList.length) return;
     setError('');
-    const remaining = MAX_INSPECTION_PHOTOS_PER_LINE - photos.length;
+    const current = partsRef.current[partIndex];
+    if (!current) return;
+    const remaining = MAX_INSPECTION_PHOTOS_PER_LINE - current.photos.length;
     if (remaining <= 0) {
-      setError(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto per Temporary Action.`);
+      setError(`Maksimal ${MAX_INSPECTION_PHOTOS_PER_LINE} foto untuk Part #${partIndex + 1}.`);
       return;
     }
 
@@ -397,18 +474,59 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
       }
     }
     if (added.length > 0) {
-      setPhotos((prev) => [...prev, ...added]);
+      updatePart(partIndex, (prev) => ({
+        ...prev,
+        photos: [...prev.photos, ...added],
+      }));
     }
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const removePhoto = (idx: number) => {
-    setPhotos((prev) => {
-      const target = prev[idx];
+  const removePhoto = (partIndex: number, photoIdx: number) => {
+    updatePart(partIndex, (prev) => {
+      const target = prev.photos[photoIdx];
       if (target) URL.revokeObjectURL(target.previewUrl);
-      return prev.filter((_, i) => i !== idx);
+      return {
+        ...prev,
+        photos: prev.photos.filter((_, i) => i !== photoIdx),
+      };
     });
   };
+
+  const addPartCard = () => {
+    if (parts.length >= MAX_TEMP_ACTION_PARTS) {
+      setError(`Maksimal ${MAX_TEMP_ACTION_PARTS} part dalam satu kali simpan.`);
+      return;
+    }
+    hapticTap();
+    setParts((prev) => [...prev, createBlankTempPart()]);
+    setActivePartIndex(parts.length);
+  };
+
+  const removePartCard = (index: number) => {
+    if (parts.length <= 1) return;
+    hapticTap();
+    setParts((prev) => {
+      const target = prev[index];
+      if (target) {
+        for (const ph of target.photos) URL.revokeObjectURL(ph.previewUrl);
+      }
+      return prev.filter((_, idx) => idx !== index);
+    });
+    setActivePartIndex((prev) => Math.max(0, Math.min(prev, parts.length - 2)));
+  };
+
+  const totalsSummary = useMemo(
+    () =>
+      parts.reduce(
+        (acc, p) => ({
+          ok: acc.ok + Math.max(0, parseInt(p.totalOk, 10) || 0),
+          ng: acc.ng + Math.max(0, parseInt(p.totalNg, 10) || 0),
+          repair: acc.repair + Math.max(0, parseInt(p.totalRepairOk, 10) || 0),
+        }),
+        { ok: 0, ng: 0, repair: 0 }
+      ),
+    [parts]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -417,30 +535,42 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
     setSuccessMsg('');
 
     const finalAreaName = areaName.trim();
-    const finalPartNum = partNumber.trim();
     if (!finalAreaName) {
       setError('Area wajib dipilih atau diisi.');
       return;
     }
-    if (!finalPartNum) {
-      setError('Part Number wajib dipilih atau di-scan.');
-      return;
+
+    for (let i = 0; i < parts.length; i++) {
+      if (!parts[i].partNumber.trim()) {
+        setError(`Part #${i + 1}: Part Number wajib dipilih atau di-scan.`);
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
+      const payloadObj = {
+        working_area_id: workingAreaId ? Number(workingAreaId) : null,
+        area_name: finalAreaName,
+        items: parts.map((p) => ({
+          part_variant_id: p.partVariantId,
+          part_number: p.partNumber.trim(),
+          part_name: p.partName.trim(),
+          model: p.model.trim(),
+          total_ok: Math.max(0, parseInt(p.totalOk, 10) || 0),
+          total_ng: Math.max(0, parseInt(p.totalNg, 10) || 0),
+          total_repair_ok: Math.max(0, parseInt(p.totalRepairOk, 10) || 0),
+          remark: p.remark.trim(),
+        })),
+      };
+
       const fd = new FormData();
-      if (workingAreaId) fd.append('working_area_id', workingAreaId);
-      fd.append('area_name', finalAreaName);
-      if (partVariantId) fd.append('part_variant_id', String(partVariantId));
-      fd.append('part_number', finalPartNum);
-      fd.append('part_name', partName.trim());
-      fd.append('model', model.trim());
-      fd.append('total_ok', String(Math.max(0, parseInt(totalOk, 10) || 0)));
-      fd.append('total_ng', String(Math.max(0, parseInt(totalNg, 10) || 0)));
-      fd.append('total_repair_ok', String(Math.max(0, parseInt(totalRepairOk, 10) || 0)));
-      fd.append('remark', remark.trim());
-      photos.forEach((p) => fd.append('photos', p.file, p.file.name));
+      fd.append('payload', JSON.stringify(payloadObj));
+      parts.forEach((p, idx) => {
+        p.photos.forEach((ph) => {
+          fd.append(`part_photos_${idx}`, ph.file, ph.file.name);
+        });
+      });
 
       const res = await fetch(resolveApiUrl(`/reoccurrence/temporary-actions/${batch.id}`), {
         method: 'POST',
@@ -452,21 +582,16 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
         throw new Error(json?.message || 'Gagal menyimpan Temporary Action.');
       }
 
+      const savedCount = Number(json?.count || parts.length);
       hapticSuccess();
-      setSuccessMsg('Temporary Action berhasil disimpan tanpa mengubah data asli Operator.');
-      setPartQuery('');
-      setPartVariantId(null);
-      setPartNumber('');
-      setPartName('');
-      setModel('');
-      setTotalOk('0');
-      setTotalNg('0');
-      setTotalRepairOk('0');
-      setRemark('');
-      setPhotos((prev) => {
-        prev.forEach((p) => URL.revokeObjectURL(p.previewUrl));
-        return [];
+      setSuccessMsg(
+        `${savedCount} part Temporary Action tersimpan. Area tetap dipilih agar Anda bisa langsung menambah part lain.`
+      );
+      setParts((prev) => {
+        revokeAllDraftPhotos(prev);
+        return [createBlankTempPart()];
       });
+      setActivePartIndex(0);
 
       const refreshed = await apiRequest<{ items: TempActionRecord[] }>(
         `/reoccurrence/temporary-actions/${batch.id}`
@@ -559,8 +684,8 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
                 <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
                 <span>
                   Input <strong>Temporary Action</strong> tersimpan terpisah dan{' '}
-                  <strong>tidak akan mengubah data asli Operator</strong>. Seluruh aksi otomatis
-                  tampil di Dashboard Inspeksi beserta nama PIC pengisinya.
+                  <strong>tidak akan mengubah data asli Operator</strong>. Anda bisa memasukkan{' '}
+                  <strong>banyak part sekaligus</strong> pada Area yang sama.
                 </span>
               </div>
 
@@ -581,27 +706,38 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
                 </div>
               )}
 
-              {/* New Temporary Action Form */}
+              {/* New Temporary Action Multi-Part Form */}
               <form
                 onSubmit={handleSubmit}
                 className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 p-4 space-y-4"
               >
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  Tambah Temporary Action Baru
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                    Tambah Temporary Action ({parts.length} Part)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={addPartCard}
+                    disabled={parts.length >= MAX_TEMP_ACTION_PARTS}
+                    className="inline-flex items-center gap-1 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 px-3 py-1.5 text-xs font-bold text-white transition cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Part
+                  </button>
+                </div>
 
-                {/* Area (Select Search + Scan Barcode) */}
-                <div className="space-y-1.5">
+                {/* Shared Area (Select Search + Scan Barcode) */}
+                <div className="space-y-1.5 pb-3 border-b border-slate-200 dark:border-slate-800">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                      Area *
+                      Area Kerja (berlaku untuk semua part di bawah) *
                     </label>
                     <button
                       type="button"
                       onClick={() => {
                         hapticTap();
                         setScanStatus(null);
-                        setScanTarget('area');
+                        setScanTarget({ mode: 'area' });
                       }}
                       className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
                     >
@@ -628,7 +764,7 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
                         const found = areas.find((a) => String(a.id) === val);
                         if (found) setAreaName(found.name);
                       }}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer"
                     >
                       <option value="">-- Pilih Area Kerja --</option>
                       {filteredAreas.map((a) => (
@@ -648,234 +784,311 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
                   />
                 </div>
 
-                {/* Part Search + Scan Barcode */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                      Cari / Scan Part (Otomatis isi Part Number, Part Name &amp; Model) *
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        hapticTap();
-                        setScanStatus(null);
-                        setScanTarget('part');
-                      }}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                {/* Multi-Part Cards */}
+                <div className="space-y-4">
+                  {parts.map((part, idx) => (
+                    <div
+                      key={part.localKey}
+                      onFocus={() => setActivePartIndex(idx)}
+                      className={`rounded-2xl border p-3.5 space-y-3 transition ${
+                        activePartIndex === idx
+                          ? 'border-teal-500/60 bg-slate-50/80 dark:bg-slate-950/60'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30'
+                      }`}
                     >
-                      <QrCode className="w-3.5 h-3.5" />
-                      Scan Barcode Part
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={partQuery}
-                      onChange={(e) => setPartQuery(e.target.value)}
-                      placeholder="Ketik Part Number, Part Name, atau Model untuk mencari di Master..."
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-8 pr-8 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                    />
-                    {searchingParts && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                    )}
-                    {partSuggestions.length > 0 && (
-                      <div className="absolute z-20 left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
-                        {partSuggestions.map((p) => (
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70 dark:border-slate-800">
+                        <span className="text-xs font-extrabold text-teal-700 dark:text-teal-300">
+                          Part #{idx + 1}
+                          {part.partNumber ? ` · ${part.partNumber}` : ''}
+                        </span>
+                        <div className="flex items-center gap-2">
                           <button
-                            key={p.id}
                             type="button"
                             onClick={() => {
-                              setPartVariantId(p.id);
-                              setPartNumber(p.part_number);
-                              setPartName(p.part_name || '');
-                              setModel(p.model || '');
-                              setPartQuery('');
-                              setPartSuggestions([]);
+                              hapticTap();
+                              setActivePartIndex(idx);
+                              setScanStatus(null);
+                              setScanTarget({ mode: 'part', index: idx });
                             }}
-                            className="w-full text-left px-3 py-2 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
                           >
-                            <div className="font-mono text-xs font-bold text-slate-900 dark:text-white">
-                              {p.part_number}
-                            </div>
-                            <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                              {p.part_name} {p.model ? `• Model: ${p.model}` : ''}
-                            </div>
+                            <QrCode className="w-3.5 h-3.5" />
+                            Scan Part
                           </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                        Part Number *
-                      </label>
-                      <input
-                        type="text"
-                        value={partNumber}
-                        onChange={(e) => setPartNumber(e.target.value)}
-                        placeholder="Part Number"
-                        required
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                        Part Name
-                      </label>
-                      <input
-                        type="text"
-                        value={partName}
-                        onChange={(e) => setPartName(e.target.value)}
-                        placeholder="Nama Part"
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                        Model
-                      </label>
-                      <input
-                        type="text"
-                        value={model}
-                        onChange={(e) => setModel(e.target.value)}
-                        placeholder="Model kendaraan"
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Numeric Totals */}
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mb-1">
-                      Total OK
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={totalOk}
-                      onChange={(e) => setTotalOk(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-rose-700 dark:text-rose-400 mb-1">
-                      Total NG
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={totalNg}
-                      onChange={(e) => setTotalNg(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-sky-700 dark:text-sky-400 mb-1">
-                      Total OK Repair
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={totalRepairOk}
-                      onChange={(e) => setTotalRepairOk(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                    />
-                  </div>
-                </div>
-
-                {/* Attachment Foto (Max 3, <= 1 MB each) */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                      Attachment Foto ({photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE} &middot; maks 1 MB/foto)
-                    </label>
-                    {photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/50 text-xs font-bold text-teal-700 dark:text-teal-300 border border-slate-300 dark:border-slate-700 cursor-pointer"
-                      >
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        Tambah / Ambil Foto
-                      </button>
-                    )}
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={(e) => void handlePhotoFiles(e.target.files)}
-                      className="hidden"
-                    />
-                  </div>
-                  {photos.length > 0 && (
-                    <div className="flex flex-wrap gap-2.5">
-                      {photos.map((ph, idx) => (
-                        <div
-                          key={ph.previewUrl}
-                          className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 group"
-                        >
-                          <img
-                            src={ph.previewUrl}
-                            alt={ph.file.name}
-                            className="w-full h-full object-cover"
-                          />
-                          <span className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-mono text-center py-0.5">
-                            {formatPhotoSizeKb(ph.file.size)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => removePhoto(idx)}
-                            aria-label="Hapus foto"
-                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                          {parts.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removePartCard(idx)}
+                              aria-label={`Hapus Part #${idx + 1}`}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Hapus
+                            </button>
+                          )}
                         </div>
-                      ))}
+                      </div>
+
+                      {/* Part Search */}
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={part.partQuery}
+                          onChange={(e) => handlePartQueryChange(idx, part.localKey, e.target.value)}
+                          placeholder="Cari Part Number, Part Name, atau Model di Master..."
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-8 pr-8 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                        {part.searchingParts && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                        )}
+                        {part.partSuggestions.length > 0 && (
+                          <div className="absolute z-20 left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
+                            {part.partSuggestions.map((p) => {
+                              const displayName = resolvePartDisplayName(p);
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() =>
+                                    updatePart(idx, (prev) => ({
+                                      ...prev,
+                                      partVariantId: p.id,
+                                      partNumber: p.part_number,
+                                      partName: displayName,
+                                      model: p.model || '',
+                                      partQuery: '',
+                                      partSuggestions: [],
+                                    }))
+                                  }
+                                  className="w-full text-left px-3 py-2 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition cursor-pointer"
+                                >
+                                  <div className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                                    {p.part_number}
+                                  </div>
+                                  <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                                    {displayName} {p.model ? `• Model: ${p.model}` : ''}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Part Number *
+                          </label>
+                          <input
+                            type="text"
+                            value={part.partNumber}
+                            onChange={(e) =>
+                              updatePart(idx, (prev) => ({
+                                ...prev,
+                                partNumber: e.target.value,
+                                partVariantId: null,
+                              }))
+                            }
+                            placeholder="Part Number"
+                            required
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Part Name
+                          </label>
+                          <input
+                            type="text"
+                            value={part.partName}
+                            onChange={(e) =>
+                              updatePart(idx, (prev) => ({ ...prev, partName: e.target.value }))
+                            }
+                            placeholder="Nama Part"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Model
+                          </label>
+                          <input
+                            type="text"
+                            value={part.model}
+                            onChange={(e) =>
+                              updatePart(idx, (prev) => ({ ...prev, model: e.target.value }))
+                            }
+                            placeholder="Model kendaraan"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Numeric Totals */}
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mb-1">
+                            Total OK
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={part.totalOk}
+                            onChange={(e) =>
+                              updatePart(idx, (prev) => ({ ...prev, totalOk: e.target.value }))
+                            }
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-rose-700 dark:text-rose-400 mb-1">
+                            Total NG
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={part.totalNg}
+                            onChange={(e) =>
+                              updatePart(idx, (prev) => ({ ...prev, totalNg: e.target.value }))
+                            }
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-sky-700 dark:text-sky-400 mb-1">
+                            Total OK Repair
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={part.totalRepairOk}
+                            onChange={(e) =>
+                              updatePart(idx, (prev) => ({ ...prev, totalRepairOk: e.target.value }))
+                            }
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Per-part Attachment Foto */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                            Foto Part #{idx + 1} ({part.photos.length}/{MAX_INSPECTION_PHOTOS_PER_LINE} &middot; maks 1 MB/foto)
+                          </span>
+                          {part.photos.length < MAX_INSPECTION_PHOTOS_PER_LINE && (
+                            <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/50 text-[11px] font-bold text-teal-700 dark:text-teal-300 border border-slate-300 dark:border-slate-700 cursor-pointer">
+                              <ImagePlus className="w-3.5 h-3.5" />
+                              <span>Tambah Foto</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                onChange={(e) => {
+                                  void handlePhotoFiles(idx, e.target.files);
+                                  e.target.value = '';
+                                }}
+                                className="sr-only"
+                              />
+                            </label>
+                          )}
+                        </div>
+                        {part.photos.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {part.photos.map((ph, pIdx) => (
+                              <div
+                                key={ph.previewUrl}
+                                className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700"
+                              >
+                                <img
+                                  src={ph.previewUrl}
+                                  alt={ph.file.name}
+                                  className="w-full h-full object-cover"
+                                />
+                                <span className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-mono text-center py-0.5">
+                                  {formatPhotoSizeKb(ph.file.size)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => removePhoto(idx, pIdx)}
+                                  aria-label="Hapus foto"
+                                  className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center shadow cursor-pointer"
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Remark */}
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                          Remark Part #{idx + 1}
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={part.remark}
+                          onChange={(e) =>
+                            updatePart(idx, (prev) => ({ ...prev, remark: e.target.value }))
+                          }
+                          placeholder="Catatan hasil sortir / tindakan sementara untuk part ini..."
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                      </div>
                     </div>
-                  )}
+                  ))}
                 </div>
 
-                {/* Remark */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    Remark
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={remark}
-                    onChange={(e) => setRemark(e.target.value)}
-                    placeholder="Catatan hasil sortir / tindakan sementara yang dilakukan..."
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
+                {/* Add another part button */}
+                <button
+                  type="button"
+                  onClick={addPartCard}
+                  disabled={parts.length >= MAX_TEMP_ACTION_PARTS}
+                  className="w-full py-2.5 rounded-xl border border-dashed border-teal-500/60 bg-teal-50/50 dark:bg-teal-950/20 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-xs font-bold text-teal-700 dark:text-teal-300 inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-4 h-4" />
+                  Tambah Part Lain di Area Ini ({parts.length}/{MAX_TEMP_ACTION_PARTS})
+                </button>
 
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    Tutup
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="neu-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
-                  >
-                    {submitting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <ClipboardCheck className="w-3.5 h-3.5" />
-                    )}
-                    <span>{submitting ? 'Menyimpan...' : 'Simpan Temporary Action'}</span>
-                  </button>
+                {/* Form Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                    <strong>{parts.length}</strong> part · OK{' '}
+                    <strong className="text-emerald-600 dark:text-emerald-400">{totalsSummary.ok}</strong> · NG{' '}
+                    <strong className="text-rose-600 dark:text-rose-400">{totalsSummary.ng}</strong> · Rep{' '}
+                    <strong className="text-sky-600 dark:text-sky-400">{totalsSummary.repair}</strong>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="neu-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      {submitting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ClipboardCheck className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {submitting
+                          ? 'Menyimpan...'
+                          : parts.length > 1
+                            ? `Simpan ${parts.length} Part Temporary Action`
+                            : 'Simpan Temporary Action'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </form>
 
@@ -984,9 +1197,13 @@ export const TemporaryActionModal: React.FC<TemporaryActionModalProps> = ({
           {/* Barcode Scanner Modal for Area / Part */}
           <QrBarcodeScannerModal
             isOpen={scanTarget !== null}
-            title={scanTarget === 'area' ? 'Scan Barcode Area Kerja' : 'Scan Barcode Part'}
+            title={
+              scanTarget?.mode === 'area'
+                ? 'Scan Barcode Area Kerja'
+                : `Scan Barcode Part #${(scanTarget?.mode === 'part' ? scanTarget.index : 0) + 1}`
+            }
             subtitle={
-              scanTarget === 'area'
+              scanTarget?.mode === 'area'
                 ? 'Arahkan kamera atau laser Honeywell ke barcode Area Kerja.'
                 : 'Arahkan kamera atau laser Honeywell ke barcode Part Number.'
             }
