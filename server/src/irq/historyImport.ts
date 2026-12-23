@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { pool as defaultPool } from '../db';
 import type { AccessUser } from '../access/repository';
 import { audit, fail as adminFail } from '../access/administration';
+import { setLocalStatementTimeout } from '../utils/dbResilience';
 
 function fail(status: number, message: string): never {
     adminFail(status, message);
@@ -1102,6 +1103,7 @@ export async function commitHistoryImport(
     const db = await pool.connect();
     try {
         await db.query('BEGIN');
+        await setLocalStatementTimeout(db, 120000);
 
         // Idempotent replay check on actor + commit_operation_id
         const opReplay = await db.query(

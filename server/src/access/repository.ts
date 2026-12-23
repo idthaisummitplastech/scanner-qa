@@ -1,8 +1,39 @@
 import { Pool } from 'pg';
 import { DATABASE_URL } from '../config';
 import { visibleMenus } from './menus';
+import {
+    getCachedAccessUser,
+    setCachedAccessUser,
+} from './cache';
+import {
+    attachPoolErrorHandler,
+    buildResilientPoolConfig,
+    resolvePoolMax,
+} from '../utils/dbResilience';
+
 // Kept separate from business repositories so auth reads have an explicit mock boundary.
-export const accessPool = new Pool({ connectionString: DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
+export const accessPool = new Pool(
+    buildResilientPoolConfig({
+        connectionString: DATABASE_URL,
+        max: resolvePoolMax('DB_ACCESS_POOL_MAX', 15, 5, 50),
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 10000,
+        lockTimeoutMs: 5000,
+        statementTimeoutMs: 15000,
+        idleInTransactionTimeoutMs: 15000,
+        applicationName: 'qgate-auth',
+    })
+);
+attachPoolErrorHandler(accessPool, 'access');
+
+function cloneAccessUser(u: AccessUser | null): AccessUser | null {
+    if (!u) return null;
+    return {
+        ...u,
+        permissions: [...u.permissions],
+        menus: u.menus.map((m) => ({ ...m })),
+    };
+}
 export interface AccessMenu {
     key: string;
     label: string;
@@ -29,6 +60,13 @@ export interface AccessUser {
     landing_route: string;
 }
 export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = accessPool): Promise<AccessUser | null> {
+    const useCache = database === accessPool && process.env.NODE_ENV !== 'test';
+    if (useCache) {
+        const cached = getCachedAccessUser<AccessUser>(id);
+        if (cached.hit) {
+            return cloneAccessUser(cached.value);
+        }
+    }
     const result = await database.query(`SELECT u.id,u.username,u.email,u.name,u.role,u.employee_id,u.plant,u.assigned_computer_code,
    u.must_change_password,u.mfa_enabled,u.role_id,r.name AS role_name,r.workstation_bound,r.requires_employee_id,
    COALESCE((SELECT json_agg(p.key ORDER BY p.key) FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=r.id),'[]') AS permissions,
@@ -38,8 +76,12 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
     FROM menu_registry m WHERE m.is_active AND m.is_available),'[]') AS menus
    FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1 AND u.is_active AND r.is_active`, [id]);
     const user = result.rows[0];
-    if (!user)
+    if (!user) {
+        if (useCache) {
+            setCachedAccessUser<AccessUser>(id, null, 2000);
+        }
         return null;
+    }
     const perms: string[] = Array.isArray(user.permissions) ? user.permissions : [];
     // Super Admin, Admin, and Supervisor manage/monitor both KIIC and GIIC;
     // Operators stay strictly scoped to their assigned plant (KIIC, GIIC, or CUSTOMER).
@@ -124,6 +166,9 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
     }
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));
     user.landing_route = user.must_change_password ? '/profile' : user.menus.find((menu: AccessMenu) => !parentKeys.has(menu.key))?.route || '/profile';
+    if (useCache) {
+        setCachedAccessUser<AccessUser>(id, cloneAccessUser(user));
+    }
     return user;
 }
 export interface RolePolicy {

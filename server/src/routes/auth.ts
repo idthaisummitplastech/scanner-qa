@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { pool } from '../db';
 import { requireAuth } from '../middleware/auth';
 import { getAccessUser } from '../access/repository';
+import { invalidateAccessUserCache } from '../access/cache';
 import { loginLimiter, mfaLimiter, recordFailedLoginAttempt, clearFailedLoginAttempt } from '../middleware/rateLimit';
 import { getClientIp } from '../utils/ip';
 import { JWT_SECRET } from '../config';
@@ -233,6 +234,7 @@ router.post('/mfa-enable', requireAuth, async (req: Request, res: Response) => {
       `UPDATE users SET mfa_enabled = true, mfa_secret = $1, updated_at = NOW() WHERE id = $2`,
       [secret, req.user!.id]
     );
+    invalidateAccessUserCache(req.user!.id);
 
     return res.json({ success: true, message: 'Google Authenticator MFA successfully enabled for your account.' });
   } catch (error) {
@@ -248,6 +250,7 @@ router.post('/mfa-disable', requireAuth, async (req: Request, res: Response) => 
       `UPDATE users SET mfa_enabled = false, mfa_secret = NULL, updated_at = NOW() WHERE id = $1`,
       [req.user!.id]
     );
+    invalidateAccessUserCache(req.user!.id);
     return res.json({ success: true, message: 'MFA disabled for this account.' });
   } catch (error) {
     console.error('MFA disable error:', error);
@@ -309,6 +312,7 @@ router.put('/change-password', requireAuth, async (req: Request, res: Response) 
       `UPDATE users SET password_hash = $1, must_change_password = false, updated_at = NOW() WHERE id = $2`,
       [newHash, req.user!.id]
     );
+    invalidateAccessUserCache(req.user!.id);
 
     return res.json({ success: true, must_change_password: false, message: 'Password has been successfully updated.' });
   } catch (error) {

@@ -76,15 +76,32 @@ export interface ReoccurrenceAlertItem {
     prev_occurred_date: string | null;
 }
 
+type ReoccurrenceAlertResult = {
+    enabled: boolean;
+    count: number;
+    working_date: string;
+    items: ReoccurrenceAlertItem[];
+};
+
+const REOCC_ALERTS_CACHE_TTL_MS = 10_000;
+const reoccAlertsCache = new Map<string, { value: ReoccurrenceAlertResult; expiresAt: number }>();
+const reoccAlertsInFlight = new Map<string, Promise<ReoccurrenceAlertResult>>();
+
+export function invalidateReoccurrenceAlertsCache(): void {
+    reoccAlertsCache.clear();
+}
+
 /**
  * Returns same-day Re-Occurrence alerts (>= 2x same plant + part + jenis NG + spesifik part NG + date)
  * for all non-Operator roles (Admin QC, Supervisor, Super Admin).
+ * Uses short-TTL caching + in-flight deduplication so concurrent notification polls
+ * share one DB query instead of hammering PostgreSQL.
  */
 export async function getReoccurrenceAlerts(
     actor: AccessUser,
     query: Record<string, unknown> = {},
     pool: Pool = defaultPool
-): Promise<{ enabled: boolean; count: number; working_date: string; items: ReoccurrenceAlertItem[] }> {
+): Promise<ReoccurrenceAlertResult> {
     if (!isNonOperatorActor(actor)) {
         return { enabled: false, count: 0, working_date: getCurrentWibDateIso(), items: [] };
     }
@@ -97,90 +114,122 @@ export async function getReoccurrenceAlerts(
         return { enabled: true, count: 0, working_date: targetDate, items: [] };
     }
 
-    const conditions: string[] = [
-        "b.status = 'active'",
-        'b.working_date = $1::date',
-    ];
-    const params: unknown[] = [targetDate];
-
-    if (!isSuper && !scope.unrestricted) {
-        params.push(scope.allowedAreaIds);
-        conditions.push(`b.working_area_id = ANY($${params.length}::int[])`);
-    }
-
     const plantFilter = normalizePlacementPlantFilter(query.plant);
-    if (plantFilter) {
-        params.push(plantFilter);
-        conditions.push(`b.plant = $${params.length}`);
+    const useCache = pool === defaultPool && process.env.NODE_ENV !== 'test';
+    const scopeKey = isSuper || scope.unrestricted ? 'all' : [...scope.allowedAreaIds].sort((a, b) => a - b).join(',');
+    const cacheKey = `${targetDate}|${plantFilter || 'ALL'}|${scopeKey}`;
+
+    if (useCache) {
+        const cached = reoccAlertsCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+            return cached.value;
+        }
+        const pending = reoccAlertsInFlight.get(cacheKey);
+        if (pending) {
+            return pending;
+        }
     }
 
-    const spExpr =
-        "COALESCE(NULLIF(btrim(d.subpart_name_snapshot), ''), NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')";
+    const loadAlerts = async (): Promise<ReoccurrenceAlertResult> => {
+        const conditions: string[] = [
+            "b.status = 'active'",
+            'b.working_date = $1::date',
+        ];
+        const params: unknown[] = [targetDate];
 
-    const res = await pool.query(
-        `WITH day_clusters AS (
+        if (!isSuper && !scope.unrestricted) {
+            params.push(scope.allowedAreaIds);
+            conditions.push(`b.working_area_id = ANY($${params.length}::int[])`);
+        }
+
+        if (plantFilter) {
+            params.push(plantFilter);
+            conditions.push(`b.plant = $${params.length}`);
+        }
+
+        const spExpr =
+            "COALESCE(NULLIF(btrim(d.subpart_name_snapshot), ''), NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')";
+
+        const res = await pool.query(
+            `WITH day_clusters AS (
+                SELECT
+                    b.plant,
+                    to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
+                    l.part_number,
+                    MAX(l.part_name) AS part_name,
+                    MAX(l.model) AS model,
+                    d.ng_type_id,
+                    MAX(d.ng_type_name_snapshot) AS ng_type_name,
+                    ${spExpr} AS spesifik_part_ng,
+                    COUNT(DISTINCT b.id)::int AS occurrence_count,
+                    COALESCE(SUM(d.ng_qty), 0)::int AS total_ng_qty,
+                    COALESCE(SUM(d.repair_ok_qty), 0)::int AS total_repair_ok,
+                    MAX(COALESCE(b.client_submitted_at, b.created_at)) AS last_occurred_at
+                FROM inspection_batches b
+                JOIN inspection_lines l ON l.batch_id = b.id
+                JOIN inspection_line_defects d ON d.line_id = l.id
+                WHERE ${conditions.join(' AND ')}
+                GROUP BY b.plant, b.working_date, l.part_number, d.ng_type_id, ${spExpr}
+                HAVING COUNT(DISTINCT b.id) >= 2
+            )
             SELECT
-                b.plant,
-                to_char(b.working_date, 'YYYY-MM-DD') AS working_date,
-                l.part_number,
-                MAX(l.part_name) AS part_name,
-                MAX(l.model) AS model,
-                d.ng_type_id,
-                MAX(d.ng_type_name_snapshot) AS ng_type_name,
-                ${spExpr} AS spesifik_part_ng,
-                COUNT(DISTINCT b.id)::int AS occurrence_count,
-                COALESCE(SUM(d.ng_qty), 0)::int AS total_ng_qty,
-                COALESCE(SUM(d.repair_ok_qty), 0)::int AS total_repair_ok,
-                MAX(COALESCE(b.client_submitted_at, b.created_at)) AS last_occurred_at
-            FROM inspection_batches b
-            JOIN inspection_lines l ON l.batch_id = b.id
-            JOIN inspection_line_defects d ON d.line_id = l.id
-            WHERE ${conditions.join(' AND ')}
-            GROUP BY b.plant, b.working_date, l.part_number, d.ng_type_id, ${spExpr}
-            HAVING COUNT(DISTINCT b.id) >= 2
-        )
-        SELECT
-            c.*,
-            (
-                SELECT to_char(MAX(b2.working_date), 'YYYY-MM-DD')
-                FROM inspection_batches b2
-                JOIN inspection_lines l2 ON l2.batch_id = b2.id
-                JOIN inspection_line_defects d2 ON d2.line_id = l2.id
-                WHERE b2.status = 'active'
-                  AND b2.plant = c.plant
-                  AND l2.part_number = c.part_number
-                  AND d2.ng_type_id = c.ng_type_id
-                  AND COALESCE(NULLIF(btrim(d2.subpart_name_snapshot), ''), NULLIF(btrim(d2.specified_ng_part), ''), 'Umum / Tanpa Spesifik') = c.spesifik_part_ng
-                  AND b2.working_date < c.working_date::date
-            ) AS prev_occurred_date
-        FROM day_clusters c
-        ORDER BY c.occurrence_count DESC, c.last_occurred_at DESC
-        LIMIT 25`,
-        params
-    );
+                c.*,
+                (
+                    SELECT to_char(MAX(b2.working_date), 'YYYY-MM-DD')
+                    FROM inspection_batches b2
+                    JOIN inspection_lines l2 ON l2.batch_id = b2.id
+                    JOIN inspection_line_defects d2 ON d2.line_id = l2.id
+                    WHERE b2.status = 'active'
+                      AND b2.plant = c.plant
+                      AND l2.part_number = c.part_number
+                      AND d2.ng_type_id = c.ng_type_id
+                      AND COALESCE(NULLIF(btrim(d2.subpart_name_snapshot), ''), NULLIF(btrim(d2.specified_ng_part), ''), 'Umum / Tanpa Spesifik') = c.spesifik_part_ng
+                      AND b2.working_date < c.working_date::date
+                ) AS prev_occurred_date
+            FROM day_clusters c
+            ORDER BY c.occurrence_count DESC, c.last_occurred_at DESC
+            LIMIT 25`,
+            params
+        );
 
-    const items: ReoccurrenceAlertItem[] = res.rows.map((r) => ({
-        plant: String(r.plant || 'KIIC'),
-        working_date: String(r.working_date || targetDate),
-        part_number: String(r.part_number || ''),
-        part_name: String(r.part_name || ''),
-        model: String(r.model || ''),
-        ng_type_id: Number(r.ng_type_id || 0),
-        ng_type_name: String(r.ng_type_name || ''),
-        spesifik_part_ng: String(r.spesifik_part_ng || 'Umum / Tanpa Spesifik'),
-        occurrence_count: Number(r.occurrence_count || 0),
-        total_ng_qty: Number(r.total_ng_qty || 0),
-        total_repair_ok: Number(r.total_repair_ok || 0),
-        last_occurred_at: r.last_occurred_at ? new Date(r.last_occurred_at).toISOString() : new Date().toISOString(),
-        prev_occurred_date: r.prev_occurred_date ? String(r.prev_occurred_date) : null,
-    }));
+        const items: ReoccurrenceAlertItem[] = res.rows.map((r) => ({
+            plant: String(r.plant || 'KIIC'),
+            working_date: String(r.working_date || targetDate),
+            part_number: String(r.part_number || ''),
+            part_name: String(r.part_name || ''),
+            model: String(r.model || ''),
+            ng_type_id: Number(r.ng_type_id || 0),
+            ng_type_name: String(r.ng_type_name || ''),
+            spesifik_part_ng: String(r.spesifik_part_ng || 'Umum / Tanpa Spesifik'),
+            occurrence_count: Number(r.occurrence_count || 0),
+            total_ng_qty: Number(r.total_ng_qty || 0),
+            total_repair_ok: Number(r.total_repair_ok || 0),
+            last_occurred_at: r.last_occurred_at ? new Date(r.last_occurred_at).toISOString() : new Date().toISOString(),
+            prev_occurred_date: r.prev_occurred_date ? String(r.prev_occurred_date) : null,
+        }));
 
-    return {
-        enabled: true,
-        count: items.length,
-        working_date: targetDate,
-        items,
+        const result: ReoccurrenceAlertResult = {
+            enabled: true,
+            count: items.length,
+            working_date: targetDate,
+            items,
+        };
+        if (useCache) {
+            if (reoccAlertsCache.size > 128) reoccAlertsCache.clear();
+            reoccAlertsCache.set(cacheKey, { value: result, expiresAt: Date.now() + REOCC_ALERTS_CACHE_TTL_MS });
+        }
+        return result;
     };
+
+    if (!useCache) {
+        return loadAlerts();
+    }
+
+    const promise = loadAlerts().finally(() => {
+        reoccAlertsInFlight.delete(cacheKey);
+    });
+    reoccAlertsInFlight.set(cacheKey, promise);
+    return promise;
 }
 
 /**
@@ -929,15 +978,62 @@ export async function createTemporaryAction(
         });
     }
 
-    const client = await pool.connect();
+    // Write validated photos asynchronously BEFORE opening the DB transaction
+    // so disk I/O never blocks the Node event loop or holds PostgreSQL locks.
     const savedDiskPaths: string[] = [];
+    const stagedPhotoMetaByItem: Array<Array<{
+        order: number;
+        originalName: string;
+        mime: string;
+        size: number;
+        relPath: string;
+    }>> = [];
+    try {
+        const photoDir = path.join(UPLOAD_DIR, 'temp-action-photos', String(batch.plant || 'KIIC'));
+        const hasAnyPhoto = preparedItems.some((it) => it.photos.length > 0);
+        if (hasAnyPhoto) {
+            await fs.promises.mkdir(photoDir, { recursive: true });
+        }
+        for (let itemIdx = 0; itemIdx < preparedItems.length; itemIdx++) {
+            const item = preparedItems[itemIdx];
+            const itemPhotos: Array<{
+                order: number;
+                originalName: string;
+                mime: string;
+                size: number;
+                relPath: string;
+            }> = [];
+            for (let idx = 0; idx < item.photos.length; idx++) {
+                const vp = item.photos[idx];
+                const fname = `ta_b${batchId}_${itemIdx + 1}_${idx + 1}_${crypto.randomBytes(6).toString('hex')}${vp.ext}`;
+                const fullPath = path.join(photoDir, fname);
+                await fs.promises.writeFile(fullPath, vp.buf);
+                savedDiskPaths.push(fullPath);
+                const relPath = path.relative(UPLOAD_DIR, fullPath).replace(/\\/g, '/');
+                itemPhotos.push({
+                    order: idx + 1,
+                    originalName: vp.originalName,
+                    mime: vp.mime,
+                    size: vp.buf.length,
+                    relPath,
+                });
+            }
+            stagedPhotoMetaByItem.push(itemPhotos);
+        }
+    } catch (ioErr) {
+        await Promise.all(
+            savedDiskPaths.map((p) => fs.promises.unlink(p).catch(() => undefined))
+        );
+        throw ioErr;
+    }
+
+    const client = await pool.connect();
     try {
         await client.query('BEGIN');
         const createdItems: Record<string, unknown>[] = [];
-        const photoDir = path.join(UPLOAD_DIR, 'temp-action-photos', String(batch.plant || 'KIIC'));
-        fs.mkdirSync(photoDir, { recursive: true });
 
-        for (const item of preparedItems) {
+        for (let itemIdx = 0; itemIdx < preparedItems.length; itemIdx++) {
+            const item = preparedItems[itemIdx];
             const ins = await client.query(
                 `INSERT INTO inspection_temporary_actions (
                     batch_id, plant, working_area_id, working_area_name_snapshot,
@@ -966,19 +1062,12 @@ export async function createTemporaryAction(
             const created = ins.rows[0];
             createdItems.push(created);
 
-            for (let idx = 0; idx < item.photos.length; idx++) {
-                const vp = item.photos[idx];
-                const fname = `ta_${created.id}_${idx + 1}_${crypto.randomBytes(6).toString('hex')}${vp.ext}`;
-                const fullPath = path.join(photoDir, fname);
-                fs.writeFileSync(fullPath, vp.buf);
-                savedDiskPaths.push(fullPath);
-
-                const relPath = path.relative(UPLOAD_DIR, fullPath).replace(/\\/g, '/');
+            for (const pm of stagedPhotoMetaByItem[itemIdx]) {
                 await client.query(
                     `INSERT INTO inspection_temporary_action_photos (
                         temp_action_id, photo_order, original_name, mime_type, file_size, storage_path
                      ) VALUES ($1, $2, $3, $4, $5, $6)`,
-                    [created.id, idx + 1, vp.originalName, vp.mime, vp.buf.length, relPath]
+                    [created.id, pm.order, pm.originalName, pm.mime, pm.size, pm.relPath]
                 );
             }
 
@@ -1005,14 +1094,10 @@ export async function createTemporaryAction(
         await client.query('COMMIT');
         return isMulti ? createdItems : createdItems[0];
     } catch (err) {
-        await client.query('ROLLBACK');
-        for (const p of savedDiskPaths) {
-            try {
-                if (fs.existsSync(p)) fs.unlinkSync(p);
-            } catch {
-                // ignore
-            }
-        }
+        await client.query('ROLLBACK').catch(() => undefined);
+        await Promise.all(
+            savedDiskPaths.map((p) => fs.promises.unlink(p).catch(() => undefined))
+        );
         throw err;
     } finally {
         client.release();

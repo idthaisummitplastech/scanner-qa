@@ -9,7 +9,8 @@ import type { AccessUser } from '../access/repository';
 import { audit, fail as adminFail } from '../access/administration';
 import { generateSignedPhotoUrl, verifyInspectionPhotoToken } from '../utils/signedUrl';
 import { hasSimplificationSchema, normalizePlacementPlantFilter, PlacementPlant } from './masters';
-import { getReoccurrenceAlerts, isNonOperatorActor } from './reoccurrence';
+import { getReoccurrenceAlerts, invalidateReoccurrenceAlertsCache, isNonOperatorActor } from './reoccurrence';
+import { runWithDeadlockRetry } from '../utils/dbResilience';
 
 function fail(status: number, message: string): never {
     adminFail(status, message);
@@ -38,7 +39,16 @@ import {
     validateUuid,
 } from './validation';
 
+let cachedReplacementSchema: { value: boolean; expiresAt: number } | null = null;
+let cachedDefectPhotoTroubleSchema: { value: boolean; expiresAt: number } | null = null;
+
 async function hasReplacementSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const canCache = process.env.NODE_ENV !== 'test';
+    if (canCache && cachedReplacementSchema) {
+        if (cachedReplacementSchema.value || cachedReplacementSchema.expiresAt > Date.now()) {
+            return cachedReplacementSchema.value;
+        }
+    }
     const res = await db.query(
         `SELECT EXISTS (
             SELECT 1 FROM information_schema.columns
@@ -47,7 +57,11 @@ async function hasReplacementSchema(db: Pick<PoolClient, 'query'>): Promise<bool
               AND column_name = 'replacement'
          ) AS ok`
     );
-    return Boolean(res.rows[0]?.ok);
+    const ok = Boolean(res.rows[0]?.ok);
+    if (canCache) {
+        cachedReplacementSchema = { value: ok, expiresAt: Date.now() + 30000 };
+    }
+    return ok;
 }
 
 function normalizeStoredReplacement(
@@ -160,6 +174,12 @@ function reconcileReplacementOnUpdate(
 }
 
 async function hasDefectPhotoTroubleSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const canCache = process.env.NODE_ENV !== 'test';
+    if (canCache && cachedDefectPhotoTroubleSchema) {
+        if (cachedDefectPhotoTroubleSchema.value || cachedDefectPhotoTroubleSchema.expiresAt > Date.now()) {
+            return cachedDefectPhotoTroubleSchema.value;
+        }
+    }
     const res = await db.query(
         `SELECT EXISTS (
             SELECT 1 FROM information_schema.columns
@@ -168,7 +188,11 @@ async function hasDefectPhotoTroubleSchema(db: Pick<PoolClient, 'query'>): Promi
               AND column_name = 'defect_id'
          ) AND to_regclass(quote_ident(current_schema()) || '.trouble_registrations') IS NOT NULL AS ok`
     );
-    return Boolean(res.rows[0]?.ok);
+    const ok = Boolean(res.rows[0]?.ok);
+    if (canCache) {
+        cachedDefectPhotoTroubleSchema = { value: ok, expiresAt: Date.now() + 30000 };
+    }
+    return ok;
 }
 
 const OPERATOR_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -1485,6 +1509,7 @@ export async function createInspectionBatch(
 
         const detail = await loadBatchDetailInternal(batchId, actor, db, isSuper);
         await db.query('COMMIT');
+        invalidateReoccurrenceAlertsCache();
         await unlinkFilesQuietly(filesToDeleteAfterCommit);
         return { idempotent_replay: false, batch: detail };
     } catch (error) {
@@ -2086,111 +2111,123 @@ export async function approveEditRequest(
     if (!reqId) fail(400, 'ID pengajuan perubahan tidak valid.');
     const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
     const reviewNote = cleanText(body.review_note, 500);
-    const writtenPaths: string[] = [];
-    const filesToDeleteAfterCommit: string[] = [];
-
-    const db = await pool.connect();
-    try {
-        await db.query('BEGIN');
-        const reqRes = await db.query(
-            'SELECT * FROM inspection_edit_requests WHERE id = $1 FOR UPDATE',
-            [reqId]
-        );
-        if (!reqRes.rowCount) {
-            fail(404, 'Pengajuan perubahan tidak ditemukan.');
-        }
-        const reqRow = reqRes.rows[0];
-        if (reqRow.status !== 'pending') {
-            fail(409, 'Pengajuan perubahan ini sudah diproses sebelumnya.');
-        }
-
-        const batchRes = await db.query(
-            'SELECT * FROM inspection_batches WHERE id = $1 FOR UPDATE',
-            [reqRow.batch_id]
-        );
-        if (!batchRes.rowCount) {
-            fail(404, 'Batch inspeksi tidak ditemukan.');
-        }
-        const batch = batchRes.rows[0];
-        if (batch.status !== 'active') {
-            fail(409, 'Data inspeksi sudah berstatus terhapus dan tidak dapat diperbarui.');
-        }
-
-        const isSuper = await isSystemSuperAdmin(actor.role_id, db);
-        if (!isSuper && reqRow.requested_by === actor.id) {
-            fail(403, 'Pemohon tidak diperbolehkan menyetujui pengajuan perubahan milik sendiri.');
-        }
-
-        if (!isSuper) {
-            const currentAreaOk = await actorCanAccessAreaId(actor, batch.working_area_id, db);
-            if (!currentAreaOk) {
-                fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
-            }
-        }
-
-        const validated = await validateAndResolveInspectionPayload(actor, reqRow.proposed_payload, db, {
-            enforceAreaScope: !isSuper,
-            allowReplacementByReviewer: true,
-        });
-
-        const beforeBatch = await fetchBatchSnapshotForAudit(batch.id, db);
-        await applyValidatedPayloadToBatch(batch.id, validated, db, {
-            actorId: reqRow.requested_by || actor.id,
-            replacementMode: 'approve_edit',
-            reviewer: actor,
-            reviewNote: reviewNote || null,
-            writtenPaths,
-            filesToDeleteAfterCommit,
-        });
-        const afterBatch = await fetchBatchSnapshotForAudit(batch.id, db);
-
-        await db.query(
-            `UPDATE inspection_edit_requests
-             SET status = 'approved',
-                 reviewed_by = $1,
-                 review_note = $2,
-                 reviewed_at = now(),
-                 updated_at = now()
-             WHERE id = $3`,
-            [actor.id, reviewNote || null, reqId]
-        );
-
-        await audit(
-            db,
-            actor.id,
-            'inspection.edit_request.approve',
-            'inspection_batch',
-            batch.id,
-            {
-                request_id: reqId,
-                requested_by: reqRow.requested_by,
-                reason: reqRow.reason,
-                batch: beforeBatch,
-            },
-            {
-                request_id: reqId,
-                reviewed_by: actor.id,
-                review_note: reviewNote || null,
-                batch: afterBatch,
-            },
-            validated.plant
-        );
-
-        const updatedDetail = await loadBatchDetailInternal(batch.id, actor, db, isSuper);
-        await db.query('COMMIT');
-        await unlinkFilesQuietly(filesToDeleteAfterCommit);
-        return { approved: true, request_id: reqId, batch: updatedDetail };
-    } catch (error) {
+    return runWithDeadlockRetry(async () => {
+        const writtenPaths: string[] = [];
+        const filesToDeleteAfterCommit: string[] = [];
+        const db = await pool.connect();
         try {
-            await db.query('ROLLBACK');
-        } catch {
-            // ignore rollback error
+            await db.query('BEGIN');
+            // Canonical parent-first lock order: resolve batch_id without lock, then lock inspection_batches BEFORE inspection_edit_requests
+            const reqLookup = await db.query(
+                'SELECT id, batch_id FROM inspection_edit_requests WHERE id = $1',
+                [reqId]
+            );
+            if (!reqLookup.rowCount) {
+                fail(404, 'Pengajuan perubahan tidak ditemukan.');
+            }
+            const targetBatchId = reqLookup.rows[0].batch_id as number;
+
+            const batchRes = await db.query(
+                'SELECT * FROM inspection_batches WHERE id = $1 FOR UPDATE',
+                [targetBatchId]
+            );
+            if (!batchRes.rowCount) {
+                fail(404, 'Batch inspeksi tidak ditemukan.');
+            }
+            const batch = batchRes.rows[0];
+
+            const reqRes = await db.query(
+                'SELECT * FROM inspection_edit_requests WHERE id = $1 FOR UPDATE',
+                [reqId]
+            );
+            if (!reqRes.rowCount) {
+                fail(404, 'Pengajuan perubahan tidak ditemukan.');
+            }
+            const reqRow = reqRes.rows[0];
+            if (reqRow.status !== 'pending') {
+                fail(409, 'Pengajuan perubahan ini sudah diproses sebelumnya.');
+            }
+            if (batch.status !== 'active') {
+                fail(409, 'Data inspeksi sudah berstatus terhapus dan tidak dapat diperbarui.');
+            }
+
+            const isSuper = await isSystemSuperAdmin(actor.role_id, db);
+            if (!isSuper && reqRow.requested_by === actor.id) {
+                fail(403, 'Pemohon tidak diperbolehkan menyetujui pengajuan perubahan milik sendiri.');
+            }
+
+            if (!isSuper) {
+                const currentAreaOk = await actorCanAccessAreaId(actor, batch.working_area_id, db);
+                if (!currentAreaOk) {
+                    fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
+                }
+            }
+
+            const validated = await validateAndResolveInspectionPayload(actor, reqRow.proposed_payload, db, {
+                enforceAreaScope: !isSuper,
+                allowReplacementByReviewer: true,
+            });
+
+            const beforeBatch = await fetchBatchSnapshotForAudit(batch.id, db);
+            await applyValidatedPayloadToBatch(batch.id, validated, db, {
+                actorId: reqRow.requested_by || actor.id,
+                replacementMode: 'approve_edit',
+                reviewer: actor,
+                reviewNote: reviewNote || null,
+                writtenPaths,
+                filesToDeleteAfterCommit,
+            });
+            const afterBatch = await fetchBatchSnapshotForAudit(batch.id, db);
+
+            await db.query(
+                `UPDATE inspection_edit_requests
+                 SET status = 'approved',
+                     reviewed_by = $1,
+                     review_note = $2,
+                     reviewed_at = now(),
+                     updated_at = now()
+                 WHERE id = $3`,
+                [actor.id, reviewNote || null, reqId]
+            );
+
+            await audit(
+                db,
+                actor.id,
+                'inspection.edit_request.approve',
+                'inspection_batch',
+                batch.id,
+                {
+                    request_id: reqId,
+                    requested_by: reqRow.requested_by,
+                    reason: reqRow.reason,
+                    batch: beforeBatch,
+                },
+                {
+                    request_id: reqId,
+                    reviewed_by: actor.id,
+                    review_note: reviewNote || null,
+                    batch: afterBatch,
+                },
+                validated.plant
+            );
+
+            const updatedDetail = await loadBatchDetailInternal(batch.id, actor, db, isSuper);
+            await db.query('COMMIT');
+            invalidateReoccurrenceAlertsCache();
+            await unlinkFilesQuietly(filesToDeleteAfterCommit);
+            return { approved: true, request_id: reqId, batch: updatedDetail };
+        } catch (error) {
+            try {
+                await db.query('ROLLBACK');
+            } catch {
+                // ignore rollback error
+            }
+            await unlinkFilesQuietly(writtenPaths);
+            throw error;
+        } finally {
+            db.release();
         }
-        await unlinkFilesQuietly(writtenPaths);
-        throw error;
-    } finally {
-        db.release();
-    }
+    }, { label: 'approveEditRequest' });
 }
 
 export async function rejectEditRequest(
@@ -2203,78 +2240,89 @@ export async function rejectEditRequest(
     if (!reqId) fail(400, 'ID pengajuan perubahan tidak valid.');
     const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
     const reviewNote = validateReason(body.review_note, 'review_note', 'Catatan penolakan', 5);
-    let stagedToClean: string[];
-
-    const db = await pool.connect();
-    try {
-        await db.query('BEGIN');
-        const reqRes = await db.query(
-            'SELECT * FROM inspection_edit_requests WHERE id = $1 FOR UPDATE',
-            [reqId]
-        );
-        if (!reqRes.rowCount) {
-            fail(404, 'Pengajuan perubahan tidak ditemukan.');
-        }
-        const reqRow = reqRes.rows[0];
-        if (reqRow.status !== 'pending') {
-            fail(409, 'Pengajuan perubahan ini sudah diproses sebelumnya.');
-        }
-
-        const batchRes = await db.query(
-            'SELECT * FROM inspection_batches WHERE id = $1 FOR UPDATE',
-            [reqRow.batch_id]
-        );
-        if (!batchRes.rowCount) {
-            fail(404, 'Batch inspeksi tidak ditemukan.');
-        }
-        const batch = batchRes.rows[0];
-        const isSuper = await isSystemSuperAdmin(actor.role_id, db);
-        if (!isSuper && reqRow.requested_by === actor.id) {
-            fail(403, 'Pemohon tidak diperbolehkan memproses pengajuan perubahan milik sendiri.');
-        }
-        if (!isSuper) {
-            const areaAllowed = await actorCanAccessAreaId(actor, batch.working_area_id, db);
-            if (!areaAllowed) {
-                fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
-            }
-        }
-
-        stagedToClean = collectStagedPhotoPaths(reqRow.proposed_payload);
-
-        await db.query(
-            `UPDATE inspection_edit_requests
-             SET status = 'rejected',
-                 reviewed_by = $1,
-                 review_note = $2,
-                 reviewed_at = now(),
-                 updated_at = now()
-             WHERE id = $3`,
-            [actor.id, reviewNote, reqId]
-        );
-
-        await audit(
-            db,
-            actor.id,
-            'inspection.edit_request.reject',
-            'inspection_edit_request',
-            reqId,
-            { batch_id: batch.id, status: 'pending', reason: reqRow.reason },
-            { batch_id: batch.id, status: 'rejected', review_note: reviewNote },
-            normalizePlacementPlantFilter(batch.plant) || null
-        );
-        await db.query('COMMIT');
-        await unlinkFilesQuietly(stagedToClean);
-        return { rejected: true, request_id: reqId, batch_id: batch.id, review_note: reviewNote };
-    } catch (error) {
+    return runWithDeadlockRetry(async () => {
+        let stagedToClean: string[];
+        const db = await pool.connect();
         try {
-            await db.query('ROLLBACK');
-        } catch {
-            // ignore rollback error
+            await db.query('BEGIN');
+            // Canonical parent-first lock order: inspection_batches BEFORE inspection_edit_requests
+            const reqLookup = await db.query(
+                'SELECT id, batch_id FROM inspection_edit_requests WHERE id = $1',
+                [reqId]
+            );
+            if (!reqLookup.rowCount) {
+                fail(404, 'Pengajuan perubahan tidak ditemukan.');
+            }
+            const targetBatchId = reqLookup.rows[0].batch_id as number;
+
+            const batchRes = await db.query(
+                'SELECT * FROM inspection_batches WHERE id = $1 FOR UPDATE',
+                [targetBatchId]
+            );
+            if (!batchRes.rowCount) {
+                fail(404, 'Batch inspeksi tidak ditemukan.');
+            }
+            const batch = batchRes.rows[0];
+
+            const reqRes = await db.query(
+                'SELECT * FROM inspection_edit_requests WHERE id = $1 FOR UPDATE',
+                [reqId]
+            );
+            if (!reqRes.rowCount) {
+                fail(404, 'Pengajuan perubahan tidak ditemukan.');
+            }
+            const reqRow = reqRes.rows[0];
+            if (reqRow.status !== 'pending') {
+                fail(409, 'Pengajuan perubahan ini sudah diproses sebelumnya.');
+            }
+            const isSuper = await isSystemSuperAdmin(actor.role_id, db);
+            if (!isSuper && reqRow.requested_by === actor.id) {
+                fail(403, 'Pemohon tidak diperbolehkan memproses pengajuan perubahan milik sendiri.');
+            }
+            if (!isSuper) {
+                const areaAllowed = await actorCanAccessAreaId(actor, batch.working_area_id, db);
+                if (!areaAllowed) {
+                    fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
+                }
+            }
+
+            stagedToClean = collectStagedPhotoPaths(reqRow.proposed_payload);
+
+            await db.query(
+                `UPDATE inspection_edit_requests
+                 SET status = 'rejected',
+                     reviewed_by = $1,
+                     review_note = $2,
+                     reviewed_at = now(),
+                     updated_at = now()
+                 WHERE id = $3`,
+                [actor.id, reviewNote, reqId]
+            );
+
+            await audit(
+                db,
+                actor.id,
+                'inspection.edit_request.reject',
+                'inspection_edit_request',
+                reqId,
+                { batch_id: batch.id, status: 'pending', reason: reqRow.reason },
+                { batch_id: batch.id, status: 'rejected', review_note: reviewNote },
+                normalizePlacementPlantFilter(batch.plant) || null
+            );
+            await db.query('COMMIT');
+            await unlinkFilesQuietly(stagedToClean);
+            return { rejected: true, request_id: reqId, batch_id: batch.id, review_note: reviewNote };
+        } catch (error) {
+            try {
+                await db.query('ROLLBACK');
+            } catch {
+                // ignore rollback error
+            }
+            throw error;
+        } finally {
+            db.release();
         }
-        throw error;
-    } finally {
-        db.release();
-    }
+    }, { label: 'rejectEditRequest' });
 }
 
 export async function updateInspectionDirect(
@@ -2367,6 +2415,7 @@ export async function updateInspectionDirect(
 
         const updatedDetail = await loadBatchDetailInternal(batchId, actor, db, isSuper);
         await db.query('COMMIT');
+        invalidateReoccurrenceAlertsCache();
         await unlinkFilesQuietly(filesToDeleteAfterCommit);
         return { updated: true, batch: updatedDetail };
     } catch (error) {
@@ -2455,6 +2504,7 @@ export async function softDeleteInspection(
             normalizePlacementPlantFilter(batch.plant) || null
         );
         await db.query('COMMIT');
+        invalidateReoccurrenceAlertsCache();
         await unlinkFilesQuietly(stagedToClean);
         return { deleted: true, batch_id: batchId, delete_reason: reason };
     } catch (error) {
@@ -2525,6 +2575,7 @@ export async function restoreInspection(
 
         const detail = await loadBatchDetailInternal(batchId, actor, db, isSuper);
         await db.query('COMMIT');
+        invalidateReoccurrenceAlertsCache();
         return { restored: true, batch: detail };
     } catch (error) {
         try {
@@ -2914,91 +2965,113 @@ export async function approveReplacementRequest(
         fail(400, 'Jumlah part pengganti (Qty) harus berupa bilangan bulat minimal 1.');
     }
 
-    const db = await pool.connect();
-    try {
-        await db.query('BEGIN');
-        const lineRes = await db.query(
-            `SELECT l.id, l.batch_id, l.part_number, l.total_ng, l.total_instant_repair, l.replacement,
-                    b.status AS batch_status, b.plant, b.working_area_id, b.inspector_user_id, b.receipt_code
-             FROM inspection_lines l
-             JOIN inspection_batches b ON b.id = l.batch_id
-             WHERE l.id = $1
-             FOR UPDATE OF l, b`,
-            [lineId]
-        );
-        if (!lineRes.rowCount) {
-            fail(404, 'Data permintaan pengganti tidak ditemukan.');
-        }
-        const row = lineRes.rows[0];
-        if (row.batch_status !== 'active') {
-            fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diproses.');
-        }
-        const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
-        if (!currentRep || !currentRep.requested) {
-            fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
-        }
-        if (currentRep.approval_status && currentRep.approval_status !== 'pending') {
-            fail(409, 'Permintaan pengganti ini sudah diproses sebelumnya. Gunakan Edit Data jika perlu mengubah jumlah.');
-        }
-
-        const isSuper = await isSystemSuperAdmin(actor.role_id, db);
-        if (!isSuper && row.inspector_user_id === actor.id) {
-            fail(403, 'Pemohon tidak diperbolehkan menyetujui permintaan pengganti milik sendiri.');
-        }
-        if (!isSuper) {
-            const areaOk = await actorCanAccessAreaId(actor, row.working_area_id, db);
-            if (!areaOk) {
-                fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
-            }
-        }
-
-        const approverName = cleanText(actor.name || actor.username, 150) || actor.username;
-        const nowIso = new Date().toISOString();
-        const updatedRep: LineReplacement = {
-            ...currentRep,
-            qty: overrideQty ?? currentRep.qty,
-            approval_status: 'approved',
-            approved_by: actor.id,
-            approved_by_name: approverName,
-            approved_at: nowIso,
-            approval_note: reviewNote || null,
-        };
-
-        await db.query(
-            'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
-            [JSON.stringify(updatedRep), lineId]
-        );
-
-        await audit(
-            db,
-            actor.id,
-            'inspection.replacement.approve',
-            'inspection_line',
-            lineId,
-            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: currentRep },
-            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: updatedRep },
-            normalizePlacementPlantFilter(row.plant) || null
-        );
-
-        await db.query('COMMIT');
-        return {
-            approved: true,
-            line_id: lineId,
-            batch_id: row.batch_id,
-            receipt_code: row.receipt_code,
-            approved_by_name: approverName,
-            replacement: updatedRep,
-        };
-    } catch (error) {
+    return runWithDeadlockRetry(async () => {
+        const db = await pool.connect();
         try {
-            await db.query('ROLLBACK');
-        } catch {
-            // ignore rollback error
+            await db.query('BEGIN');
+            // Canonical parent-first lock order: resolve batch_id, lock inspection_batches BEFORE inspection_lines
+            const lineLookup = await db.query(
+                'SELECT id, batch_id FROM inspection_lines WHERE id = $1',
+                [lineId]
+            );
+            if (!lineLookup.rowCount) {
+                fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            }
+            const targetBatchId = lineLookup.rows[0].batch_id as number;
+
+            const batchRes = await db.query(
+                `SELECT id, status AS batch_status, plant, working_area_id, inspector_user_id, receipt_code
+                 FROM inspection_batches
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [targetBatchId]
+            );
+            if (!batchRes.rowCount) {
+                fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            }
+            const batchRow = batchRes.rows[0];
+
+            const lineRes = await db.query(
+                `SELECT id, batch_id, part_number, total_ng, total_instant_repair, replacement
+                 FROM inspection_lines
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [lineId]
+            );
+            if (!lineRes.rowCount) {
+                fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            }
+            const row = { ...batchRow, ...lineRes.rows[0] };
+            if (row.batch_status !== 'active') {
+                fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diproses.');
+            }
+            const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+            if (!currentRep || !currentRep.requested) {
+                fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
+            }
+            if (currentRep.approval_status && currentRep.approval_status !== 'pending') {
+                fail(409, 'Permintaan pengganti ini sudah diproses sebelumnya. Gunakan Edit Data jika perlu mengubah jumlah.');
+            }
+
+            const isSuper = await isSystemSuperAdmin(actor.role_id, db);
+            if (!isSuper && row.inspector_user_id === actor.id) {
+                fail(403, 'Pemohon tidak diperbolehkan menyetujui permintaan pengganti milik sendiri.');
+            }
+            if (!isSuper) {
+                const areaOk = await actorCanAccessAreaId(actor, row.working_area_id, db);
+                if (!areaOk) {
+                    fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
+                }
+            }
+
+            const approverName = cleanText(actor.name || actor.username, 150) || actor.username;
+            const nowIso = new Date().toISOString();
+            const updatedRep: LineReplacement = {
+                ...currentRep,
+                qty: overrideQty ?? currentRep.qty,
+                approval_status: 'approved',
+                approved_by: actor.id,
+                approved_by_name: approverName,
+                approved_at: nowIso,
+                approval_note: reviewNote || null,
+            };
+
+            await db.query(
+                'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
+                [JSON.stringify(updatedRep), lineId]
+            );
+
+            await audit(
+                db,
+                actor.id,
+                'inspection.replacement.approve',
+                'inspection_line',
+                lineId,
+                { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: currentRep },
+                { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: updatedRep },
+                normalizePlacementPlantFilter(row.plant) || null
+            );
+
+            await db.query('COMMIT');
+            return {
+                approved: true,
+                line_id: lineId,
+                batch_id: row.batch_id,
+                receipt_code: row.receipt_code,
+                approved_by_name: approverName,
+                replacement: updatedRep,
+            };
+        } catch (error) {
+            try {
+                await db.query('ROLLBACK');
+            } catch {
+                // ignore rollback error
+            }
+            throw error;
+        } finally {
+            db.release();
         }
-        throw error;
-    } finally {
-        db.release();
-    }
+    }, { label: 'approveReplacementRequest' });
 }
 
 export async function rejectReplacementRequest(
@@ -3012,90 +3085,112 @@ export async function rejectReplacementRequest(
     const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
     const reviewNote = validateReason(body.review_note, 'review_note', 'Alasan penolakan', 5);
 
-    const db = await pool.connect();
-    try {
-        await db.query('BEGIN');
-        const lineRes = await db.query(
-            `SELECT l.id, l.batch_id, l.part_number, l.total_ng, l.replacement,
-                    b.status AS batch_status, b.plant, b.working_area_id, b.inspector_user_id, b.receipt_code
-             FROM inspection_lines l
-             JOIN inspection_batches b ON b.id = l.batch_id
-             WHERE l.id = $1
-             FOR UPDATE OF l, b`,
-            [lineId]
-        );
-        if (!lineRes.rowCount) {
-            fail(404, 'Data permintaan pengganti tidak ditemukan.');
-        }
-        const row = lineRes.rows[0];
-        if (row.batch_status !== 'active') {
-            fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diproses.');
-        }
-        const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
-        if (!currentRep || !currentRep.requested) {
-            fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
-        }
-        if (currentRep.approval_status && currentRep.approval_status !== 'pending') {
-            fail(409, 'Permintaan pengganti ini sudah diproses sebelumnya.');
-        }
-
-        const isSuper = await isSystemSuperAdmin(actor.role_id, db);
-        if (!isSuper && row.inspector_user_id === actor.id) {
-            fail(403, 'Pemohon tidak diperbolehkan memproses permintaan pengganti milik sendiri.');
-        }
-        if (!isSuper) {
-            const areaOk = await actorCanAccessAreaId(actor, row.working_area_id, db);
-            if (!areaOk) {
-                fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
-            }
-        }
-
-        const approverName = cleanText(actor.name || actor.username, 150) || actor.username;
-        const nowIso = new Date().toISOString();
-        const updatedRep: LineReplacement = {
-            ...currentRep,
-            approval_status: 'rejected',
-            approved_by: actor.id,
-            approved_by_name: approverName,
-            approved_at: nowIso,
-            approval_note: reviewNote,
-        };
-
-        await db.query(
-            'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
-            [JSON.stringify(updatedRep), lineId]
-        );
-
-        await audit(
-            db,
-            actor.id,
-            'inspection.replacement.reject',
-            'inspection_line',
-            lineId,
-            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: currentRep },
-            { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: updatedRep },
-            normalizePlacementPlantFilter(row.plant) || null
-        );
-
-        await db.query('COMMIT');
-        return {
-            rejected: true,
-            line_id: lineId,
-            batch_id: row.batch_id,
-            receipt_code: row.receipt_code,
-            approved_by_name: approverName,
-            replacement: updatedRep,
-        };
-    } catch (error) {
+    return runWithDeadlockRetry(async () => {
+        const db = await pool.connect();
         try {
-            await db.query('ROLLBACK');
-        } catch {
-            // ignore rollback error
+            await db.query('BEGIN');
+            // Canonical parent-first lock order: resolve batch_id, lock inspection_batches BEFORE inspection_lines
+            const lineLookup = await db.query(
+                'SELECT id, batch_id FROM inspection_lines WHERE id = $1',
+                [lineId]
+            );
+            if (!lineLookup.rowCount) {
+                fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            }
+            const targetBatchId = lineLookup.rows[0].batch_id as number;
+
+            const batchRes = await db.query(
+                `SELECT id, status AS batch_status, plant, working_area_id, inspector_user_id, receipt_code
+                 FROM inspection_batches
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [targetBatchId]
+            );
+            if (!batchRes.rowCount) {
+                fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            }
+            const batchRow = batchRes.rows[0];
+
+            const lineRes = await db.query(
+                `SELECT id, batch_id, part_number, total_ng, replacement
+                 FROM inspection_lines
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [lineId]
+            );
+            if (!lineRes.rowCount) {
+                fail(404, 'Data permintaan pengganti tidak ditemukan.');
+            }
+            const row = { ...batchRow, ...lineRes.rows[0] };
+            if (row.batch_status !== 'active') {
+                fail(409, 'Data inspeksi berstatus terhapus dan tidak dapat diproses.');
+            }
+            const currentRep = normalizeStoredReplacement(row.replacement, Number(row.total_ng) || 0);
+            if (!currentRep || !currentRep.requested) {
+                fail(404, 'Baris inspeksi ini tidak memiliki permintaan part pengganti.');
+            }
+            if (currentRep.approval_status && currentRep.approval_status !== 'pending') {
+                fail(409, 'Permintaan pengganti ini sudah diproses sebelumnya.');
+            }
+
+            const isSuper = await isSystemSuperAdmin(actor.role_id, db);
+            if (!isSuper && row.inspector_user_id === actor.id) {
+                fail(403, 'Pemohon tidak diperbolehkan memproses permintaan pengganti milik sendiri.');
+            }
+            if (!isSuper) {
+                const areaOk = await actorCanAccessAreaId(actor, row.working_area_id, db);
+                if (!areaOk) {
+                    fail(403, 'Anda tidak memiliki izin akses untuk area kerja pada data ini.');
+                }
+            }
+
+            const approverName = cleanText(actor.name || actor.username, 150) || actor.username;
+            const nowIso = new Date().toISOString();
+            const updatedRep: LineReplacement = {
+                ...currentRep,
+                approval_status: 'rejected',
+                approved_by: actor.id,
+                approved_by_name: approverName,
+                approved_at: nowIso,
+                approval_note: reviewNote,
+            };
+
+            await db.query(
+                'UPDATE inspection_lines SET replacement = $1::jsonb, updated_at = now() WHERE id = $2',
+                [JSON.stringify(updatedRep), lineId]
+            );
+
+            await audit(
+                db,
+                actor.id,
+                'inspection.replacement.reject',
+                'inspection_line',
+                lineId,
+                { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: currentRep },
+                { batch_id: row.batch_id, receipt_code: row.receipt_code, part_number: row.part_number, replacement: updatedRep },
+                normalizePlacementPlantFilter(row.plant) || null
+            );
+
+            await db.query('COMMIT');
+            return {
+                rejected: true,
+                line_id: lineId,
+                batch_id: row.batch_id,
+                receipt_code: row.receipt_code,
+                approved_by_name: approverName,
+                replacement: updatedRep,
+            };
+        } catch (error) {
+            try {
+                await db.query('ROLLBACK');
+            } catch {
+                // ignore rollback error
+            }
+            throw error;
+        } finally {
+            db.release();
         }
-        throw error;
-    } finally {
-        db.release();
-    }
+    }, { label: 'rejectReplacementRequest' });
 }
 
 export async function getInspectionPhotoAccess(

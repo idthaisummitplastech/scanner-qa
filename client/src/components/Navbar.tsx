@@ -196,15 +196,32 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
         /* ignore transient poll error */
       }
     };
-    loadNotifRef.current = loadNotif;
-    void loadNotif();
-    const timer = window.setInterval(() => void loadNotif(), 15000);
-    const onFocus = () => void loadNotif();
+    let inFlight = false;
+    let lastFetchAt = 0;
+    const loadNotifGuarded = async (force = false) => {
+      if (!alive || inFlight) return;
+      if (!force && typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      if (!force && now - lastFetchAt < 2500) return;
+      inFlight = true;
+      lastFetchAt = now;
+      try {
+        await loadNotif();
+      } finally {
+        inFlight = false;
+      }
+    };
+    loadNotifRef.current = () => loadNotifGuarded(true);
+    void loadNotifGuarded(true);
+    // Jittered 18-24s polling prevents thundering-herd spikes when many tabs are open; paused in background tabs
+    const pollMs = 18000 + Math.floor(Math.random() * 6000);
+    const timer = window.setInterval(() => void loadNotifGuarded(false), pollMs);
+    const onFocus = () => void loadNotifGuarded(false);
     const onVisibility = () => {
       setPageVisible(!document.hidden);
-      if (!document.hidden) void loadNotif();
+      if (!document.hidden) void loadNotifGuarded(false);
     };
-    const onUpdated = () => void loadNotif();
+    const onUpdated = () => void loadNotifGuarded(true);
     window.addEventListener('focus', onFocus);
     window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, onUpdated);
     document.addEventListener('visibilitychange', onVisibility);

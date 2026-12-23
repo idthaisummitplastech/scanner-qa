@@ -41,11 +41,21 @@ function parseVersionFromFilename(filename: string): string {
   return match ? match[1] : '1.0.0';
 }
 
-function computeFileSha256(filePath: string): string {
+const apkSha256Cache = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+
+function computeFileSha256(filePath: string, stat?: fs.Stats): string {
+  const st = stat || fs.statSync(filePath);
+  const cached = apkSha256Cache.get(filePath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.sha256;
+  }
   const hash = crypto.createHash('sha256');
   const data = fs.readFileSync(filePath);
   hash.update(data);
-  return hash.digest('hex');
+  const digest = hash.digest('hex');
+  if (apkSha256Cache.size > 32) apkSha256Cache.clear();
+  apkSha256Cache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, sha256: digest });
+  return digest;
 }
 
 export function resolveSafeApkPath(releaseDir: string, requestedName?: string): {
@@ -171,7 +181,7 @@ export function findLatestApkRelease(releaseDir: string = getApkReleaseDir()): A
     versionName,
     versionCode,
     sizeBytes: selectedFile.stat.size,
-    sha256: computeFileSha256(selectedFile.fullPath),
+    sha256: computeFileSha256(selectedFile.fullPath, selectedFile.stat),
     releasedAt: selectedFile.stat.mtime.toISOString(),
     notes,
     downloadPath: '/api/app-release/apk',

@@ -4,6 +4,11 @@ import bcrypt from "bcryptjs";
 import path from "path";
 import fs from "fs";
 import { DATABASE_URL } from "./config";
+import {
+  attachPoolErrorHandler,
+  buildResilientPoolConfig,
+  resolvePoolMax,
+} from "./utils/dbResilience";
 
 interface ColumnSpec {
   name: string;
@@ -93,12 +98,16 @@ async function dropConstraintIfExists(
   }
 }
 
-export const pool = new Pool({
-  connectionString: DATABASE_URL,
-  max: 20,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5001,
-});
+export const pool = new Pool(
+  buildResilientPoolConfig({
+    connectionString: DATABASE_URL,
+    max: resolvePoolMax("DB_POOL_MAX", 25, 5, 80),
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+    applicationName: "qgate-api",
+  }),
+);
+attachPoolErrorHandler(pool, "main");
 
 export const UPLOAD_DIR = path.resolve(
   process.cwd(),

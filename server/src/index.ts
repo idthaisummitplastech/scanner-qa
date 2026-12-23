@@ -1,9 +1,12 @@
 import express, { Request, Response, NextFunction } from "express";
+import type { Server } from "http";
 import cors from "cors";
 import helmet from "helmet";
 import dotenv from "dotenv";
 import path from "path";
 import { initDb, pool, UPLOAD_DIR } from "./db";
+import { accessPool } from "./access/repository";
+import { getPoolMetrics, mapResiliencePgError } from "./utils/dbResilience";
 import { ensureTroubleBootstrap } from "./irq/troubleBootstrap";
 import { ensurePhase3Bootstrap } from "./irq/phase3Bootstrap";
 
@@ -96,13 +99,44 @@ app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 app.use(trackApiRequestLoad);
 
-// Health check
+// Health check (lightweight liveness — zero DB blocking so load bursts don't cause false restarts)
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({
     status: "online",
     app: "System-QGate Backend API",
     timestamp: new Date().toISOString(),
   });
+});
+
+// Readiness check (verifies PostgreSQL connectivity and reports safe pool pressure metrics)
+app.get("/api/health/ready", async (_req: Request, res: Response) => {
+  const startNs = process.hrtime.bigint();
+  try {
+    await pool.query("SELECT 1");
+    const dbLatencyMs = Number((Number(process.hrtime.bigint() - startNs) / 1_000_000).toFixed(2));
+    return res.json({
+      status: "ready",
+      dbOk: true,
+      dbLatencyMs,
+      pools: {
+        main: getPoolMetrics(pool),
+        access: getPoolMetrics(accessPool),
+      },
+      uptimeSeconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error("Readiness DB check failed:", error instanceof Error ? error.message : error);
+    return res.status(503).json({
+      status: "degraded",
+      dbOk: false,
+      pools: {
+        main: getPoolMetrics(pool),
+        access: getPoolMetrics(accessPool),
+      },
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
 
 // API Routes
@@ -174,15 +208,67 @@ app.get("/{*path}", (_req: Request, res: Response, next: NextFunction) => {
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   void _next;
   console.error("Unhandled server error:", err);
+  if (res.headersSent) {
+    return;
+  }
+  const pgMapped = mapResiliencePgError(err);
+  if (pgMapped) {
+    if (pgMapped.retryAfterSec) {
+      res.setHeader("Retry-After", String(pgMapped.retryAfterSec));
+    }
+    res.status(pgMapped.status).json({
+      success: false,
+      message: pgMapped.message,
+    });
+    return;
+  }
   const status = typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
     ? (err as { status: number }).status
     : 500;
-  const message = err instanceof Error ? err.message : "Terjadi kesalahan internal pada server.";
+  const message =
+    status >= 500 && process.env.NODE_ENV === "production"
+      ? "Terjadi kesalahan internal pada server. Silakan coba lagi."
+      : err instanceof Error
+        ? err.message
+        : "Terjadi kesalahan internal pada server.";
   res.status(status).json({
     success: false,
     message,
   });
 });
+
+let httpServer: Server | null = null;
+let isShuttingDown = false;
+
+async function gracefulShutdown(signal: string, exitCode = 0) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.warn(`[shutdown] Received ${signal}. Draining HTTP connections and closing DB pools...`);
+
+  const forceTimer = setTimeout(() => {
+    console.error("[shutdown] Force exiting after 10s drain timeout.");
+    process.exit(exitCode || 1);
+  }, 10000);
+  forceTimer.unref();
+
+  try {
+    if (httpServer) {
+      await new Promise<void>((resolve) => {
+        httpServer!.close(() => resolve());
+      });
+    }
+  } catch (err) {
+    console.error("[shutdown] Error closing HTTP server:", err);
+  }
+
+  await Promise.allSettled([
+    pool.end().catch(() => undefined),
+    accessPool.end().catch(() => undefined),
+  ]);
+
+  console.log("[shutdown] Clean shutdown complete.");
+  process.exit(exitCode);
+}
 
 // Start server and initialize PostgreSQL schema
 async function startServer() {
@@ -197,7 +283,7 @@ async function startServer() {
     await initDb();
     await ensureTroubleBootstrap(pool);
     await ensurePhase3Bootstrap(pool);
-    app.listen(PORT, () => {
+    httpServer = app.listen(PORT, () => {
       console.log(`=================================================`);
       console.log(`🚀 System-QGate Server running on http://localhost:${PORT}`);
       console.log(`📁 Upload directory: ${UPLOAD_DIR}`);
@@ -205,6 +291,21 @@ async function startServer() {
         console.log(`🔒 Trust proxy: ${trustProxyEnv} (client IP from X-Forwarded-For)`);
       }
       console.log(`=================================================`);
+    });
+
+    // Harden HTTP keep-alive and request timeouts (keepAliveTimeout > standard 60s IIS/Nginx proxy timeout)
+    httpServer.keepAliveTimeout = 65000;
+    httpServer.headersTimeout = 66000;
+    httpServer.requestTimeout = 120000;
+
+    process.on("SIGTERM", () => void gracefulShutdown("SIGTERM", 0));
+    process.on("SIGINT", () => void gracefulShutdown("SIGINT", 0));
+    process.on("unhandledRejection", (reason) => {
+      console.error("[process] Unhandled Promise Rejection (kept server alive):", reason);
+    });
+    process.on("uncaughtException", (err) => {
+      console.error("[process] Fatal Uncaught Exception:", err);
+      void gracefulShutdown("uncaughtException", 1);
     });
   } catch (error) {
     console.error("Fatal error starting server:", error);

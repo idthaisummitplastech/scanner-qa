@@ -157,6 +157,25 @@ async function runPhase3Bootstrap(database: Pick<Pool, 'query'> | PoolClient): P
                  WHERE lower(r.name) = 'admin qc' AND r.is_system = true
                  ON CONFLICT DO NOTHING`
             );
+
+            // Migration 021 idempotent bootstrap: high-concurrency composite/partial indexes
+            await database.query(
+                `CREATE INDEX IF NOT EXISTS inspection_lines_part_number_batch_idx
+                 ON inspection_lines(part_number, batch_id)`
+            );
+            await database.query(
+                `CREATE INDEX IF NOT EXISTS inspection_batches_active_plant_date_idx
+                 ON inspection_batches(plant, working_date DESC, id DESC)
+                 WHERE status = 'active'`
+            );
+            await database.query(
+                `CREATE INDEX IF NOT EXISTS inspection_edit_requests_batch_status_idx
+                 ON inspection_edit_requests(batch_id, status)`
+            );
+            await database.query(
+                `CREATE INDEX IF NOT EXISTS inspection_line_defects_ng_line_idx
+                 ON inspection_line_defects(ng_type_id, line_id)`
+            );
         }
 
         phase3Done = true;

@@ -440,10 +440,10 @@ router.post('/attachments', parseDocMultipart, async (req: Request, res: Respons
         const notes = cleanText(req.body?.notes, 1000);
 
         const targetDir = path.join(UPLOAD_DIR, 'cars-documents', category);
-        fs.mkdirSync(targetDir, { recursive: true });
+        await fs.promises.mkdir(targetDir, { recursive: true });
         const safeFileName = `${category}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
         const fullPath = path.join(targetDir, safeFileName);
-        fs.writeFileSync(fullPath, file.buffer);
+        await fs.promises.writeFile(fullPath, file.buffer);
         const relPath = path.relative(UPLOAD_DIR, fullPath).replace(/\\/g, '/');
 
         const ins = await pool.query(

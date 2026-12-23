@@ -14,9 +14,35 @@ interface FailedAttemptRecord {
 
 const failedAttemptsByAccount = new Map<string, FailedAttemptRecord>();
 const accountsByIp = new Map<string, Set<string>>();
+const FAILED_ATTEMPT_TTL_MS = 60 * 60 * 1000; // 1 hour
+const FAILED_ATTEMPT_MAX_ENTRIES = 5000;
+
+function pruneStaleFailedAttempts(): void {
+  const cutoff = Date.now() - FAILED_ATTEMPT_TTL_MS;
+  for (const [id, rec] of failedAttemptsByAccount.entries()) {
+    if (rec.lastAttemptAt < cutoff) {
+      failedAttemptsByAccount.delete(id);
+      const set = accountsByIp.get(rec.ip);
+      if (set) {
+        set.delete(id);
+        if (set.size === 0) accountsByIp.delete(rec.ip);
+      }
+    }
+  }
+}
+
+const pruneTimer = setInterval(pruneStaleFailedAttempts, 15 * 60 * 1000);
+pruneTimer.unref();
 
 export function recordFailedLoginAttempt(identifier: string, ip: string): void {
   if (!identifier) return;
+  if (failedAttemptsByAccount.size >= FAILED_ATTEMPT_MAX_ENTRIES) {
+    pruneStaleFailedAttempts();
+    if (failedAttemptsByAccount.size >= FAILED_ATTEMPT_MAX_ENTRIES) {
+      failedAttemptsByAccount.clear();
+      accountsByIp.clear();
+    }
+  }
   const cleanId = identifier.trim().toLowerCase();
   const existing = failedAttemptsByAccount.get(cleanId);
   failedAttemptsByAccount.set(cleanId, {

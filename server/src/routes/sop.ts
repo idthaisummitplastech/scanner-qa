@@ -96,7 +96,7 @@ router.get('/list', (_req: Request, res: Response) => {
     return res.json({ success: true, items });
 });
 
-router.get('/content/:docId', (req: Request, res: Response) => {
+router.get('/content/:docId', async (req: Request, res: Response) => {
     const doc = SOP_CATALOG.find((d) => d.id === req.params.docId);
     if (!doc) {
         return res.status(404).json({ success: false, message: 'Dokumen SOP tidak ditemukan.' });
@@ -105,15 +105,22 @@ router.get('/content/:docId', (req: Request, res: Response) => {
     if (!mdAbs) {
         return res.status(404).json({ success: false, message: 'File isi SOP belum tersedia di server.' });
     }
-    const content = fs.readFileSync(mdAbs, 'utf8');
-    const stat = fs.statSync(mdAbs);
-    return res.json({
-        success: true,
-        id: doc.id,
-        title: doc.title,
-        updated_at: stat.mtime.toISOString(),
-        content,
-    });
+    try {
+        const [content, stat] = await Promise.all([
+            fs.promises.readFile(mdAbs, 'utf8'),
+            fs.promises.stat(mdAbs),
+        ]);
+        return res.json({
+            success: true,
+            id: doc.id,
+            title: doc.title,
+            updated_at: stat.mtime.toISOString(),
+            content,
+        });
+    } catch (error) {
+        console.error('SOP content read error:', error);
+        return res.status(500).json({ success: false, message: 'Gagal membaca isi dokumen SOP.' });
+    }
 });
 
 router.get('/asset/:filename', (req: Request, res: Response) => {

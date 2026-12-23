@@ -317,7 +317,7 @@ Jalankan seluruh query berikut di **`system_qgate`** Production dan cocokkan has
 
 ```sql
 -- 5.1 Cek daftar migrasi tercatat
--- Cek 003 sampai 017, 019_inspection_replacement, dan 020_replacement_approval_admin_qc. Bootstrap 018 diverifikasi terpisah melalui tabel Phase 3.
+-- Cek 003 sampai 017, 019_inspection_replacement, dan 020_replacement_approval_admin_qc. Bootstrap 018 diverifikasi terpisah melalui tabel Phase 3, dan index concurrency 021 (server/scripts/migrations/021_concurrency_indexes.up.sql) juga dibuat otomatis secara idempoten saat startup server.
 SELECT id, applied_at
 FROM qgate_schema_migrations
 ORDER BY id;

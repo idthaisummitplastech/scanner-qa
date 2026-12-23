@@ -156,16 +156,35 @@ function normalizeNgPlant(value: unknown, fallback: 'ALL' | PlantCode = 'ALL'): 
     return fallback;
 }
 
+let cachedSimplificationSchema: { value: boolean; expiresAt: number } | null = null;
+let cachedPlacementSchema: { value: boolean; expiresAt: number } | null = null;
+
 export async function hasSimplificationSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const canCache = process.env.NODE_ENV !== 'test';
+    if (canCache && cachedSimplificationSchema) {
+        if (cachedSimplificationSchema.value || cachedSimplificationSchema.expiresAt > Date.now()) {
+            return cachedSimplificationSchema.value;
+        }
+    }
     const res = await db.query(
         `SELECT to_regclass(current_schema() || '.inspection_qgates') AS qg,
                 to_regclass(current_schema() || '.subparts') AS sp,
                 to_regclass(current_schema() || '.part_ng_types') AS pnt`
     );
-    return Boolean(res.rows[0]?.qg && res.rows[0]?.sp && res.rows[0]?.pnt);
+    const ok = Boolean(res.rows[0]?.qg && res.rows[0]?.sp && res.rows[0]?.pnt);
+    if (canCache) {
+        cachedSimplificationSchema = { value: ok, expiresAt: Date.now() + 30000 };
+    }
+    return ok;
 }
 
 export async function hasPlacementSchema(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const canCache = process.env.NODE_ENV !== 'test';
+    if (canCache && cachedPlacementSchema) {
+        if (cachedPlacementSchema.value || cachedPlacementSchema.expiresAt > Date.now()) {
+            return cachedPlacementSchema.value;
+        }
+    }
     const res = await db.query(
         `SELECT COUNT(*)::int AS cnt
          FROM pg_attribute a
@@ -179,7 +198,11 @@ export async function hasPlacementSchema(db: Pick<PoolClient, 'query'>): Promise
              OR (c.relname = 'scan_logs' AND a.attname = 'plant')
            )`
     );
-    return Number(res.rows[0]?.cnt || 0) === 3;
+    const ok = Number(res.rows[0]?.cnt || 0) === 3;
+    if (canCache) {
+        cachedPlacementSchema = { value: ok, expiresAt: Date.now() + 30000 };
+    }
+    return ok;
 }
 
 /* ─── Working Areas ─── */

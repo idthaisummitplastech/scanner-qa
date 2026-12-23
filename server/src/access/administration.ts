@@ -1,7 +1,11 @@
 import type { PoolClient } from 'pg';
 import { pool } from '../db';
 import { getAccessUser, AccessUser } from './repository';
+import { invalidateAccessUserCache } from './cache';
 import { hasPermission } from './catalog';
+import { mapResiliencePgError } from '../utils/dbResilience';
+
+let cachedAuditHasPlantCol: boolean | null = null;
 export class AccessError extends Error {
     constructor(public status: number, message: string) { super(message); }
 }
@@ -60,13 +64,20 @@ export async function audit(
     );
     let hasPlantCol = !isRealPg;
     if (isRealPg) {
-        const res = await db.query(
-            `SELECT 1 FROM pg_attribute
-             WHERE attrelid = to_regclass(current_schema() || '.audit_logs')
-               AND attname = 'plant'
-               AND NOT attisdropped`
-        );
-        hasPlantCol = Boolean(res.rowCount);
+        if (process.env.NODE_ENV !== 'test' && cachedAuditHasPlantCol === true) {
+            hasPlantCol = true;
+        } else {
+            const res = await db.query(
+                `SELECT 1 FROM pg_attribute
+                 WHERE attrelid = to_regclass(current_schema() || '.audit_logs')
+                   AND attname = 'plant'
+                   AND NOT attisdropped`
+            );
+            hasPlantCol = Boolean(res.rowCount);
+            if (process.env.NODE_ENV !== 'test' && hasPlantCol) {
+                cachedAuditHasPlantCol = true;
+            }
+        }
     }
     if (hasPlantCol) {
         await db.query(
@@ -91,6 +102,7 @@ export async function mutation<T>(actorId: number, permission: string, menu: str
         const result = await work(db, actor!);
         await assertManagers(db);
         await db.query('COMMIT');
+        invalidateAccessUserCache();
         return result;
     }
     catch(e) {
@@ -120,7 +132,11 @@ export async function assertAssignable(db: PoolClient, actor: AccessUser, role: 
 export async function assertTarget(db: PoolClient, actor: AccessUser, id: number) { const result = await db.query('SELECT ' + userFields + ' FROM users WHERE id=$1', [id]); const target = result.rows[0] || fail(404, 'User tidak ditemukan.'); await assertAssignable(db, actor, await roleDetail(db, target.role_id)); return target; }
 export function errorResponse(error: unknown) {
     if(error instanceof AccessError)
-        return { status: error.status, message: error.message }; const code = (error as {
+        return { status: error.status, message: error.message };
+    const resilienceErr = mapResiliencePgError(error);
+    if (resilienceErr)
+        return { status: resilienceErr.status, message: resilienceErr.message };
+    const code = (error as {
             code?: string;
         })?.code; if(code === '23505')
         return { status: 409, message: 'Nama, username, email, atau Employee ID sudah digunakan.' }; if(code === '23503' || code === '23514')

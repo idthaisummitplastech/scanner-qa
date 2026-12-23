@@ -8,6 +8,8 @@ const router = Router();
 router.use(requireAuth);
 
 const VALID_PLATFORMS = ['web', 'android_apk', 'pwa'] as const;
+const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
+let lastPresencePruneAt = 0;
 
 function parseDeviceLabel(ua: string, explicitLabel?: unknown): string {
     const cleanExplicit = cleanText(explicitLabel, 140);
@@ -87,8 +89,14 @@ router.get('/active', requirePermission('session.monitor', 'active.users'), asyn
         const plantFilter = typeof req.query.plant === 'string' ? req.query.plant.trim().toUpperCase() : '';
         const onlyOnline = req.query.online_only === 'true';
 
-        // Prune sessions older than 7 days to keep table small and fast
-        await pool.query("DELETE FROM user_live_sessions WHERE last_seen_at < now() - interval '7 days'").catch(() => undefined);
+        // Prune sessions older than 7 days at most once every 10 minutes to avoid write amplification during 15s polling
+        const nowMs = Date.now();
+        if (nowMs - lastPresencePruneAt >= PRUNE_INTERVAL_MS) {
+            lastPresencePruneAt = nowMs;
+            void pool
+                .query("DELETE FROM user_live_sessions WHERE last_seen_at < now() - interval '7 days'")
+                .catch(() => undefined);
+        }
 
         const params: unknown[] = [];
         const conds: string[] = ["s.last_seen_at >= now() - interval '24 hours'"];
