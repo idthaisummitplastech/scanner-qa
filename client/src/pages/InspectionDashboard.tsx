@@ -31,6 +31,7 @@ import { apiRequest, buildClientHeaders, downloadAuthenticatedFile, resolveApiUr
 import { toFriendlyErrorMessage } from '../utils/friendlyError';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { DashboardSkeleton, DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
+import { QGateChainPanel } from '../components/QGateChainPanel';
 import { useReducedMotion } from 'motion/react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
@@ -916,6 +917,17 @@ export const InspectionDashboard: React.FC = () => {
                     <p className="text-[11px] text-slate-500">Part unik diperiksa</p>
                 </div>
             </div>
+
+            {/* Q-Gate Chain Analytics: Live Flow Diagram, Cross-Tab Matrix, RTY, Final Scrap & Customer PPM */}
+            <QGateChainPanel
+                plant={plantFilter || 'all'}
+                from={fromDate}
+                to={toDate}
+                allDates={allDates}
+                partQ={partQ}
+                customerQ={customerQ}
+                shiftId={shiftId}
+            />
 
             {/* Interactive Repeat-NG Panel: Part + Spesifik Part NG Terulang */}
             <section className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-[#11192c] p-5 space-y-4 shadow-sm">

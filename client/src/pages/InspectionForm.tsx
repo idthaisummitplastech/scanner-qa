@@ -41,6 +41,7 @@ import {
     subscribeOfflineOutbox,
     syncOfflineInspections,
 } from '../utils/offlineInspectionQueue';
+import { loadCachedIrqOptions, saveCachedIrqOptions } from '../utils/offlineMasterCache';
 import {
     PlacementDetectionResult,
     PlacementPlant,
@@ -117,6 +118,8 @@ export interface IrqAutoContext {
 
 export interface IrqOptionsPayload {
     working_areas: IrqWorkingAreaOption[];
+    origin_areas?: IrqWorkingAreaOption[];
+    ng_origin_defaults?: Record<string, number>;
     shifts: IrqShiftOption[];
     inspection_types: IrqTypeOption[];
     methods: IrqMethodOption[];
@@ -162,6 +165,8 @@ export interface FormDefectDraft {
     ng_qty: string;
     repair_ok_qty: string;
     specified_ng_part: string;
+    origin_area_id?: string;
+    disposition?: 'UNSPECIFIED' | 'SCRAP' | 'REWORK' | 'SORTING' | 'CONCESSION';
     replacement_needed?: boolean;
     replacement_target?: 'part' | 'subpart';
     replacement_qty?: string;
@@ -219,6 +224,10 @@ export interface FormLineDraft {
     replacement?: LineReplacementDraft;
     total_ng: string;
     total_instant_repair: string;
+    is_first_pass?: boolean;
+    lot_no?: string;
+    kanban_id?: string;
+    do_number?: string;
     remarks: string;
     defects: FormDefectDraft[];
     photos: LinePhotoDraft[];
@@ -1193,7 +1202,18 @@ export const InspectionForm: React.FC = () => {
         setLoadingOptions(true);
         setLoadError(null);
         try {
-            const data = await apiRequest<IrqOptionsPayload & { success: boolean }>('/irq/options');
+            let data: IrqOptionsPayload & { success?: boolean };
+            try {
+                data = await apiRequest<IrqOptionsPayload & { success: boolean }>('/irq/options');
+                saveCachedIrqOptions(user?.id, data);
+            } catch (fetchErr) {
+                const cached = loadCachedIrqOptions<IrqOptionsPayload>(user?.id);
+                if (cached?.data && isConnectivityFailure(fetchErr)) {
+                    data = cached.data;
+                } else {
+                    throw fetchErr;
+                }
+            }
             setOptions(data);
 
             const defaultMethod = data.methods[0]?.id ? String(data.methods[0].id) : '';
@@ -1325,7 +1345,7 @@ export const InspectionForm: React.FC = () => {
         } finally {
             setLoadingOptions(false);
         }
-    }, [draftKey, isCustomerPlacement, lockedOperatorPlant, readStickyArea, readStickyQgate]);
+    }, [draftKey, isCustomerPlacement, lockedOperatorPlant, readStickyArea, readStickyQgate, user?.id]);
 
     useEffect(() => {
         void loadOptions();
@@ -1343,6 +1363,10 @@ export const InspectionForm: React.FC = () => {
                 total_ok: l.total_ok,
                 total_ng: l.total_ng,
                 total_instant_repair: l.total_instant_repair,
+                is_first_pass: l.is_first_pass ?? true,
+                lot_no: l.lot_no || '',
+                kanban_id: l.kanban_id || '',
+                do_number: l.do_number || '',
                 replacement: l.replacement,
                 remarks: l.remarks,
                 defects: l.defects.map((d) => ({
@@ -1352,6 +1376,8 @@ export const InspectionForm: React.FC = () => {
                     ng_qty: d.ng_qty,
                     repair_ok_qty: d.repair_ok_qty,
                     specified_ng_part: d.specified_ng_part,
+                    origin_area_id: d.origin_area_id || '',
+                    disposition: d.disposition || 'UNSPECIFIED',
                     replacement_needed: Boolean(d.replacement_needed),
                     replacement_target: d.replacement_target,
                     replacement_qty: d.replacement_qty,
@@ -2521,6 +2547,10 @@ export const InspectionForm: React.FC = () => {
                         canReplace && !isSme && Number(line.total_ng) > 0
                             ? buildLineReplacementFromDefects(line, options?.ng_types || [], false)
                             : undefined,
+                    is_first_pass: line.is_first_pass ?? true,
+                    lot_no: (line.lot_no || '').trim(),
+                    kanban_id: (line.kanban_id || '').trim(),
+                    do_number: (line.do_number || '').trim(),
                     remarks: line.remarks.trim(),
                     defects:
                         !isSme && Number(line.total_ng) > 0
@@ -2535,6 +2565,8 @@ export const InspectionForm: React.FC = () => {
                                             ? Number(d.repair_ok_qty)
                                             : -1,
                                   specified_ng_part: d.specified_ng_part.trim(),
+                                  origin_area_id: d.origin_area_id ? Number(d.origin_area_id) : null,
+                                  disposition: d.disposition || 'UNSPECIFIED',
                               }))
                             : [],
                 };
@@ -3703,6 +3735,84 @@ export const InspectionForm: React.FC = () => {
                                     </div>
                                 )}
 
+                                {/* Traceability Opsional (Lot / Kanban / DO) & Penanda First-Pass / Recheck (Q-Gate Chain) */}
+                                {!isSme && hasSelectedPart && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 px-3 py-2.5">
+                                        <div className="sm:col-span-3">
+                                            <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                                                Status Pass (RTY)
+                                            </label>
+                                            <select
+                                                value={line.is_first_pass === false ? 'recheck' : 'first'}
+                                                onChange={(e) =>
+                                                    updateLine(lineIndex, (prev) => ({
+                                                        ...prev,
+                                                        is_first_pass: e.target.value !== 'recheck',
+                                                    }))
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                            >
+                                                <option value="first">First-Pass (Cek Awal)</option>
+                                                <option value="recheck">Re-Check / Rework</option>
+                                            </select>
+                                        </div>
+                                        <div className="sm:col-span-3">
+                                            <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                                                No. Lot (Opsional)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                maxLength={80}
+                                                value={line.lot_no || ''}
+                                                onChange={(e) =>
+                                                    updateLine(lineIndex, (prev) => ({
+                                                        ...prev,
+                                                        lot_no: e.target.value,
+                                                    }))
+                                                }
+                                                placeholder="Scan / ketik Lot..."
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-3">
+                                            <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                                                Kanban ID (Opsional)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                maxLength={80}
+                                                value={line.kanban_id || ''}
+                                                onChange={(e) =>
+                                                    updateLine(lineIndex, (prev) => ({
+                                                        ...prev,
+                                                        kanban_id: e.target.value,
+                                                    }))
+                                                }
+                                                placeholder="Kanban..."
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-3">
+                                            <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                                                No. DO / SJ (Opsional)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                maxLength={80}
+                                                value={line.do_number || ''}
+                                                onChange={(e) =>
+                                                    updateLine(lineIndex, (prev) => ({
+                                                        ...prev,
+                                                        do_number: e.target.value,
+                                                    }))
+                                                }
+                                                placeholder="Delivery Order..."
+                                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
                                 {/* Detail NG Block — setiap Detail NG punya Spesifik Part NG & 3 Foto sendiri */}
                                 {!isSme && hasSelectedPart && (ngNum > 0 || (line.total_ng.trim() === '' && line.defects.length > 0)) && (
                                     <div
@@ -3807,16 +3917,26 @@ export const InspectionForm: React.FC = () => {
                                                                 </label>
                                                                 <select
                                                                     value={def.ng_type_id}
-                                                                    onChange={(e) =>
+                                                                    onChange={(e) => {
+                                                                        const nextNgId = e.target.value;
+                                                                        const defaultOrigin =
+                                                                            nextNgId && options?.ng_origin_defaults?.[nextNgId]
+                                                                                ? String(options.ng_origin_defaults[nextNgId])
+                                                                                : '';
                                                                         updateLine(lineIndex, (prev) => ({
                                                                             ...prev,
                                                                             defects: prev.defects.map((item, j) =>
                                                                                 j === dIdx
-                                                                                    ? { ...item, ng_type_id: e.target.value }
+                                                                                    ? {
+                                                                                          ...item,
+                                                                                          ng_type_id: nextNgId,
+                                                                                          origin_area_id:
+                                                                                              defaultOrigin || item.origin_area_id || '',
+                                                                                      }
                                                                                     : item
                                                                             ),
-                                                                        }))
-                                                                    }
+                                                                        }));
+                                                                    }}
                                                                     className={`w-full rounded-lg border bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 ${
                                                                         getLineError(lineIndex, 'ng_type_id', dIdx)
                                                                             ? 'border-rose-500'
@@ -3969,6 +4089,69 @@ export const InspectionForm: React.FC = () => {
                                                                     placeholder="Contoh: sudut kanan"
                                                                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
                                                                 />
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Q-Gate Chain Dual Dimension: Area Asal NG (Auto-suggest) & Disposisi */}
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-3 py-2">
+                                                            <div className="space-y-1">
+                                                                <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    <span>Area Asal NG (Origin Area)</span>
+                                                                    {def.ng_type_id && options?.ng_origin_defaults?.[def.ng_type_id] && (
+                                                                        <span className="text-[10px] font-normal text-teal-600 dark:text-teal-400">
+                                                                            Auto-suggest aktif
+                                                                        </span>
+                                                                    )}
+                                                                </label>
+                                                                <select
+                                                                    value={def.origin_area_id || ''}
+                                                                    onChange={(e) =>
+                                                                        updateLine(lineIndex, (prev) => ({
+                                                                            ...prev,
+                                                                            defects: prev.defects.map((item, j) =>
+                                                                                j === dIdx
+                                                                                    ? { ...item, origin_area_id: e.target.value }
+                                                                                    : item
+                                                                            ),
+                                                                        }))
+                                                                    }
+                                                                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                                                >
+                                                                    <option value="">-- Otomatis / Area Temuan --</option>
+                                                                    {(options?.origin_areas || options?.working_areas || []).map((oa) => (
+                                                                        <option key={oa.id} value={String(oa.id)}>
+                                                                            {oa.name}
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                            </div>
+                                                            <div className="space-y-1">
+                                                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    Disposisi NG (Rework / Scrap)
+                                                                </label>
+                                                                <select
+                                                                    value={def.disposition || 'UNSPECIFIED'}
+                                                                    onChange={(e) =>
+                                                                        updateLine(lineIndex, (prev) => ({
+                                                                            ...prev,
+                                                                            defects: prev.defects.map((item, j) =>
+                                                                                j === dIdx
+                                                                                    ? {
+                                                                                          ...item,
+                                                                                          disposition: e.target.value as NonNullable<FormDefectDraft['disposition']>,
+                                                                                      }
+                                                                                    : item
+                                                                            ),
+                                                                        }))
+                                                                    }
+                                                                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                                                >
+                                                                    <option value="UNSPECIFIED">-- Otomatis --</option>
+                                                                    <option value="REWORK">Rework / Repair OK</option>
+                                                                    <option value="SCRAP">Scrap (Buang)</option>
+                                                                    <option value="SORTING">Sorting / Karantina</option>
+                                                                    <option value="CONCESSION">Concession / Special Accept</option>
+                                                                </select>
                                                             </div>
                                                         </div>
 

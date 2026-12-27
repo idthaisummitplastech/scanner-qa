@@ -129,6 +129,11 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
             'scrap.edit',
             'scrap.delete',
             'scrap.export',
+            'qgate_chain.view',
+            'qgate_chain.create',
+            'qgate_chain.edit',
+            'qgate_chain.delete',
+            'qgate_chain.export',
         ]) {
             if (!currentPerms.includes(reqPerm)) currentPerms.push(reqPerm);
         }
@@ -137,6 +142,7 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
             { key: 'trouble.registration', label: 'Trouble Registration', route: '/trouble-registration', parent_key: null },
             { key: 'reoccurrence.monitor', label: 'Re-Occurrence Problem', route: '/reoccurrence', parent_key: null },
             { key: 'cars.module', label: 'CARS & Shorting Reports', route: '/cars', parent_key: null },
+            { key: 'qgate_chain.module', label: 'Alur Q-Gate Chain', route: '/qgate-chain', parent_key: null },
             { key: 'scrap.module', label: 'Laporan Scrap', route: '/scrap', parent_key: null },
             { key: 'active.users', label: 'Monitoring User Aktif', route: '/active-users', parent_key: null },
             { key: 'api.studio', label: 'API Studio (IT)', route: '/api-studio', parent_key: null },
@@ -166,13 +172,18 @@ export async function getAccessUser(id: number, database: Pick<Pool, 'query'> = 
                         'scrap.delete',
                         'scrap.export',
                         'scrap.manage',
+                        'qgate_chain.view',
+                        'qgate_chain.create',
+                        'qgate_chain.edit',
+                        'qgate_chain.delete',
+                        'qgate_chain.export',
                     ].includes(p))
         );
         user.menus = user.menus.filter(
             (m: AccessMenu) =>
                 m.key !== 'app.server_config' &&
                 m.key !== 'sop.guide' &&
-                (!isOperatorRole || !['reoccurrence.monitor', 'cars.module'].includes(m.key))
+                (!isOperatorRole || !['reoccurrence.monitor', 'cars.module', 'qgate_chain.module'].includes(m.key))
         );
     }
     const parentKeys = new Set(user.menus.map((menu: AccessMenu) => menu.parent_key).filter(Boolean));

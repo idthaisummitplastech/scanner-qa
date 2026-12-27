@@ -11,6 +11,25 @@ function fail(status: number, message: string): never {
 import { cleanText, getActorScopeConstraint, parseStrictPositiveInt, validateIsoDateString } from './validation';
 import { hasSimplificationSchema, normalizePlacementPlantFilter } from './masters';
 import { getDashboardTemporaryActionsSummary } from './reoccurrence';
+import { getQGateChainAnalytics } from './chainAnalytics';
+
+let cachedHasDefSubpart: { value: boolean; expiresAt: number } | null = null;
+async function checkHasDefSubpart(pool: Pool): Promise<boolean> {
+    if (process.env.NODE_ENV !== 'test' && cachedHasDefSubpart && cachedHasDefSubpart.expiresAt > Date.now()) {
+        return cachedHasDefSubpart.value;
+    }
+    const ok = Boolean(
+        (
+            await pool.query(
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'inspection_line_defects' AND column_name = 'subpart_name_snapshot'"
+            )
+        ).rowCount
+    );
+    if (process.env.NODE_ENV !== 'test') {
+        cachedHasDefSubpart = { value: ok, expiresAt: Date.now() + 60_000 };
+    }
+    return ok;
+}
 
 function getJakartaTodayIso(): string {
     return new Intl.DateTimeFormat('en-CA', {
@@ -551,13 +570,7 @@ export async function getInspectionDashboardSummary(
     });
 
     // 9. Repeat NG Analytics (Same Part + Same Spesifik Part NG occurring repeatedly)
-    const hasDefSubpart = Boolean(
-        (
-            await pool.query(
-                "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'inspection_line_defects' AND column_name = 'subpart_name_snapshot'"
-            )
-        ).rowCount
-    );
+    const hasDefSubpart = await checkHasDefSubpart(pool);
     const spExpr = hasDefSubpart
         ? "COALESCE(NULLIF(btrim(d.subpart_name_snapshot), ''), NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')"
         : "COALESCE(NULLIF(btrim(d.specified_ng_part), ''), 'Umum / Tanpa Spesifik')";
@@ -855,6 +868,68 @@ export async function exportInspectionDashboardWorkbook(
             r.historical_anomaly_flag ? 'Ya' : 'Tidak',
             safeExcelString(r.remarks),
         ]);
+    }
+
+    // Sheet 3: Q-Gate Chain & Cross-Tab (graceful fallback if unavailable)
+    try {
+        const chain = await getQGateChainAnalytics(actor, query, pool);
+        const s3 = wb.addWorksheet('Q-Gate Chain & Cross-Tab');
+        s3.columns = [
+            { width: 28 },
+            { width: 16 },
+            { width: 16 },
+            { width: 16 },
+            { width: 16 },
+            { width: 16 },
+            { width: 16 },
+        ];
+        s3.addRow([safeExcelString('Q-Gate Chain Analytics & Cross-Tab (Origin Area x Detection Area)')]);
+        s3.getRow(1).font = { bold: true, size: 13 };
+        s3.addRow([]);
+        s3.addRow(['RTY (%)', chain.kpis.rty_pct ?? '–', 'End-to-End First-Pass NG (%)', chain.kpis.end_to_end_first_pass_ng_rate ?? '–']);
+        s3.addRow(['Final Scrap NG Rate (%)', chain.kpis.final_scrap_ng_rate ?? '–', 'Total Final Scrap (pcs)', chain.kpis.total_final_scrap_qty]);
+        s3.addRow(['Customer PPM', chain.kpis.customer_ppm ?? '–', 'Total Delivery (pcs)', chain.kpis.total_delivery_qty]);
+        s3.addRow(['Total Escape NG (pcs)', chain.kpis.total_escape_qty, 'Legacy Unmapped NG (pcs)', chain.kpis.legacy_unmapped_ng_qty]);
+        s3.addRow([]);
+        s3.addRow([
+            'Area Asal (Origin)',
+            'On-Site NG',
+            'Escaped NG',
+            'Total True NG',
+            'Qty Check Area',
+            'True Origin Rate (%)',
+            'Escape Rate (%)',
+        ]);
+        s3.getRow(8).font = { bold: true };
+        for (const o of chain.by_origin_area) {
+            s3.addRow([
+                safeExcelString(o.origin_area_name),
+                o.on_site_ng,
+                o.escaped_ng,
+                o.total_true_ng,
+                o.area_checked_qty,
+                o.true_origin_rate ?? '–',
+                o.escape_rate ?? '–',
+            ]);
+        }
+        if (chain.cross_tab.columns.length > 0 && chain.cross_tab.rows.length > 0) {
+            s3.addRow([]);
+            const hdr = s3.addRow([
+                'Matriks Origin \\ Detection',
+                ...chain.cross_tab.columns.map((c) => safeExcelString(c.working_area_name)),
+                'Total',
+            ]);
+            hdr.font = { bold: true };
+            for (const r of chain.cross_tab.rows) {
+                s3.addRow([
+                    safeExcelString(r.origin_area_name),
+                    ...r.cells.map((c) => c.qty),
+                    r.total_ng,
+                ]);
+            }
+        }
+    } catch {
+        // Non-blocking export section
     }
 
     return wb;

@@ -13,6 +13,7 @@ import { PresenceHeartbeat } from './components/PresenceHeartbeat';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { AppShellSkeleton } from './components/Skeleton';
 import { CommandPalette } from './components/CommandPalette';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { AnimatedRouteStage, SmoothScrollProvider } from './components/MotionPrimitives';
 import { isNativeAndroid } from './utils/api';
 
@@ -35,6 +36,7 @@ import { ReoccurrencePage } from './pages/ReoccurrencePage';
 import { TroubleRegistrationPage } from './pages/TroubleRegistrationPage';
 import { CarsPage } from './pages/CarsPage';
 import { ScrapPage } from './pages/ScrapPage';
+import { QGateChainPage } from './pages/QGateChainPage';
 import { ActiveUsersPage } from './pages/ActiveUsersPage';
 import { ApiStudioPage } from './pages/ApiStudioPage';
 import { ServerConfigPage } from './pages/ServerConfigPage';
@@ -362,6 +364,7 @@ const AppShell: React.FC = () => {
               element={wrapProtected(<TroubleRegistrationPage />, 'trouble.registration')}
             />
             <Route path="/cars" element={wrapProtected(<CarsPage />, 'cars.module')} />
+            <Route path="/qgate-chain" element={wrapProtected(<QGateChainPage />, 'qgate_chain.module')} />
             <Route path="/scrap" element={wrapProtected(<ScrapPage />, 'scrap.module')} />
             <Route
               path="/imports"
@@ -417,6 +420,7 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <BrowserRouter>
+        <PwaUpdateBanner />
         <SmoothScrollProvider>
           <ThemeProvider>
             <AuthProvider>

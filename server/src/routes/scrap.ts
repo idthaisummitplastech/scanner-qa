@@ -235,6 +235,32 @@ router.use(async (_req, _res, next) => {
     return next();
 });
 
+// Daftar Area Kerja aktif untuk pilihan opsional Area Asal Scrap
+router.get('/areas', async (req, res) => {
+    try {
+        if (!canCreateScrap(req.user) && !canViewScrap(req.user)) {
+            return res.status(403).json({ success: false, message: 'Tidak memiliki izin mengakses Area Laporan Scrap.' });
+        }
+        const plant = normalizePlacementPlantFilter(req.query.plant);
+        const params: unknown[] = [];
+        const conds: string[] = ['is_active = true'];
+        if (plant && (plant === 'KIIC' || plant === 'GIIC')) {
+            params.push(plant);
+            conds.push(`(site_plant = $${params.length} OR area_type = 'external')`);
+        }
+        const result = await pool.query(
+            `SELECT id, code, name, area_type, site_plant
+             FROM inspection_working_areas
+             WHERE ${conds.join(' AND ')}
+             ORDER BY sort_order ASC, lower(name) ASC, id ASC`,
+            params
+        );
+        return res.json({ success: true, items: result.rows });
+    } catch (error) {
+        return respondErr(res, error);
+    }
+});
+
 // Lookup Part Number dari Data Master untuk form Laporan Scrap (termasuk Operator)
 router.get('/parts', async (req, res) => {
     try {
@@ -377,6 +403,8 @@ router.get('/', async (req, res) => {
                     s.customer,
                     s.manufactured_by,
                     s.check_area_code,
+                    s.origin_area_id,
+                    s.origin_area_name_snapshot,
                     s.qty,
                     s.notes,
                     s.created_by,
@@ -448,6 +476,8 @@ router.get('/export', async (req, res) => {
                     s.customer,
                     s.manufactured_by,
                     s.check_area_code,
+                    s.origin_area_id,
+                    s.origin_area_name_snapshot,
                     s.qty,
                     s.notes,
                     s.created_by_name,
@@ -645,6 +675,25 @@ router.post('/', async (req, res) => {
                 ]
             );
             const created = insertRes.rows[0];
+            const rawOriginId = (req.body as Record<string, unknown> | undefined)?.origin_area_id;
+            const originAreaId =
+                rawOriginId !== undefined && rawOriginId !== null && String(rawOriginId).trim() !== ''
+                    ? parseStrictPositiveInt(rawOriginId)
+                    : null;
+            if (originAreaId) {
+                const aRes = await client.query(
+                    'SELECT id, name FROM inspection_working_areas WHERE id = $1 LIMIT 1',
+                    [originAreaId]
+                );
+                if (aRes.rows[0]) {
+                    await client.query(
+                        'UPDATE scrap_reports SET origin_area_id = $1, origin_area_name_snapshot = $2 WHERE id = $3',
+                        [Number(aRes.rows[0].id), String(aRes.rows[0].name || ''), created.id]
+                    );
+                    created.origin_area_id = Number(aRes.rows[0].id);
+                    created.origin_area_name_snapshot = String(aRes.rows[0].name || '');
+                }
+            }
             await audit(
                 client,
                 actor.id,
@@ -839,6 +888,34 @@ router.put('/:id', async (req, res) => {
                 ]
             );
             const updated = updateRes.rows[0];
+            const rawEditOrigin = (req.body as Record<string, unknown> | undefined)?.origin_area_id;
+            if (rawEditOrigin !== undefined) {
+                const editOriginId =
+                    rawEditOrigin !== null && String(rawEditOrigin).trim() !== ''
+                        ? parseStrictPositiveInt(rawEditOrigin)
+                        : null;
+                if (editOriginId) {
+                    const aRes = await client.query(
+                        'SELECT id, name FROM inspection_working_areas WHERE id = $1 LIMIT 1',
+                        [editOriginId]
+                    );
+                    if (aRes.rows[0]) {
+                        await client.query(
+                            'UPDATE scrap_reports SET origin_area_id = $1, origin_area_name_snapshot = $2 WHERE id = $3',
+                            [Number(aRes.rows[0].id), String(aRes.rows[0].name || ''), id]
+                        );
+                        updated.origin_area_id = Number(aRes.rows[0].id);
+                        updated.origin_area_name_snapshot = String(aRes.rows[0].name || '');
+                    }
+                } else {
+                    await client.query(
+                        "UPDATE scrap_reports SET origin_area_id = NULL, origin_area_name_snapshot = '' WHERE id = $1",
+                        [id]
+                    );
+                    updated.origin_area_id = null;
+                    updated.origin_area_name_snapshot = '';
+                }
+            }
             await audit(
                 client,
                 actor.id,

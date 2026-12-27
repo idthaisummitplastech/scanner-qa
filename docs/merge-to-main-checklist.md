@@ -3,11 +3,25 @@
 Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari branch `development` ke branch `main` (production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`).
 
 > **Panduan SQL Lengkap Production (Anti-Error):**  
-> Untuk query SQL lengkap Pre-Flight Audit, normalisasi `001`–`002`, migrasi `003`–`019`, `GRANT`, verifikasi 9 langkah, dan rollback database, lihat **[`docs/prod-sql-migration-guide.md`](./prod-sql-migration-guide.md)**.
+> Untuk query SQL lengkap Pre-Flight Audit, normalisasi `001`–`002`, migrasi `003`–`023`, `GRANT`, verifikasi 11 langkah, dan rollback database, lihat **[`docs/prod-sql-migration-guide.md`](./prod-sql-migration-guide.md)**.
 
 > **PERINGATAN KRUSIAL:**  
-> Workflow produksi ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) hanya melakukan build, sync `node_modules`, dan restart PM2—**TIDAK menjalankan migrasi database `003`–`019` secara otomatis**.  
-> Aplikasi hasil merge `development` **wajib** memakai database yang sudah dimigrasi hingga `021_concurrency_indexes` (`020_replacement_approval_admin_qc` + index concurrency `021` yang juga idempoten via bootstrap server). Jangan membiarkan build baru berjalan terhadap skema database produksi lama.
+> Workflow produksi ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) hanya melakukan build, sync `node_modules`, dan restart PM2—**TIDAK menjalankan migrasi database `003`–`020` secara otomatis**.  
+> Aplikasi hasil merge `development` **wajib** memakai database yang sudah dimigrasi hingga **`023_qgate_chain_foundation`** (`003`–`020` via runner `tsx` + `021`, `022`, `023` via `psql`/pgAdmin sebagai `<DB_OWNER_PROD>` sebelum `GRANT`). Jangan membiarkan build baru berjalan terhadap skema database produksi lama.
+
+---
+
+## Ringkasan Delta Rilis `development` -> `main` (Code, Schema & APK)
+
+| Area Perubahan | Ringkasan Fitur / Perubahan Teknis | Dampak Migrasi / Infra |
+| :--- | :--- | :--- |
+| **Q-Gate Chain & Alur Proses** | Menu mandiri **Alur Q-Gate Chain** (`/qgate-chain`) & tab di Data Master, Drag-and-Drop susunan Area per tahap (mendukung jalur paralel), Assign Part massal, Default Area Asal per Jenis NG, Panel **Q-Gate Chain Analytics** di Dashboard Inspeksi (RTY End-to-End First-Pass NG Rate, Final Scrap NG Rate, Escape Rate, Customer PPM, Matriks Origin x Detection, Log Delivery & Claim), serta input Area Asal & Disposisi NG + First-Pass/Lot di Form Inspeksi. | Migrasi `023_qgate_chain_foundation` + izin grup `qgate_chain` (default aktif untuk semua role selain Operator, dapat diatur Super Admin di `/roles`). |
+| **Laporan Scrap (`/scrap`)** | Modul pencatatan scrap dengan SearchableSelect Part Number + Area Asal opsional. Operator: tanggal terkunci hari ini, hanya lihat riwayat sendiri & edit <= 24 jam. Selain Operator: ubah tanggal, semua riwayat, edit, hapus, & export Excel. | Migrasi `022_scrap_reports` + izin grup `scrap`. |
+| **Pengganti Part & 5 Surat Jalan** | Checklist pengganti langsung per Detail Jenis NG (Ganti Part Utama / Spesifik Part NG + Qty), approval oleh Supervisor/Admin QC/Super Admin (nama approver tercatat), status pengiriman (`Belum Dikirim` / `Sudah Dikirim`), upload maks. 5 dokumen/foto Surat Jalan, serta SearchableSelect pada Temporary Action. | Migrasi `019` & `020` + direktori upload `uploads/` tulis-baca aktif. |
+| **Manajemen Role CRUD + Export** | Matriks hak akses `C | R | U | D | Export` per modul & preset cepat pada `/roles` (termasuk `scrap` & `qgate_chain`). | Tersinkron via migrasi `022` & `023`. |
+| **Hardening Concurrency & Anti-Lock** | Pool PostgreSQL + `statement_timeout`, `lock_timeout`, retry deadlock otomatis, I/O async non-blocking, 4 composite/partial indexes, serta banner auto-update PWA Service Worker. | Migrasi `021_concurrency_indexes` (tanpa perlu env var tambahan; tuning opsional tersedia di `server/src/config.ts`). |
+| **APK Android In-Place v2.0.27** | `applicationId` tetap `com.qgate.inspection`, `versionCode 29`, `versionName "2.0.27"`, signing keystore identik (update langsung tanpa uninstall), jembatan laser Honeywell EDA52 utuh. | File binary `server/apk-releases/System-QGate.apk` & `release.json` ikut terdeploy otomatis bersama repo. |
+| **SOP Pengguna Terbaru** | `docs/qa/SOP-Pengguna-System-QGate.md` & `.pdf` diperbarui hingga v2.0.27, dapat diunduh langsung oleh Super Admin melalui `/sop`. | Tersedia langsung di repo setelah deploy. |
 
 ---
 
@@ -24,7 +38,13 @@ Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari 
    - **Re-Occurrence Problem** (`/reoccurrence`): KPI per Plant (KIIC/GIIC/Customer), Exploded Doughnut Chart, Animated Bar Chart, Last Occurred Date, Master Quality Report & export Excel/CSV/PDF
    - **Trouble Registration** (`/trouble-registration`): modal Kelola terpadu dengan 4M Analysis, Kind of Problem, Containment (+24H), CARS Return (+3D), Countermeasure Adoption (+3D), Lesson & Learned, Yokotenkai, Document Review, Effectiveness 3 Bulan, dan Status
    - **CARS & Shorting Reports** (`/cars`): Drag & Drop Template Builder, formulir dinamis Release CARS & Shorting Reports + cetak PDF, dan unggah dokumen CARS Answer / Investigation Report (PDF/Excel/Word)
-   - Import Excel Riwayat (`/imports/kiic`, `/imports/giic`), Dashboard Inspeksi (`/inspection-dashboard`), Audit Log (`/audit`) dengan filter KIIC/GIIC/Customer
+   - **Manajemen Role (`/roles`)**: Matriks hak akses **CRUD + Export** (`C | R | U | D | Export`) + preset cepat, termasuk pengaturan akses grup **`qgate_chain`** & **`scrap`**
+   - **Alur Q-Gate Chain (`/qgate-chain` & tab Data Master)**: drag-and-drop urutan Area per tahap (mendukung cabang paralel), assign Part massal ke template, pengaturan Default Area Asal per Jenis NG, akses otomatis terbuka untuk semua role selain Operator & diblokir untuk Operator
+   - **Laporan Scrap (`/scrap`)**: SearchableSelect Part Number + Area Asal opsional; Operator (tanggal terkunci hari ini, riwayat milik sendiri, edit <= 24 jam) & non-Operator (ubah tanggal, semua riwayat, edit, hapus, export Excel)
+   - **Permintaan Pengganti & Surat Jalan**: checklist pengganti langsung per Detail Jenis NG + Qty, approval oleh Admin QC/Supervisor/Super Admin dengan nama approver tercatat, status kirim (`Belum Dikirim` / `Sudah Dikirim`), serta upload maks. 5 foto/PDF Surat Jalan
+   - **Dashboard Inspeksi (`/inspection-dashboard`)**: Panel **Q-Gate Chain Analytics** (5 KPI: Detection NG, True Origin, End-to-End First-Pass NG / RTY, Final Scrap NG Rate, Customer PPM; Diagram Alur Rantai dengan panah Escape merah; Matriks Cross-Tab Origin x Detection; modal input Delivery & Claim Customer; export Excel menyertakan sheet Q-Gate Chain)
+   - **Import Excel Riwayat (`/imports/kiic`, `/imports/giic`)** & **Audit Log (`/audit`)** dengan filter KIIC/GIIC/Customer
+   - **APK Android v2.0.27 (`versionCode 29`)**: unduh di `/download-app`, pastikan menimpa versi lama tanpa uninstall (*in-place update*) dan laser Honeywell EDA52 berfungsi normal
 2. **Audit diff & kebersihan branch `development`:**
    ```powershell
    git fetch origin
@@ -84,7 +104,7 @@ Lakukan langkah ini di **server Windows** sebelum push/merge ke `main`:
 
 ---
 
-## Fase 3 — Migrasi Database Production (`003` s.d. `019`) Sebelum Start Build Baru
+## Fase 3 — Migrasi Database Production (`003` s.d. `023`) Sebelum Start Build Baru
 
 Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** saat `system-qgate` masih dalam kondisi `stop`.  
 *(Bisa dijalankan dari checkout source `development` yang sudah punya dependency `tsx`, misalnya `D:\itsp-scanner-qa-dev\server` atau checkout temp di server, dengan target `MIGRATION_DATABASE_URL` ke DB **produksi `system_qgate`**.)*
@@ -109,7 +129,7 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
    - Jika `003` menampilkan akun pada `"unknown"`, selesaikan dulu mapping `role` akun legacy tersebut sebelum `apply`.
    - Jika `004` melaporkan `"ready": false` beserta daftar `conflicts`, rapikan dulu duplikat kapitalisasi identifier di tabel `users` sebelum `apply`.
 
-3. **Apply seluruh migrasi `003`–`019` secara berurutan:**
+3. **Apply seluruh migrasi `003`–`020` secara berurutan, lalu jalankan SQL `021`–`023`:**
    ```powershell
    $migrations = @(
      "scripts/migrations/run.ts",
@@ -142,6 +162,21 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
      if ($LASTEXITCODE -ne 0) { throw "Apply gagal pada $mig" }
    }
 
+   # Jalankan 3 file SQL idempoten terbaru (021, 022, 023) sebagai <DB_OWNER_PROD>
+   $sqlMigrations = @(
+     "scripts/migrations/021_concurrency_indexes.up.sql",
+     "scripts/migrations/022_scrap_reports.up.sql",
+     "scripts/migrations/023_qgate_chain_foundation.up.sql"
+   )
+
+   foreach ($sqlFile in $sqlMigrations) {
+     Write-Host "=== APPLY SQL: $sqlFile ==="
+     & "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+       -h 127.0.0.1 -p 5432 -U <DB_OWNER_PROD> -d system_qgate `
+       -v ON_ERROR_STOP=1 -f $sqlFile
+     if ($LASTEXITCODE -ne 0) { throw "SQL gagal pada $sqlFile" }
+   }
+
    # Hapus env var migrasi setelah selesai
    Remove-Item Env:MIGRATION_DATABASE_URL -ErrorAction SilentlyContinue
    ```
@@ -156,7 +191,7 @@ Jalankan migrasi secara berurutan terhadap database produksi **`system_qgate`** 
 5. **Verifikasi read-only hasil migrasi di `system_qgate`:**
    ```sql
    SELECT id, applied_at FROM qgate_schema_migrations ORDER BY id;
-   -- Cek 003 sampai 017, 019_inspection_replacement, dan 020_replacement_approval_admin_qc. Bootstrap 018, index concurrency 021, serta tabel & menu Laporan Scrap 022 (`scrap_reports`, `scrap.module`) dibuat idempoten saat startup server atau lewat SQL `021_concurrency_indexes.up.sql` & `022_scrap_reports.up.sql`.
+   -- Cek 003 sampai 017, 019_inspection_replacement, dan 020_replacement_approval_admin_qc. Bootstrap 018, index concurrency 021, tabel & menu Laporan Scrap 022 (`scrap_reports`, `scrap.module`), serta fondasi Q-Gate Chain 023 (`process_flow_templates`, `process_flow_stages`, `ng_type_origin_defaults`, `customer_delivery_logs`) dibuat idempoten saat startup server atau lewat SQL `021`/`022`/`023`.
 
    SELECT key, parent_key, route, is_available FROM menu_registry ORDER BY sort_order, key;
    -- Semua menu termasuk subnav KIIC/GIIC (videos, scan_logs, workstations, master, import.excel, barcodes) harus is_available = true
@@ -213,10 +248,13 @@ git push origin main
    - Menu **Manajemen Role**, **User Management** (termasuk untuk Admin QC), **Data Master KIIC/GIIC**, **Cetak Barcode KIIC/GIIC**, **Input Inspeksi**, **Riwayat Input**, **Import Excel**, **Dashboard Inspeksi**, dan **Audit Log** tampil sesuai role
    - Scan barcode di workstation tetap memutar seluruh video SOP lama di `uploads/` tanpa error dan tanpa duplikasi folder
    - Di **Input Inspeksi**: scan barcode Area Kerja mengisi otomatis, QGate wajib dipilih dahulu, upload foto (<=1 MB, maks. 3 foto) dan mode **SME Check** berjalan mulus
-   - Di **Data Master**: penautan Part ↔ Subpart ↔ Jenis NG ↔ Area Kerja via pencarian & scan QR/Barcode tersimpan akurat
+   - Di **Data Master & Alur Q-Gate Chain**: penautan Part <-> Subpart <-> Jenis NG <-> Area Kerja via pencarian & scan QR/Barcode tersimpan akurat; halaman `/qgate-chain` bisa dibuka semua role non-Operator, dapat menyusun drag-and-drop urutan Area, dan langsung tercermin di panel **Q-Gate Chain Analytics** pada `/inspection-dashboard`
+   - Di **Laporan Scrap (`/scrap`)**: Operator bisa input dengan tanggal otomatis hari ini & edit dalam 24 jam; non-Operator bisa ubah tanggal, melihat seluruh riwayat, edit, hapus, dan ekspor Excel
+   - Di **Unduh APK (`/download-app`)**: menampilkan versi **v2.0.27 (29)** dan dapat dipasang menimpa versi sebelumnya tanpa uninstall (*in-place update*)
+   - Di **Panduan & SOP (`/sop`)**: dapat dibuka & diunduh PDF v2.0.27 oleh Super Admin
    - Client IP pada log tetap terbaca IP PC operator (bukan `127.0.0.1` jika di belakang IIS + `TRUST_PROXY=1`)
-3. *(Opsional)* Setelah rilis stabil, lengkapi Master Part/Subpart/QGate/Area Customer dan penempatan operator (`KIIC`/`GIIC`/`CUSTOMER`) lewat UI `/master` dan `/users` di produksi.
-4. *(Jika perlu APK terbaru di HP/Honeywell EDA52)* Jalankan workflow **Build Android APK** atau compile Gradle `assembleDebug` dan perbarui file `.apk` + `release.json` di `server/apk-releases/`.
+3. *(Opsional)* Setelah rilis stabil, lengkapi Master Part/Subpart/QGate/Area Customer, Template Alur Q-Gate Chain, Default Area Asal per Jenis NG, dan penempatan operator (`KIIC`/`GIIC`/`CUSTOMER`) lewat UI `/master`, `/qgate-chain`, dan `/users` di produksi.
+4. *(Verifikasi APK di HP/Honeywell EDA52)* File `server/apk-releases/System-QGate.apk` (`v2.0.27` / `versionCode 29`) sudah disertakan dalam rilis; jika perlu build ulang di kemudian hari, gunakan keystore yang sama dan naikkan `versionCode +1`.
 
 ---
 

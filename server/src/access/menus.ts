@@ -18,6 +18,17 @@ export function hasMenuPermission(permissions: readonly string[], key: string, r
         (key === 'scrap.module' &&
             permissions.some((p) =>
                 ['scrap.create', 'scrap.view', 'scrap.edit', 'scrap.delete', 'scrap.export', 'scrap.manage'].includes(p)
+            )) ||
+        (key === 'qgate_chain.module' &&
+            permissions.some((p) =>
+                [
+                    'qgate_chain.view',
+                    'qgate_chain.create',
+                    'qgate_chain.edit',
+                    'qgate_chain.delete',
+                    'qgate_chain.export',
+                    'master.manage',
+                ].includes(p)
             ))
     );
 }

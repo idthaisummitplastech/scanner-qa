@@ -51,6 +51,15 @@ import {
     normalizeTarget,
     previewMasterImport,
 } from '../irq/masterImport';
+import {
+    assignPartsToFlowTemplate,
+    createFlowTemplate,
+    deleteFlowTemplate,
+    listFlowTemplates,
+    listNgOriginDefaults,
+    saveNgOriginDefaults,
+    updateFlowTemplate,
+} from '../irq/flowTemplates';
 
 const router = Router();
 router.use(requireAuth, requirePermission('master.manage', 'master'));
@@ -629,6 +638,92 @@ router.get('/import/status/:operation', async (req, res) => {
             success: true,
             status: result.rowCount ? 'completed' : 'unknown',
             receipt: result.rows[0] || null,
+        });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── Process Flow Templates (Q-Gate Chain Routing) ─── */
+router.get('/flow-templates', async (req, res) => {
+    try {
+        const items = await listFlowTemplates(req.query as Record<string, unknown>);
+        res.json({ success: true, items });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/flow-templates', async (req, res) => {
+    try {
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            createFlowTemplate(db, actor.id, (req.body || {}) as Record<string, unknown>)
+        );
+        res.status(201).json({ success: true, item, message: 'Template alur Q-Gate berhasil dibuat.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/flow-templates/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const item = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            updateFlowTemplate(db, actor.id, idParam, (req.body || {}) as Record<string, unknown>)
+        );
+        res.json({ success: true, item, message: 'Template alur Q-Gate berhasil diperbarui.' });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.delete('/flow-templates/:id', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const deleted = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            deleteFlowTemplate(db, actor.id, idParam)
+        );
+        res.json({ success: true, deleted, message: `Template "${deleted.name}" berhasil dihapus.` });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.post('/flow-templates/:id/assign-parts', async (req, res) => {
+    try {
+        const idParam = (req.params as { id?: string }).id;
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            assignPartsToFlowTemplate(db, actor.id, idParam, (req.body || {}) as Record<string, unknown>)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: `${result.updated_count} Part Number berhasil ditautkan ke template alur.`,
+        });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+/* ─── NG Type Default Origin Area per Plant ─── */
+router.get('/ng-origin-defaults', async (req, res) => {
+    try {
+        const data = await listNgOriginDefaults(req.query as Record<string, unknown>);
+        res.json({ success: true, ...data });
+    } catch (e) {
+        respondError(res, e);
+    }
+});
+
+router.put('/ng-origin-defaults', async (req, res) => {
+    try {
+        const result = await mutation(req.user!.id, 'master.manage', 'master', (db, actor) =>
+            saveNgOriginDefaults(db, actor.id, (req.body || {}) as Record<string, unknown>)
+        );
+        res.json({
+            success: true,
+            ...result,
+            message: `${result.saved} pemetaan default area asal NG berhasil disimpan.`,
         });
     } catch (e) {
         respondError(res, e);

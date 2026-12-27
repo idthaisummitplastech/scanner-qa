@@ -42,6 +42,8 @@ export class InspectionValidationError extends AccessError {
     }
 }
 
+export type DefectDisposition = 'UNSPECIFIED' | 'SCRAP' | 'REWORK' | 'SORTING' | 'CONCESSION';
+
 export interface ValidatedDefect {
     ng_type_id: number;
     ng_type_name_snapshot: string;
@@ -50,6 +52,9 @@ export interface ValidatedDefect {
     subpart_id: number | null;
     subpart_name_snapshot: string;
     specified_ng_part: string;
+    origin_area_id?: number | null;
+    origin_area_name_snapshot?: string;
+    disposition?: DefectDisposition;
     keep_photo_ids: number[];
     staged_photos: StagedPhotoMeta[];
 }
@@ -226,6 +231,10 @@ export interface ValidatedLine {
     total_ok: number;
     total_ng: number;
     total_instant_repair: number;
+    is_first_pass?: boolean;
+    lot_no?: string;
+    kanban_id?: string;
+    do_number?: string;
     replacement?: LineReplacement;
     remarks: string;
     defects: ValidatedDefect[];
@@ -728,6 +737,7 @@ export async function validateAndResolveInspectionPayload(
     const requestedMethodIds = new Set<number>();
     const requestedNgTypeIds = new Set<number>();
     const requestedSubpartIds = new Set<number>();
+    const requestedOriginAreaIds = new Set<number>();
 
     for (const rawLine of rawLines) {
         if (!rawLine || typeof rawLine !== 'object') continue;
@@ -744,8 +754,10 @@ export async function validateAndResolveInspectionPayload(
                 const dObj = rawDef as Record<string, unknown>;
                 const ngId = parseStrictPositiveInt(dObj.ng_type_id);
                 const defSpId = parseStrictPositiveInt(dObj.subpart_id);
+                const origAreaId = parseStrictPositiveInt(dObj.origin_area_id);
                 if (ngId) requestedNgTypeIds.add(ngId);
                 if (defSpId) requestedSubpartIds.add(defSpId);
+                if (origAreaId) requestedOriginAreaIds.add(origAreaId);
             }
         }
     }
@@ -798,6 +810,34 @@ export async function validateAndResolveInspectionPayload(
     const subpartMap = new Map<number, { id: number; name: string; plant: string; is_active: boolean }>(
         (subpartsRes.rows as { id: number; name: string; plant: string; is_active: boolean }[]).map((s) => [s.id, s])
     );
+
+    const originAreaMap = new Map<number, { id: number; name: string }>();
+    const ngDefaultOriginMap = new Map<number, { id: number; name: string }>();
+    if (requestedOriginAreaIds.size) {
+        const oaRes = await db.query(
+            'SELECT id, name FROM inspection_working_areas WHERE id = ANY($1::int[])',
+            [[...requestedOriginAreaIds]]
+        );
+        for (const row of oaRes.rows as { id: number; name: string }[]) {
+            originAreaMap.set(row.id, row);
+        }
+    }
+    if (requestedNgTypeIds.size && (plant === 'KIIC' || plant === 'GIIC')) {
+        try {
+            const defOrigRes = await db.query(
+                `SELECT d.ng_type_id, a.id AS area_id, a.name AS area_name
+                 FROM ng_type_origin_defaults d
+                 JOIN inspection_working_areas a ON a.id = d.origin_area_id
+                 WHERE d.plant = $1 AND d.ng_type_id = ANY($2::int[])`,
+                [plant, [...requestedNgTypeIds]]
+            );
+            for (const row of defOrigRes.rows as { ng_type_id: number; area_id: number; area_name: string }[]) {
+                ngDefaultOriginMap.set(row.ng_type_id, { id: row.area_id, name: row.area_name });
+            }
+        } catch {
+            // Optional table before Migration 023
+        }
+    }
 
     const validatedLines: ValidatedLine[] = [];
 
@@ -1122,6 +1162,26 @@ export async function validateAndResolveInspectionPayload(
             const specifiedText =
                 cleanText(d.specified_ng_part, 200) || (defSubpartRow ? defSubpartRow.name : '');
 
+            const reqOriginId = parseStrictPositiveInt(d.origin_area_id);
+            const resolvedOrigin = reqOriginId
+                ? originAreaMap.get(reqOriginId) || null
+                : ngType
+                  ? ngDefaultOriginMap.get(ngType.id) || null
+                  : null;
+            const rawDisp = typeof d.disposition === 'string' ? d.disposition.trim().toUpperCase() : '';
+            const validDispositions = new Set<DefectDisposition>([
+                'UNSPECIFIED',
+                'SCRAP',
+                'REWORK',
+                'SORTING',
+                'CONCESSION',
+            ]);
+            const disposition: DefectDisposition = validDispositions.has(rawDisp as DefectDisposition)
+                ? (rawDisp as DefectDisposition)
+                : ngQty !== null && repairOkQty !== null && ngQty > 0 && repairOkQty === ngQty
+                  ? 'REWORK'
+                  : 'UNSPECIFIED';
+
             if (ngType && ngQty !== null && repairOkQty !== null) {
                 validatedDefects.push({
                     ng_type_id: ngType.id,
@@ -1131,6 +1191,9 @@ export async function validateAndResolveInspectionPayload(
                     subpart_id: defSubpartRow ? defSubpartRow.id : null,
                     subpart_name_snapshot: defSubpartRow ? defSubpartRow.name : '',
                     specified_ng_part: specifiedText,
+                    origin_area_id: resolvedOrigin ? resolvedOrigin.id : null,
+                    origin_area_name_snapshot: resolvedOrigin ? resolvedOrigin.name : '',
+                    disposition,
                     keep_photo_ids: defKeepPhotoIds,
                     staged_photos: defStagedPhotos,
                 });
@@ -1167,6 +1230,10 @@ export async function validateAndResolveInspectionPayload(
         }
 
         if (method && part && totalOk !== null && totalNg !== null && totalRepair !== null) {
+            const isFirstPass = l.is_first_pass === undefined ? true : Boolean(l.is_first_pass);
+            const lotNo = cleanText(l.lot_no, 80);
+            const kanbanId = cleanText(l.kanban_id, 80);
+            const doNumber = cleanText(l.do_number, 80);
             validatedLines.push({
                 line_order: i + 1,
                 method_id: method.id,
@@ -1184,6 +1251,10 @@ export async function validateAndResolveInspectionPayload(
                 total_ok: totalOk,
                 total_ng: totalNg,
                 total_instant_repair: totalRepair,
+                is_first_pass: isFirstPass,
+                lot_no: lotNo,
+                kanban_id: kanbanId,
+                do_number: doNumber,
                 replacement,
                 remarks,
                 defects: validatedDefects,

@@ -1,11 +1,12 @@
 # Dokumentasi Lengkap SQL & Migrasi Database Production (`system_qgate`)
 
-Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`019`), grant, verifikasi, dan rollback** yang wajib diikuti saat menaikkan branch `development` ke `main` (Production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`) agar **tidak terjadi error** saat startup maupun operasional.
+Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`023`), grant, verifikasi, dan rollback** yang wajib diikuti saat menaikkan branch `development` ke `main` (Production: `D:\itsp-scanner-qa`, port `:3010`, database `system_qgate`) agar **tidak terjadi error** saat startup maupun operasional.
 
 > **Penting:**
-> - Workflow Production ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) **TIDAK** menjalankan migrasi database otomatis.
-> - Jalankan dokumen ini secara berurutan **Tahap 0 → Tahap 6** sebelum melakukan merge & push ke branch `main`.
-> - Semua query di bawah telah diuji pada PostgreSQL dan bersifat aman bagi **video SOP & folder eksisting** di Production.
+> - Workflow Production ([`.github/workflows/deploy-pm2-windows.yml`](../.github/workflows/deploy-pm2-windows.yml)) **TIDAK** menjalankan migrasi database `003`–`020` secara otomatis.
+> - Migrasi `021`, `022`, dan `023` memiliki auto-bootstrap idempoten saat startup server (`ensurePhase3Bootstrap`), **NAMUN di Production tetap WAJIB dijalankan lebih dulu lewat `psql` sebagai `<DB_OWNER_PROD>`** sebelum menjalankan `GRANT` (Tahap 4), agar user aplikasi non-owner (`<DB_APP_USER_PROD>`) tidak pernah terkena error `42501 permission denied` / `must be owner of table`.
+> - Jalankan dokumen ini secara berurutan **Tahap 0 -> Tahap 6** sebelum melakukan merge & push ke branch `main`.
+> - Semua query di bawah telah diuji pada PostgreSQL dan bersifat aman bagi **video SOP, riwayat inspeksi, dan folder eksisting** di Production (100% *backward-compatible*).
 
 ---
 
@@ -19,7 +20,7 @@ Dokumen ini berisi **seluruh query SQL audit, persiapan, migrasi (`001`–`019`)
 | 4 | Aplikasi gagal baca/tulis tabel baru (`42501 permission denied for table ...`) setelah migrasi | Jalankan `GRANT` tabel & sequence untuk `<DB_APP_USER_PROD>` sesudah migrasi selesai (Tahap 4). |
 | 5 | Form Input Inspeksi menolak submit karena belum ada QGate aktif | Verifikasi `inspection_qgates` di KIIC & GIIC aktif pasca migrasi `010` (Tahap 5). |
 | 6 | Folder video SOP eksisting di Prod tertimpa/duplikat saat Part Master ditambah/diimpor | `ensureBarcodeFolderForPart` memeriksa `lower(barcode)` terlebih dulu; Pre-Flight & Post-Check memverifikasi jumlah `barcode_folders` & `folder_videos` tetap utuh. |
-| 7 | Checksum mismatch di `qgate_schema_migrations` | Gunakan runner `tsx` resmi (`003`–`019`) dengan `MIGRATION_DATABASE_URL`, **bukan** copy-paste `.up.sql` mentah saja. |
+| 7 | Checksum mismatch di `qgate_schema_migrations` | Gunakan runner `tsx` resmi (`003`–`020`) dengan `MIGRATION_DATABASE_URL`, lalu jalankan SQL idempoten `021`–`023` sebagai `<DB_OWNER_PROD>`, **bukan** copy-paste `.up.sql` `003`–`020` mentah saja. |
 
 ---
 
@@ -181,14 +182,16 @@ COMMIT;
 
 ---
 
-## Tahap 3 — Eksekusi Migrasi `003` s.d. `019` (Wajib Via Runner `tsx`)
+## Tahap 3 — Eksekusi Migrasi `003` s.d. `023` (Runner `tsx` `003`–`020` + SQL Idempoten `021`–`023`)
 
-Gunakan runner resmi di `server/scripts/migrations/` karena:
+Gunakan runner resmi di `server/scripts/migrations/` untuk `003`–`020` karena:
 - Melakukan **`dry-run` validasi** sebelum menulis ke DB.
 - Memakai **`pg_advisory_xact_lock`** + transaksi atomik (`BEGIN`/`COMMIT`/`ROLLBACK`).
 - Mencatat checksum resmi ke tabel **`qgate_schema_migrations`** dan bersifat **idempotent** (aman dijalankan ulang).
 
-### Peta Lengkap 17 Migrasi (`003` → `019`)
+Setelah `003`–`020` sukses, langsung lanjutkan dengan menjalankan 3 file SQL idempoten `021`, `022`, dan `023` sebagai `<DB_OWNER_PROD>` (Langkah C di bawah).
+
+### Peta Lengkap 21 Migrasi (`003` -> `023`)
 
 | No | ID Migrasi | Runner Script | Perubahan Skema Utama |
 | :-: | :--- | :--- | :--- |
@@ -212,6 +215,7 @@ Gunakan runner resmi di `server/scripts/migrations/` karena:
 | 020 | `020_replacement_approval_admin_qc` | `run-replacement-approval-admin-qc.ts` | Tambah indeks parsial `inspection_lines_replacement_req_idx` untuk notifikasi & antrean Form C serta berikan izin `inspection.approve` ke role sistem **Admin QC** (selain Supervisor & Super Admin). |
 | 021 | `021_concurrency_indexes` | Auto-bootstrap (`ensurePhase3Bootstrap`) / SQL `021_concurrency_indexes.up.sql` | Tambah 4 composite/partial index performa tinggi untuk concurrency (`inspection_lines_part_number_batch_idx`, `inspection_batches_active_plant_date_idx`, `inspection_edit_requests_batch_status_idx`, `inspection_line_defects_ng_line_idx`). |
 | 022 | `022_scrap_reports` | Auto-bootstrap (`ensurePhase3Bootstrap`) / SQL `022_scrap_reports.up.sql` | Buat tabel `scrap_reports`, index tanggal/plant/part number, grup izin CRUD + Export `scrap` (`scrap.create` untuk semua role aktif termasuk Operator dengan tanggal terkunci hari ini; `scrap.view`, `scrap.edit`, `scrap.delete`, `scrap.export` untuk selain Operator), serta menu `scrap.module` (**Laporan Scrap** `/scrap`). |
+| 023 | `023_qgate_chain_foundation` | SQL `023_qgate_chain_foundation.up.sql` + Auto-bootstrap (`ensurePhase3Bootstrap`) | Fondasi Q-Gate Chain (*backward-compatible*): tabel `process_flow_templates`, `process_flow_stages`, `ng_type_origin_defaults`, `customer_delivery_logs`; kolom `part_variants.flow_template_id`, `inspection_lines.(is_first_pass, lot_no, kanban_id, do_number)`, `inspection_line_defects.(origin_area_id, origin_area_name_snapshot, disposition)`, `scrap_reports.(origin_area_id, origin_area_name_snapshot)`; seed starter template & default origin NG; grup izin CRUD+Export `qgate_chain` (`qgate_chain.view/create/edit/delete/export`) & menu `qgate_chain.module` (`/qgate-chain`, default aktif untuk seluruh role selain Operator). |
 
 ### Perintah Eksekusi di PowerShell Server Production
 
@@ -229,7 +233,7 @@ $env:MIGRATION_DATABASE_URL = "postgresql://<DB_OWNER_PROD>:<PASSWORD_OWNER>@127
 # - 003: "unknown": []
 # - 004: "ready": true
 
-# Langkah B: Apply berurutan 003 s.d. 019 (masing-masing dry-run lalu apply)
+# Langkah B: Apply berurutan 003 s.d. 020 (masing-masing dry-run lalu apply)
 $migrations = @(
   "scripts/migrations/run.ts",
   "scripts/migrations/run-administration.ts",
@@ -261,9 +265,34 @@ foreach ($mig in $migrations) {
   if ($LASTEXITCODE -ne 0) { throw "Apply gagal pada $mig" }
 }
 
+# Langkah C: Apply 3 migrasi SQL idempoten terbaru (021, 022, 023) sebagai <DB_OWNER_PROD>
+# Catatan: Aman dijalankan berulang kali (IF NOT EXISTS / ON CONFLICT DO NOTHING).
+$sqlMigrations = @(
+  "scripts/migrations/021_concurrency_indexes.up.sql",
+  "scripts/migrations/022_scrap_reports.up.sql",
+  "scripts/migrations/023_qgate_chain_foundation.up.sql"
+)
+
+foreach ($sqlFile in $sqlMigrations) {
+  Write-Host "=== APPLY SQL: $sqlFile ==="
+  & "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+    -h 127.0.0.1 -p 5432 -U <DB_OWNER_PROD> -d system_qgate `
+    -v ON_ERROR_STOP=1 -f $sqlFile
+  if ($LASTEXITCODE -ne 0) { throw "SQL gagal pada $sqlFile" }
+}
+
 # Bersihkan env var migrasi setelah selesai
 Remove-Item Env:MIGRATION_DATABASE_URL -ErrorAction SilentlyContinue
 ```
+
+> **Alternatif via pgAdmin (Jika Tidak Memakai `psql.exe`):**  
+> Setelah Langkah B (`003`–`020`) selesai, buka Query Tool di pgAdmin sebagai `<DB_OWNER_PROD>` pada database `system_qgate`, lalu jalankan berurutan isi 3 file berikut:
+> 1. `server/scripts/migrations/021_concurrency_indexes.up.sql`
+> 2. `server/scripts/migrations/022_scrap_reports.up.sql`
+> 3. `server/scripts/migrations/023_qgate_chain_foundation.up.sql`
+>
+> **Jika Production Sudah Berada di Migrasi `020` (Upgrade Incremental dari Rilis Sebelumnya):**  
+> Cukup lakukan backup Tahap 1, lalu langsung jalankan **Langkah C (`021`, `022`, `023`)** dan **Tahap 4.1 (`GRANT`)** + **Tahap 5 (Verifikasi)**. Tidak perlu mengulang `003`–`020` karena semuanya sudah tercatat di `qgate_schema_migrations`.
 
 ---
 
@@ -400,9 +429,49 @@ SELECT
   to_regclass('public.cars_reports') IS NOT NULL AS has_cars_reports,
   to_regclass('public.cars_report_attachments') IS NOT NULL AS has_cars_attachments,
   (SELECT count(*) FROM cars_templates WHERE is_active = true) AS active_cars_templates;
+
+-- 5.10 Cek index concurrency (021) & modul Laporan Scrap (022)
+-- EKSPEKTASI: 4 index concurrency ada, tabel scrap_reports ada, 5 izin scrap.* ada,
+-- dan Operator hanya punya scrap.create (TIDAK punya scrap.view/edit/delete/export)
+SELECT indexname
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname IN (
+    'inspection_lines_part_number_batch_idx',
+    'inspection_batches_active_plant_date_idx',
+    'inspection_edit_requests_batch_status_idx',
+    'inspection_line_defects_ng_line_idx'
+  )
+ORDER BY indexname;
+
+SELECT
+  to_regclass('public.scrap_reports') IS NOT NULL AS has_scrap_reports,
+  (SELECT count(*) FROM permissions WHERE permission_group = 'scrap') AS scrap_perm_count,
+  (SELECT count(*) FROM menu_registry WHERE key = 'scrap.module' AND is_active AND is_available) AS scrap_menu_active;
+
+-- 5.11 Cek fondasi Q-Gate Chain (023) & RBAC Alur Q-Gate Chain
+-- EKSPEKTASI: 4 tabel chain ada, starter templates >= 5, menu qgate_chain.module aktif,
+-- 5 izin qgate_chain.* aktif, dan Operator TIDAK memiliki qgate_chain.*
+SELECT
+  to_regclass('public.process_flow_templates') IS NOT NULL AS has_flow_templates,
+  to_regclass('public.process_flow_stages') IS NOT NULL AS has_flow_stages,
+  to_regclass('public.ng_type_origin_defaults') IS NOT NULL AS has_ng_origin_defaults,
+  to_regclass('public.customer_delivery_logs') IS NOT NULL AS has_delivery_logs,
+  (SELECT count(*) FROM process_flow_templates WHERE is_active = true) AS active_flow_templates,
+  (SELECT count(*) FROM permissions WHERE permission_group = 'qgate_chain') AS qgate_chain_perm_count,
+  (SELECT count(*) FROM menu_registry WHERE key = 'qgate_chain.module' AND is_active AND is_available) AS qgate_chain_menu_active;
+
+-- Pastikan Operator TIDAK memiliki izin qgate_chain.* atau scrap.view/delete/export
+SELECT r.name AS role_name, array_agg(p.key ORDER BY p.key) AS chain_and_scrap_perms
+FROM roles r
+JOIN role_permissions rp ON rp.role_id = r.id
+JOIN permissions p ON p.id = rp.permission_id
+WHERE p.permission_group IN ('scrap', 'qgate_chain')
+GROUP BY r.name
+ORDER BY r.name;
 ```
 
-Jika **5.1 s.d. 5.8** semuanya cocok 100%, barulah lanjutkan merge `development` → `main` dan push ke `origin/main` sesuai [`docs/merge-to-main-checklist.md`](./merge-to-main-checklist.md) Fase 4!
+Jika **5.1 s.d. 5.11** semuanya cocok 100%, barulah lanjutkan merge `development` -> `main` dan push ke `origin/main` sesuai [`docs/merge-to-main-checklist.md`](./merge-to-main-checklist.md) Fase 4!
 
 ---
 

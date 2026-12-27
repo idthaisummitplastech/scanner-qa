@@ -1609,8 +1609,38 @@ export async function getIrqOptionsForActor(
         customerWorkingAreaName = (uRes.rows[0]?.area_name as string | null) ?? null;
     }
 
+    let originAreas: Array<Record<string, unknown>> = workingAreas as Array<Record<string, unknown>>;
+    let ngOriginDefaults: Record<string, number> = {};
+    try {
+        const effectivePlantForDefaults = plant || (actor.plant === 'GIIC' ? 'GIIC' : 'KIIC');
+        const [allAreasRes, defMapRes] = await Promise.all([
+            db.query(
+                `SELECT id, code, name, area_type, ${hasExt ? 'site_plant' : 'plant AS site_plant'}
+                 FROM inspection_working_areas
+                 WHERE is_active = true
+                 ORDER BY sort_order ASC, lower(name) ASC, id ASC`
+            ),
+            db.query(
+                `SELECT ng_type_id, origin_area_id
+                 FROM ng_type_origin_defaults
+                 WHERE plant = $1`,
+                [effectivePlantForDefaults]
+            ),
+        ]);
+        originAreas = allAreasRes.rows;
+        const mapObj: Record<string, number> = {};
+        for (const r of defMapRes.rows) {
+            mapObj[String(r.ng_type_id)] = Number(r.origin_area_id);
+        }
+        ngOriginDefaults = mapObj;
+    } catch {
+        // Table ng_type_origin_defaults may not exist yet in isolated pre-023 test schemas
+    }
+
     return {
         working_areas: workingAreas,
+        origin_areas: originAreas,
+        ng_origin_defaults: ngOriginDefaults,
         shifts: shifts.rows,
         inspection_types: inspectionTypes.rows,
         methods: methods.rows,

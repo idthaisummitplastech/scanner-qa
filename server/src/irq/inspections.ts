@@ -989,6 +989,29 @@ async function insertValidatedLines(
                 lineId,
             ]);
         }
+        const hasLineChainData =
+            line.is_first_pass === false ||
+            Boolean(line.lot_no) ||
+            Boolean(line.kanban_id) ||
+            Boolean(line.do_number);
+        if (hasLineChainData) {
+            try {
+                await db.query(
+                    `UPDATE inspection_lines
+                     SET is_first_pass = $1, lot_no = $2, kanban_id = $3, do_number = $4
+                     WHERE id = $5`,
+                    [
+                        line.is_first_pass !== false,
+                        line.lot_no || '',
+                        line.kanban_id || '',
+                        line.do_number || '',
+                        lineId,
+                    ]
+                );
+            } catch {
+                // Backward-compatible: ignore if pre-023 schema in isolated tests
+            }
+        }
         for (let dIdx = 0; dIdx < line.defects.length; dIdx++) {
             const defect = line.defects[dIdx];
             const defRes = options.hasDefectExt
@@ -1025,6 +1048,28 @@ async function insertValidatedLines(
                       ]
                   );
             const defectId = defRes.rows[0].id as number;
+            const hasDefChainData =
+                defect.origin_area_id != null ||
+                (defect.disposition && defect.disposition !== 'UNSPECIFIED');
+            if (hasDefChainData) {
+                try {
+                    await db.query(
+                        `UPDATE inspection_line_defects
+                         SET origin_area_id = $1,
+                             origin_area_name_snapshot = $2,
+                             disposition = $3
+                         WHERE id = $4`,
+                        [
+                            defect.origin_area_id ?? null,
+                            defect.origin_area_name_snapshot || '',
+                            defect.disposition || 'UNSPECIFIED',
+                            defectId,
+                        ]
+                    );
+                } catch {
+                    // Backward-compatible: ignore if pre-023 schema in isolated tests
+                }
+            }
             if (options.hasExt && options.hasDefectExt) {
                 const defKey = `${idx}:${dIdx}`;
                 const defFiles = options.newPhotosByDefect?.get(defKey) || [];

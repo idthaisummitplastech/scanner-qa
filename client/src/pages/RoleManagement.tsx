@@ -69,6 +69,7 @@ const buttonClass =
     'inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-700 text-sm hover:border-teal-500 disabled:opacity-40 disabled:cursor-not-allowed';
 
 const groupNames: Record<string, string> = {
+    qgate_chain: 'Alur Q-Gate Chain',
     scrap: 'Laporan Scrap',
     inspection: 'Inspeksi & Re-Occurrence',
     trouble: 'Trouble & CARS',
@@ -124,6 +125,11 @@ const permissionLabels: Record<string, string> = {
     'scrap.delete': 'Delete: Menghapus Laporan Scrap',
     'scrap.export': 'Export: Ekspor Excel Laporan Scrap',
     'scrap.manage': 'Kelola penuh Laporan Scrap (CRUD + Export)',
+    'qgate_chain.view': 'Read: Melihat Alur Q-Gate Chain & analitik',
+    'qgate_chain.create': 'Create: Membuat template alur Q-Gate & input Delivery/Claim',
+    'qgate_chain.edit': 'Update: Mengatur drag-and-drop alur, assign Part & default area asal NG',
+    'qgate_chain.delete': 'Delete: Menghapus template alur Q-Gate & log Delivery',
+    'qgate_chain.export': 'Export: Ekspor laporan Q-Gate Chain',
     'master.manage': 'Mengelola data master (CRUD)',
     'import.excel': 'Mengimpor data Excel',
     'session.monitor': 'Memantau user aktif Web & APK',
@@ -184,6 +190,17 @@ function has(owned: string[], required: string | null, key?: string) {
         (key === 'scrap.module' &&
             owned.some((p) =>
                 ['scrap.create', 'scrap.view', 'scrap.edit', 'scrap.delete', 'scrap.export', 'scrap.manage'].includes(p)
+            )) ||
+        (key === 'qgate_chain.module' &&
+            owned.some((p) =>
+                [
+                    'qgate_chain.view',
+                    'qgate_chain.create',
+                    'qgate_chain.edit',
+                    'qgate_chain.delete',
+                    'qgate_chain.export',
+                    'master.manage',
+                ].includes(p)
             ))
     );
 }

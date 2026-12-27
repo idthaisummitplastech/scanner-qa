@@ -18,6 +18,7 @@ import {
     QrCode,
     Trash2,
     CheckCircle2,
+    GitBranch,
     X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -30,9 +31,10 @@ import { DropdownMenu } from '../components/DropdownMenu';
 import { MasterLinkPicker, LinkOptionItem } from '../components/MasterLinkPicker';
 import { AreaPartLinkModal } from '../components/AreaPartLinkModal';
 import { QrBarcodeScannerModal } from '../components/QrBarcodeScannerModal';
+import { ProcessFlowBuilder } from '../components/ProcessFlowBuilder';
 import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
 
-type TabKey = 'parts' | 'subparts' | 'ng_types' | 'qgates' | 'areas' | 'references';
+type TabKey = 'parts' | 'subparts' | 'ng_types' | 'qgates' | 'areas' | 'flow_chain' | 'references';
 type PlantCode = 'KIIC' | 'GIIC';
 
 interface WorkingArea {
@@ -921,6 +923,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                     ['ng_types', 'Jenis NG', AlertTriangle],
                     ['qgates', 'Location', DoorOpen],
                     ['areas', 'Area Kerja', MapPin],
+                    ['flow_chain', 'Alur Q-Gate (Chain)', GitBranch],
                     ['references', 'Referensi', Sliders],
                 ] as const).map(([key, label, Icon]) => (
                     <button
@@ -945,7 +948,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             </nav>
 
             {/* Bulk Selection Action Bar */}
-            {selectedIds.length > 0 && tab !== 'references' && (
+            {selectedIds.length > 0 && tab !== 'references' && tab !== 'flow_chain' && (
                 <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-slate-800 dark:text-slate-100">
                         {selectedIds.length} data terpilih untuk aksi massal
@@ -2010,6 +2013,13 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                             </tbody>
                         </table>
                     </div>
+                </section>
+            )}
+
+            {/* Tab: Alur Q-Gate Chain (Drag-and-Drop Pipeline + Default Origin NG) */}
+            {tab === 'flow_chain' && (
+                <section className="rounded-2xl bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 p-4 md:p-5 shadow-xs">
+                    <ProcessFlowBuilder plant={plant} />
                 </section>
             )}
 

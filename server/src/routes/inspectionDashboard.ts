@@ -8,6 +8,13 @@ import {
     getInspectionDashboardRecords,
     getInspectionDashboardSummary,
 } from '../irq/dashboard';
+import { getQGateChainAnalytics } from '../irq/chainAnalytics';
+import {
+    createCustomerDeliveryLog,
+    deleteCustomerDeliveryLog,
+    listCustomerDeliveryLogs,
+} from '../irq/flowTemplates';
+import { isNonOperatorActor } from '../irq/reoccurrence';
 import { getActorScopeConstraint, isSystemSuperAdmin } from '../irq/validation';
 import { normalizePlacementPlantFilter } from '../irq/masters';
 
@@ -35,6 +42,78 @@ router.get('/records', async (req, res) => {
     try {
         const data = await getInspectionDashboardRecords(req.user!, req.query);
         return res.json({ success: true, ...data });
+    } catch (error) {
+        return respondError(res, error);
+    }
+});
+
+router.get('/chain', async (req, res) => {
+    try {
+        const data = await getQGateChainAnalytics(req.user!, req.query as Record<string, unknown>);
+        return res.json({ success: true, ...data });
+    } catch (error) {
+        return respondError(res, error);
+    }
+});
+
+router.get('/customer-delivery', async (req, res) => {
+    try {
+        const items = await listCustomerDeliveryLogs(req.query as Record<string, unknown>);
+        return res.json({ success: true, items });
+    } catch (error) {
+        return respondError(res, error);
+    }
+});
+
+router.post('/customer-delivery', async (req, res) => {
+    try {
+        if (!isNonOperatorActor(req.user!)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Hanya role selain Operator yang dapat mencatat Qty Delivery Customer.',
+            });
+        }
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            const item = await createCustomerDeliveryLog(
+                client,
+                req.user!,
+                (req.body || {}) as Record<string, unknown>
+            );
+            await client.query('COMMIT');
+            return res.status(201).json({ success: true, item });
+        } catch (err) {
+            await client.query('ROLLBACK').catch(() => undefined);
+            throw err;
+        } finally {
+            client.release();
+        }
+    } catch (error) {
+        return respondError(res, error);
+    }
+});
+
+router.delete('/customer-delivery/:id', async (req, res) => {
+    try {
+        if (!isNonOperatorActor(req.user!)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Hanya role selain Operator yang dapat menghapus Qty Delivery Customer.',
+            });
+        }
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            const deleted = await deleteCustomerDeliveryLog(client, req.user!.id, req.params.id);
+            await client.query('COMMIT');
+            return res.json({ success: true, deleted });
+        } catch (err) {
+            await client.query('ROLLBACK').catch(() => undefined);
+            throw err;
+        } finally {
+            client.release();
+        }
     } catch (error) {
         return respondError(res, error);
     }

@@ -48,6 +48,8 @@ interface ScrapReportRecord {
   customer: string;
   manufactured_by: string;
   check_area_code: string;
+  origin_area_id?: number | null;
+  origin_area_name_snapshot?: string;
   qty: number;
   notes: string;
   created_by: number | null;
@@ -139,6 +141,8 @@ export const ScrapPage: React.FC = () => {
     return up === 'GIIC' || up === 'CUSTOMER' ? up : 'KIIC';
   });
   const [notes, setNotes] = useState('');
+  const [originAreaId, setOriginAreaId] = useState('');
+  const [areaOptions, setAreaOptions] = useState<Array<{ id: number; name: string; code: string }>>([]);
   const [submitting, setSubmitting] = useState(false);
   const [lastSubmitted, setLastSubmitted] = useState<ScrapReportRecord | null>(null);
 
@@ -170,6 +174,7 @@ export const ScrapPage: React.FC = () => {
   const [editQty, setEditQty] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editPlant, setEditPlant] = useState<'KIIC' | 'GIIC' | 'CUSTOMER'>('KIIC');
+  const [editOriginAreaId, setEditOriginAreaId] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
@@ -187,6 +192,20 @@ export const ScrapPage: React.FC = () => {
       setReportDate(getJakartaTodayIso());
     }
   }, [canAdjustDate]);
+
+  // Load working areas for optional Area Asal Scrap dropdown
+  useEffect(() => {
+    if (!canCreate && !editingRow) return;
+    let active = true;
+    void apiRequest<{ items: Array<{ id: number; name: string; code: string }> }>('/scrap/areas')
+      .then((res) => {
+        if (active) setAreaOptions(Array.isArray(res.items) ? res.items : []);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canCreate, editingRow]);
 
   // Load scrap history (non-Operator only)
   const fetchHistory = useCallback(
@@ -394,6 +413,7 @@ export const ScrapPage: React.FC = () => {
           qty: parsedQty,
           report_date: effectiveDate,
           plant,
+          origin_area_id: originAreaId ? Number(originAreaId) : undefined,
           notes: notes.trim(),
         }),
       });
@@ -405,6 +425,7 @@ export const ScrapPage: React.FC = () => {
       setSelectedPart(null);
       setPartSearchQuery('');
       setQty('');
+      setOriginAreaId('');
       setNotes('');
       if (!canAdjustDate) {
         setReportDate(getJakartaTodayIso());
@@ -427,6 +448,7 @@ export const ScrapPage: React.FC = () => {
     setEditQty(String(row.qty));
     setEditDate(row.report_date);
     setEditPlant(row.plant);
+    setEditOriginAreaId(row.origin_area_id ? String(row.origin_area_id) : '');
     setEditNotes(row.notes || '');
     setEditSelectedPart(
       row.part_variant_id
@@ -483,6 +505,7 @@ export const ScrapPage: React.FC = () => {
           qty: parsedQty,
           report_date: canAdjustDate ? editDate : editingRow.report_date,
           plant: editPlant,
+          origin_area_id: editOriginAreaId ? Number(editOriginAreaId) : null,
           notes: editNotes.trim(),
         }),
       });
@@ -853,6 +876,27 @@ export const ScrapPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Area Asal Scrap (Opsional — terhubung ke Q-Gate Chain Final Scrap Rate) */}
+              {areaOptions.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Area Asal Scrap (Opsional)
+                  </label>
+                  <select
+                    value={originAreaId}
+                    onChange={(e) => setOriginAreaId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <option value="">-- Pilih Area Asal (mis. Injection / Painting / Assy) --</option>
+                    {areaOptions.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Notes */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -1055,6 +1099,11 @@ export const ScrapPage: React.FC = () => {
                               <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
                                 {row.part_number}
                               </span>
+                              {row.origin_area_name_snapshot && (
+                                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                  Asal: {row.origin_area_name_snapshot}
+                                </span>
+                              )}
                               {row.check_area_code && (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                   {row.check_area_code}
@@ -1395,6 +1444,26 @@ export const ScrapPage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {areaOptions.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Area Asal Scrap (Opsional)
+                  </label>
+                  <select
+                    value={editOriginAreaId}
+                    onChange={(e) => setEditOriginAreaId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <option value="">-- Tanpa Area Asal --</option>
+                    {areaOptions.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">

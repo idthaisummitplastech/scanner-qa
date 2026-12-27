@@ -252,6 +252,16 @@ async function runPhase3Bootstrap(database: Pick<Pool, 'query'> | PoolClient): P
                  WHERE r.is_active = true
                  ON CONFLICT DO NOTHING`
             );
+
+            // Migration 023 idempotent bootstrap: Q-Gate Chain Foundation
+            const chainSqlPath = path.resolve(
+                __dirname,
+                '../../scripts/migrations/023_qgate_chain_foundation.up.sql'
+            );
+            if (fs.existsSync(chainSqlPath)) {
+                const chainSql = fs.readFileSync(chainSqlPath, 'utf8');
+                await database.query(chainSql);
+            }
         }
 
         phase3Done = true;

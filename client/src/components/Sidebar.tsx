@@ -25,6 +25,7 @@ import {
   AlertTriangle,
   AlertOctagon,
   FileCheck2,
+  GitBranch,
   PackageX,
   Radio,
   Code2,
@@ -54,6 +55,7 @@ const OPS_KEYS = new Set([
   'reoccurrence.monitor',
   'trouble.registration',
   'cars.module',
+  'qgate_chain.module',
   'scrap.module',
   'inspection.dashboard',
 ]);
@@ -97,6 +99,7 @@ const ICON_BY_ROUTE: Record<string, typeof LayoutDashboard> = {
   '/reoccurrence': AlertOctagon,
   '/trouble-registration': AlertTriangle,
   '/cars': FileCheck2,
+  '/qgate-chain': GitBranch,
   '/scrap': PackageX,
   '/inspection-dashboard': BarChart3,
   '/imports': FileSpreadsheet,
