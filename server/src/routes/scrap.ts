@@ -194,17 +194,28 @@ function buildScrapFilterWhere(query: Record<string, unknown>) {
     }
 
     const rawFromDate = typeof query.from_date === 'string' ? query.from_date.trim() : '';
+    let fromDate: string | null = null;
     if (rawFromDate) {
-        const fromDate = validateIsoDateString(rawFromDate);
+        fromDate = validateIsoDateString(rawFromDate);
         if (!fromDate) return fail(400, 'Format Tanggal mulai tidak valid (YYYY-MM-DD).');
-        params.push(fromDate);
-        conditions.push(`s.report_date >= $${params.length}::date`);
     }
 
     const rawToDate = typeof query.to_date === 'string' ? query.to_date.trim() : '';
+    let toDate: string | null = null;
     if (rawToDate) {
-        const toDate = validateIsoDateString(rawToDate);
+        toDate = validateIsoDateString(rawToDate);
         if (!toDate) return fail(400, 'Format Tanggal akhir tidak valid (YYYY-MM-DD).');
+    }
+
+    if (fromDate && toDate && fromDate > toDate) {
+        return fail(400, 'Tanggal mulai tidak boleh lebih besar dari tanggal akhir.');
+    }
+
+    if (fromDate) {
+        params.push(fromDate);
+        conditions.push(`s.report_date >= $${params.length}::date`);
+    }
+    if (toDate) {
         params.push(toDate);
         conditions.push(`s.report_date <= $${params.length}::date`);
     }
@@ -503,6 +514,7 @@ router.get('/export', async (req, res) => {
             { header: 'Model', key: 'model', width: 16 },
             { header: 'Customer', key: 'customer', width: 18 },
             { header: 'Area', key: 'check_area_code', width: 12 },
+            { header: 'Area Asal (Origin)', key: 'origin_area_name_snapshot', width: 22 },
             { header: 'Qty Scrap (pcs)', key: 'qty', width: 16 },
             { header: 'Catatan', key: 'notes', width: 32 },
             { header: 'Pembuat Laporan', key: 'created_by_name', width: 22 },
@@ -534,6 +546,7 @@ router.get('/export', async (req, res) => {
                 model: row.model || '-',
                 customer: row.customer || '-',
                 check_area_code: row.check_area_code || '-',
+                origin_area_name_snapshot: row.origin_area_name_snapshot || '-',
                 qty,
                 notes: row.notes || '-',
                 created_by_name: row.created_by_name || '-',
@@ -550,6 +563,7 @@ router.get('/export', async (req, res) => {
             model: '',
             customer: '',
             check_area_code: '',
+            origin_area_name_snapshot: '',
             qty: totalQty,
             notes: '',
             created_by_name: '',
@@ -655,8 +669,8 @@ router.post('/', async (req, res) => {
                  VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                  RETURNING id, plant, to_char(report_date, 'YYYY-MM-DD') AS report_date,
                            part_variant_id, part_number, part_name, model, product_type,
-                           customer, manufactured_by, check_area_code, qty, notes,
-                           created_by, created_by_name, created_at, updated_at`,
+                           customer, manufactured_by, check_area_code, origin_area_id, origin_area_name_snapshot,
+                           qty, notes, created_by, created_by_name, created_at, updated_at`,
                 [
                     finalPlant,
                     payload.report_date,
@@ -869,8 +883,8 @@ router.put('/:id', async (req, res) => {
                  WHERE id = $13
                  RETURNING id, plant, to_char(report_date, 'YYYY-MM-DD') AS report_date,
                            part_variant_id, part_number, part_name, model, product_type,
-                           customer, manufactured_by, check_area_code, qty, notes,
-                           created_by, created_by_name, created_at, updated_at`,
+                           customer, manufactured_by, check_area_code, origin_area_id, origin_area_name_snapshot,
+                           qty, notes, created_by, created_by_name, created_at, updated_at`,
                 [
                     finalPlant,
                     finalReportDate,

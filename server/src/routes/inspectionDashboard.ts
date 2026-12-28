@@ -47,10 +47,31 @@ router.get('/records', async (req, res) => {
     }
 });
 
+function canCreateDeliveryLog(actor: { role_name?: string | null; permissions?: string[] }): boolean {
+    if (!isNonOperatorActor(actor as never)) return false;
+    if ((actor.role_name || '').trim().toLowerCase() === 'super admin') return true;
+    const perms = Array.isArray(actor.permissions) ? actor.permissions : [];
+    return perms.includes('qgate_chain.create') || perms.includes('master.manage');
+}
+
+function canDeleteDeliveryLog(actor: { role_name?: string | null; permissions?: string[] }): boolean {
+    if (!isNonOperatorActor(actor as never)) return false;
+    if ((actor.role_name || '').trim().toLowerCase() === 'super admin') return true;
+    const perms = Array.isArray(actor.permissions) ? actor.permissions : [];
+    return perms.includes('qgate_chain.delete') || perms.includes('master.manage');
+}
+
 router.get('/chain', async (req, res) => {
     try {
         const data = await getQGateChainAnalytics(req.user!, req.query as Record<string, unknown>);
-        return res.json({ success: true, ...data });
+        return res.json({
+            success: true,
+            ...data,
+            capabilities: {
+                can_create_delivery: canCreateDeliveryLog(req.user!),
+                can_delete_delivery: canDeleteDeliveryLog(req.user!),
+            },
+        });
     } catch (error) {
         return respondError(res, error);
     }
@@ -59,7 +80,14 @@ router.get('/chain', async (req, res) => {
 router.get('/customer-delivery', async (req, res) => {
     try {
         const items = await listCustomerDeliveryLogs(req.query as Record<string, unknown>);
-        return res.json({ success: true, items });
+        return res.json({
+            success: true,
+            items,
+            capabilities: {
+                can_create_delivery: canCreateDeliveryLog(req.user!),
+                can_delete_delivery: canDeleteDeliveryLog(req.user!),
+            },
+        });
     } catch (error) {
         return respondError(res, error);
     }
@@ -67,10 +95,10 @@ router.get('/customer-delivery', async (req, res) => {
 
 router.post('/customer-delivery', async (req, res) => {
     try {
-        if (!isNonOperatorActor(req.user!)) {
+        if (!canCreateDeliveryLog(req.user!)) {
             return res.status(403).json({
                 success: false,
-                message: 'Hanya role selain Operator yang dapat mencatat Qty Delivery Customer.',
+                message: 'Role Anda tidak memiliki izin mencatat Qty Delivery Customer (butuh izin qgate_chain.create).',
             });
         }
         const client = await pool.connect();
@@ -96,10 +124,10 @@ router.post('/customer-delivery', async (req, res) => {
 
 router.delete('/customer-delivery/:id', async (req, res) => {
     try {
-        if (!isNonOperatorActor(req.user!)) {
+        if (!canDeleteDeliveryLog(req.user!)) {
             return res.status(403).json({
                 success: false,
-                message: 'Hanya role selain Operator yang dapat menghapus Qty Delivery Customer.',
+                message: 'Role Anda tidak memiliki izin menghapus Qty Delivery Customer (butuh izin qgate_chain.delete).',
             });
         }
         const client = await pool.connect();

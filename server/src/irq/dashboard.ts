@@ -127,6 +127,10 @@ async function buildDashboardFilters(
         }
     }
 
+    if (from && to && from > to) {
+        fail(400, 'Tanggal mulai tidak boleh lebih besar dari tanggal akhir.');
+    }
+
     if (from) {
         params.push(from);
         conditions.push(`b.working_date >= $${params.length}::date`);

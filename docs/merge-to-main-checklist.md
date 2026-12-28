@@ -20,8 +20,8 @@ Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari 
 | **Pengganti Part & 5 Surat Jalan** | Checklist pengganti langsung per Detail Jenis NG (Ganti Part Utama / Spesifik Part NG + Qty), approval oleh Supervisor/Admin QC/Super Admin (nama approver tercatat), status pengiriman (`Belum Dikirim` / `Sudah Dikirim`), upload maks. 5 dokumen/foto Surat Jalan, serta SearchableSelect pada Temporary Action. | Migrasi `019` & `020` + direktori upload `uploads/` tulis-baca aktif. |
 | **Manajemen Role CRUD + Export** | Matriks hak akses `C | R | U | D | Export` per modul & preset cepat pada `/roles` (termasuk `scrap` & `qgate_chain`). | Tersinkron via migrasi `022` & `023`. |
 | **Hardening Concurrency & Anti-Lock** | Pool PostgreSQL + `statement_timeout`, `lock_timeout`, retry deadlock otomatis, I/O async non-blocking, 4 composite/partial indexes, serta banner auto-update PWA Service Worker. | Migrasi `021_concurrency_indexes` (tanpa perlu env var tambahan; tuning opsional tersedia di `server/src/config.ts`). |
-| **APK Android In-Place v2.0.27** | `applicationId` tetap `com.qgate.inspection`, `versionCode 29`, `versionName "2.0.27"`, signing keystore identik (update langsung tanpa uninstall), jembatan laser Honeywell EDA52 utuh. | File binary `server/apk-releases/System-QGate.apk` & `release.json` ikut terdeploy otomatis bersama repo. |
-| **SOP Pengguna Terbaru** | `docs/qa/SOP-Pengguna-System-QGate.md` & `.pdf` diperbarui hingga v2.0.27, dapat diunduh langsung oleh Super Admin melalui `/sop`. | Tersedia langsung di repo setelah deploy. |
+| **APK Android In-Place v2.0.28** | `applicationId` tetap `com.qgate.inspection`, `versionCode 30`, `versionName "2.0.28"`, signing keystore identik (update langsung tanpa uninstall), panel menu solid kontras tinggi & jembatan laser Honeywell EDA52 utuh. | File binary `server/apk-releases/System-QGate.apk` & `release.json` ikut terdeploy otomatis bersama repo. |
+| **SOP Pengguna Terbaru** | `docs/qa/SOP-Pengguna-System-QGate.md` & `.pdf` diperbarui hingga v2.0.28, dapat diunduh langsung oleh Super Admin melalui `/sop`. | Tersedia langsung di repo setelah deploy. |
 
 ---
 
@@ -44,7 +44,7 @@ Dokumen ini adalah runbook operasional sebelum dan sesudah melakukan merge dari 
    - **Permintaan Pengganti & Surat Jalan**: checklist pengganti langsung per Detail Jenis NG + Qty, approval oleh Admin QC/Supervisor/Super Admin dengan nama approver tercatat, status kirim (`Belum Dikirim` / `Sudah Dikirim`), serta upload maks. 5 foto/PDF Surat Jalan
    - **Dashboard Inspeksi (`/inspection-dashboard`)**: Panel **Q-Gate Chain Analytics** (5 KPI: Detection NG, True Origin, End-to-End First-Pass NG / RTY, Final Scrap NG Rate, Customer PPM; Diagram Alur Rantai dengan panah Escape merah; Matriks Cross-Tab Origin x Detection; modal input Delivery & Claim Customer; export Excel menyertakan sheet Q-Gate Chain)
    - **Import Excel Riwayat (`/imports/kiic`, `/imports/giic`)** & **Audit Log (`/audit`)** dengan filter KIIC/GIIC/Customer
-   - **APK Android v2.0.27 (`versionCode 29`)**: unduh di `/download-app`, pastikan menimpa versi lama tanpa uninstall (*in-place update*) dan laser Honeywell EDA52 berfungsi normal
+   - **APK Android v2.0.28 (`versionCode 30`)**: unduh di `/download-app`, pastikan menimpa versi lama tanpa uninstall (*in-place update*) dan laser Honeywell EDA52 berfungsi normal
 2. **Audit diff & kebersihan branch `development`:**
    ```powershell
    git fetch origin
@@ -250,11 +250,11 @@ git push origin main
    - Di **Input Inspeksi**: scan barcode Area Kerja mengisi otomatis, QGate wajib dipilih dahulu, upload foto (<=1 MB, maks. 3 foto) dan mode **SME Check** berjalan mulus
    - Di **Data Master & Alur Q-Gate Chain**: penautan Part <-> Subpart <-> Jenis NG <-> Area Kerja via pencarian & scan QR/Barcode tersimpan akurat; halaman `/qgate-chain` bisa dibuka semua role non-Operator, dapat menyusun drag-and-drop urutan Area, dan langsung tercermin di panel **Q-Gate Chain Analytics** pada `/inspection-dashboard`
    - Di **Laporan Scrap (`/scrap`)**: Operator bisa input dengan tanggal otomatis hari ini & edit dalam 24 jam; non-Operator bisa ubah tanggal, melihat seluruh riwayat, edit, hapus, dan ekspor Excel
-   - Di **Unduh APK (`/download-app`)**: menampilkan versi **v2.0.27 (29)** dan dapat dipasang menimpa versi sebelumnya tanpa uninstall (*in-place update*)
-   - Di **Panduan & SOP (`/sop`)**: dapat dibuka & diunduh PDF v2.0.27 oleh Super Admin
+   - Di **Unduh APK (`/download-app`)**: menampilkan versi **v2.0.28 (30)** dan dapat dipasang menimpa versi sebelumnya tanpa uninstall (*in-place update*)
+   - Di **Panduan & SOP (`/sop`)**: dapat dibuka & diunduh PDF v2.0.28 oleh Super Admin
    - Client IP pada log tetap terbaca IP PC operator (bukan `127.0.0.1` jika di belakang IIS + `TRUST_PROXY=1`)
 3. *(Opsional)* Setelah rilis stabil, lengkapi Master Part/Subpart/QGate/Area Customer, Template Alur Q-Gate Chain, Default Area Asal per Jenis NG, dan penempatan operator (`KIIC`/`GIIC`/`CUSTOMER`) lewat UI `/master`, `/qgate-chain`, dan `/users` di produksi.
-4. *(Verifikasi APK di HP/Honeywell EDA52)* File `server/apk-releases/System-QGate.apk` (`v2.0.27` / `versionCode 29`) sudah disertakan dalam rilis; jika perlu build ulang di kemudian hari, gunakan keystore yang sama dan naikkan `versionCode +1`.
+4. *(Verifikasi APK di HP/Honeywell EDA52)* File `server/apk-releases/System-QGate.apk` (`v2.0.28` / `versionCode 30`) sudah disertakan dalam rilis; jika perlu build ulang di kemudian hari, gunakan keystore yang sama dan naikkan `versionCode +1`.
 
 ---
 

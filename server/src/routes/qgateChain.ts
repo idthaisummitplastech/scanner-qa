@@ -77,17 +77,49 @@ router.get('/parts', async (req, res) => {
             return res.status(403).json({ success: false, message: 'Tidak memiliki izin melihat Part Alur Q-Gate Chain.' });
         }
         const plant = normalizePlantFilter(req.query.plant);
+        const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
         const params: unknown[] = [];
-        const conds: string[] = ['is_active = true'];
+        const conds: string[] = ['pv.is_active = true'];
         if (plant) {
             params.push(plant);
-            conds.push(`plant = $${params.length}`);
+            conds.push(`pv.plant = $${params.length}`);
+        }
+        let orderBySql = 'ORDER BY pv.part_number ASC, pv.id ASC';
+        if (q) {
+            params.push(q.toLowerCase());
+            const exactIdx = params.length;
+            params.push(`${q}%`);
+            const prefixIdx = params.length;
+            params.push(`%${q}%`);
+            const likeIdx = params.length;
+            conds.push(
+                `(lower(pv.part_number) = $${exactIdx}
+                  OR pv.part_number ILIKE $${likeIdx}
+                  OR pv.material_description ILIKE $${likeIdx}
+                  OR pv.model ILIKE $${likeIdx}
+                  OR pv.customer ILIKE $${likeIdx}
+                  OR pv.unique_code ILIKE $${likeIdx}
+                  OR EXISTS (
+                    SELECT 1 FROM part_barcode_aliases pba
+                    WHERE pba.part_variant_id = pv.id
+                      AND pba.is_active = true
+                      AND (lower(pba.barcode_value) = $${exactIdx} OR pba.barcode_value ILIKE $${likeIdx})
+                  ))`
+            );
+            orderBySql = `ORDER BY
+                CASE
+                    WHEN lower(pv.part_number) = $${exactIdx} THEN 0
+                    WHEN pv.part_number ILIKE $${prefixIdx} THEN 1
+                    ELSE 2
+                END ASC,
+                pv.part_number ASC,
+                pv.id ASC`;
         }
         const resParts = await pool.query(
-            `SELECT id, part_number, material_description, model, customer, plant, flow_template_id
-             FROM part_variants
+            `SELECT pv.id, pv.part_number, pv.material_description, pv.model, pv.customer, pv.plant, pv.flow_template_id
+             FROM part_variants pv
              WHERE ${conds.join(' AND ')}
-             ORDER BY part_number ASC, id ASC
+             ${orderBySql}
              LIMIT 500`,
             params
         );

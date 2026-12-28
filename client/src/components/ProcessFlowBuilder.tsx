@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertCircle,
     ArrowLeft,
@@ -175,60 +175,81 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
         setBuckets(groupStagesIntoBuckets(tpl.stages || []));
     }, []);
 
-    const loadAll = useCallback(async () => {
-        setLoading(true);
-        setError('');
-        try {
-            const [tplRes, areaRes, custAreaRes, ngRes] = await Promise.all([
-                apiRequest<{
-                    items: FlowTemplateItem[];
-                    capabilities?: { can_create: boolean; can_edit: boolean; can_delete: boolean };
-                }>(`/qgate-chain/flow-templates?plant=${plant}`),
-                apiRequest<{ items: WorkingAreaLite[] }>(`/qgate-chain/areas?plant=${plant}`),
-                apiRequest<{ items: WorkingAreaLite[] }>(`/qgate-chain/areas?plant=CUSTOMER`),
-                apiRequest<{ items: NgOriginMappingRow[] }>(`/qgate-chain/ng-origin-defaults?plant=${plant}`),
-            ]);
+    const loadSeqRef = useRef(0);
 
-            if (tplRes.capabilities) {
-                setCapabilities(tplRes.capabilities);
-            }
+    const loadAll = useCallback(
+        async (preferredId?: number | null) => {
+            const seq = ++loadSeqRef.current;
+            setLoading(true);
+            setError('');
+            try {
+                const [tplRes, areaRes, custAreaRes, ngRes] = await Promise.all([
+                    apiRequest<{
+                        items: FlowTemplateItem[];
+                        capabilities?: { can_create: boolean; can_edit: boolean; can_delete: boolean };
+                    }>(`/qgate-chain/flow-templates?plant=${plant}`),
+                    apiRequest<{ items: WorkingAreaLite[] }>(`/qgate-chain/areas?plant=${plant}`),
+                    apiRequest<{ items: WorkingAreaLite[] }>(`/qgate-chain/areas?plant=CUSTOMER`),
+                    apiRequest<{ items: NgOriginMappingRow[] }>(`/qgate-chain/ng-origin-defaults?plant=${plant}`),
+                ]);
 
-            const tpls = Array.isArray(tplRes.items) ? tplRes.items : [];
-            const mergedAreas = new Map<number, WorkingAreaLite>();
-            for (const a of [...(areaRes.items || []), ...(custAreaRes.items || [])]) {
-                mergedAreas.set(a.id, a);
-            }
-            const areaArr = Array.from(mergedAreas.values());
+                if (seq !== loadSeqRef.current) return;
 
-            setTemplates(tpls);
-            setAreas(areaArr);
-            setNgMappings(ngRes.items || []);
-            const nextDraft: Record<number, number | null> = {};
-            for (const row of ngRes.items || []) {
-                nextDraft[row.ng_type_id] = row.origin_area_id ?? null;
-            }
-            setNgDraft(nextDraft);
+                if (tplRes.capabilities) {
+                    setCapabilities(tplRes.capabilities);
+                }
 
-            if (tpls.length > 0) {
-                const chosen =
-                    typeof selectedId === 'number'
-                        ? tpls.find((t) => t.id === selectedId) || tpls[0]
-                        : tpls[0];
-                setSelectedId(chosen.id);
-                hydrateEditor(chosen);
-            } else {
-                setSelectedId('new');
-                hydrateEditor(null);
+                const tpls = Array.isArray(tplRes.items) ? tplRes.items : [];
+                const mergedAreas = new Map<number, WorkingAreaLite>();
+                for (const a of [...(areaRes.items || []), ...(custAreaRes.items || [])]) {
+                    mergedAreas.set(a.id, a);
+                }
+                const areaArr = Array.from(mergedAreas.values());
+
+                setTemplates(tpls);
+                setAreas(areaArr);
+                setNgMappings(ngRes.items || []);
+                const nextDraft: Record<number, number | null> = {};
+                for (const row of ngRes.items || []) {
+                    nextDraft[row.ng_type_id] = row.origin_area_id ?? null;
+                }
+                setNgDraft(nextDraft);
+
+                const targetId =
+                    preferredId !== undefined
+                        ? preferredId
+                        : typeof selectedId === 'number'
+                          ? selectedId
+                          : null;
+
+                if (tpls.length > 0) {
+                    const chosen =
+                        typeof targetId === 'number'
+                            ? tpls.find((t) => t.id === targetId) || tpls[0]
+                            : tpls[0];
+                    setSelectedId(chosen.id);
+                    hydrateEditor(chosen);
+                } else {
+                    setSelectedId('new');
+                    hydrateEditor(null);
+                }
+            } catch (err) {
+                if (seq !== loadSeqRef.current) return;
+                setError(toFriendlyErrorMessage(err));
+            } finally {
+                if (seq === loadSeqRef.current) {
+                    setLoading(false);
+                }
             }
-        } catch (err) {
-            setError(toFriendlyErrorMessage(err));
-        } finally {
-            setLoading(false);
-        }
-    }, [plant, selectedId, hydrateEditor]);
+        },
+        [plant, selectedId, hydrateEditor]
+    );
 
     useEffect(() => {
-        void loadAll();
+        setAssignOpen(false);
+        setNotice('');
+        setError('');
+        void loadAll(null);
     }, [plant]);
 
     const activeTemplate = useMemo(
@@ -343,6 +364,7 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
 
         setSaving(true);
         try {
+            let savedId: number | null = activeTemplate?.id ?? null;
             if (selectedId === 'new' || !activeTemplate) {
                 const res = await apiRequest<{ item: FlowTemplateItem }>('/qgate-chain/flow-templates', {
                     method: 'POST',
@@ -356,6 +378,7 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
                     }),
                 });
                 hapticSuccess();
+                savedId = res.item.id;
                 setSelectedId(res.item.id);
                 setNotice(`Template alur "${res.item.name}" berhasil dibuat.`);
             } else {
@@ -373,9 +396,10 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
                     }
                 );
                 hapticSuccess();
+                savedId = res.item.id;
                 setNotice(`Template alur "${res.item.name}" berhasil disimpan.`);
             }
-            await loadAll();
+            await loadAll(savedId);
         } catch (err) {
             setError(toFriendlyErrorMessage(err));
         } finally {
@@ -395,7 +419,7 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
             await apiRequest(`/qgate-chain/flow-templates/${activeTemplate.id}`, { method: 'DELETE' });
             setNotice(`Template "${activeTemplate.name}" berhasil dihapus.`);
             setSelectedId(null);
-            await loadAll();
+            await loadAll(null);
         } catch (err) {
             setError(toFriendlyErrorMessage(err));
         } finally {
@@ -403,23 +427,38 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
         }
     };
 
+    const loadPartsForAssign = useCallback(
+        async (searchText: string) => {
+            setLoadingParts(true);
+            try {
+                const params = new URLSearchParams({ plant });
+                if (searchText.trim()) params.set('q', searchText.trim());
+                const res = await apiRequest<{ items: PartOptionLite[] }>(
+                    `/qgate-chain/parts?${params.toString()}`
+                );
+                setPartList(res.items || []);
+            } catch (err) {
+                setError(toFriendlyErrorMessage(err));
+            } finally {
+                setLoadingParts(false);
+            }
+        },
+        [plant]
+    );
+
     const openAssignModal = async () => {
         if (!activeTemplate || !capabilities.can_edit) return;
         setAssignOpen(true);
         setPartSearch('');
         setSelectedPartIds((activeTemplate.linked_parts || []).map((p) => p.id));
-        setLoadingParts(true);
-        try {
-            const res = await apiRequest<{ items: PartOptionLite[] }>(
-                `/qgate-chain/parts?plant=${plant}`
-            );
-            setPartList(res.items || []);
-        } catch (err) {
-            setError(toFriendlyErrorMessage(err));
-        } finally {
-            setLoadingParts(false);
-        }
+        await loadPartsForAssign('');
     };
+
+    useEffect(() => {
+        if (!assignOpen) return;
+        const t = window.setTimeout(() => void loadPartsForAssign(partSearch), 220);
+        return () => window.clearTimeout(t);
+    }, [assignOpen, partSearch, loadPartsForAssign]);
 
     const handleSavePartAssignment = async () => {
         if (!activeTemplate) return;

@@ -220,19 +220,19 @@ html:not(.dark) body {
   color: #0f172a !important;
 }
 
-/* Top Navbar ONLY — Frosted Porcelain Glass in Light Mode (never leaks to page <header> tags) */
+/* Top Navbar ONLY — Crisp Frosted Porcelain in Light Mode (never leaks to page <header> tags) */
 html:not(.dark) header.glass-navbar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(248, 250, 252, 0.8)) !important;
-  backdrop-filter: blur(20px) saturate(165%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(165%) !important;
-  border-bottom-color: rgba(203, 213, 225, 0.75) !important;
-  box-shadow: 0 4px 20px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.94)) !important;
+  backdrop-filter: blur(16px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
+  border-bottom-color: rgba(203, 213, 225, 0.9) !important;
+  box-shadow: 0 4px 20px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
 }
 
-/* App Sidebar ONLY — Frosted Two-Level Glass in Light Mode (never leaks to page <aside> columns) */
-html:not(.dark) aside.app-sidenav {
+/* App Sidebar ONLY — Crisp Two-Level Sidenav in Light Mode (never leaks to page <aside> columns) */
+html:not(.dark) aside.app-sidenav:not(.glass-subpanel) {
   background-color: transparent !important;
-  border-right-color: rgba(203, 213, 225, 0.7) !important;
+  border-right-color: rgba(203, 213, 225, 0.85) !important;
 }
 
 html:not(.dark) aside.app-sidenav nav a:not(.bg-teal-600):not([aria-current="page"]) {
@@ -654,51 +654,53 @@ html.dark main {
               #090d16;
 }
 
-/* Frosted Glass Chrome: Navbar, Two-Level Sidenav, Floating APK Bottom Dock, Modals */
+/* Crisp High-Readability Chrome: Navbar, Two-Level Sidenav, Floating APK Bottom Dock, Modals */
 .glass-navbar {
-  background: linear-gradient(180deg, rgba(13, 19, 33, 0.82), rgba(11, 17, 30, 0.74));
-  backdrop-filter: blur(20px) saturate(165%);
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  background: linear-gradient(180deg, rgba(13, 19, 33, 0.95), rgba(11, 17, 30, 0.93));
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
   box-shadow: 0 8px 28px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .glass-rail {
-  background: linear-gradient(180deg, rgba(12, 18, 32, 0.88), rgba(9, 14, 26, 0.84));
-  backdrop-filter: blur(24px) saturate(170%);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  border-right: 1px solid rgba(148, 163, 184, 0.14);
+  background: linear-gradient(180deg, rgba(12, 18, 32, 0.97), rgba(9, 14, 26, 0.98));
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-right: 1px solid rgba(148, 163, 184, 0.18);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04);
 }
 html:not(.dark) .glass-rail {
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.86), rgba(241, 245, 249, 0.82)) !important;
-  border-right: 1px solid rgba(203, 213, 225, 0.8) !important;
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.85) !important;
+  background: linear-gradient(180deg, #f8fafc, #f1f5f9) !important;
+  border-right: 1px solid #cbd5e1 !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.95) !important;
 }
 
 .glass-subpanel {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.76), rgba(11, 18, 34, 0.8));
-  backdrop-filter: blur(24px) saturate(170%);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  border-right: 1px solid rgba(148, 163, 184, 0.14);
-  box-shadow: 12px 0 32px -18px rgba(0, 0, 0, 0.5), inset 1px 0 0 rgba(255, 255, 255, 0.05);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.98), rgba(11, 18, 34, 0.99));
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-right: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 16px 0 40px -12px rgba(0, 0, 0, 0.65), inset 1px 0 0 rgba(255, 255, 255, 0.06);
 }
 html:not(.dark) .glass-subpanel {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(248, 250, 252, 0.78)) !important;
-  border-right: 1px solid rgba(203, 213, 225, 0.8) !important;
-  box-shadow: 10px 0 28px -16px rgba(15, 23, 42, 0.12), inset 1px 0 0 rgba(255, 255, 255, 0.9) !important;
+  background: linear-gradient(180deg, #ffffff, #f8fafc) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-right: 1px solid #cbd5e1 !important;
+  box-shadow: 16px 0 36px -12px rgba(15, 23, 42, 0.18), 4px 0 12px -4px rgba(15, 23, 42, 0.08) !important;
 }
 
 .glass-bottom-dock {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.84), rgba(10, 16, 30, 0.9));
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.95), rgba(10, 16, 30, 0.97));
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 html:not(.dark) .glass-bottom-dock {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(241, 245, 249, 0.84)) !important;
-  border: 1px solid rgba(203, 213, 225, 0.9) !important;
-  box-shadow: 0 12px 30px -8px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(248, 250, 252, 0.96)) !important;
+  border: 1px solid rgba(203, 213, 225, 0.95) !important;
+  box-shadow: 0 12px 30px -8px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 1) !important;
 }
 
 /* Dark (Obsidian) cards: frosted glass; Light (Porcelain) cards: solid white */

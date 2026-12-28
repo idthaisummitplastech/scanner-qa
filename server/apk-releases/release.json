@@ -1,6 +1,6 @@
 {
   "filename": "System-QGate.apk",
-  "versionName": "2.0.27",
-  "versionCode": 29,
-  "notes": "APK System-QGate v2.0.27: Modul Alur Q-Gate Chain (/qgate-chain & tab Data Master) dengan drag-and-drop urutan Area per tahap, diagram alur otomatis & pemetaan Default Area Asal per Jenis NG, Panel Q-Gate Chain Analytics di Dashboard Inspeksi (RTY End-to-End First-Pass NG Rate, Final Scrap NG Rate, Escape Rate, Customer PPM & Matriks Origin x Detection), input Area Asal & Disposisi NG + First-Pass/Lot di Form Inspeksi, Area Asal opsional di Laporan Scrap, banner pembaruan PWA otomatis, serta pengaturan hak akses CRUD+Export Q-Gate Chain di Manajemen Role (mendukung update in-place tanpa uninstall)."
+  "versionName": "2.0.28",
+  "versionCode": 30,
+  "notes": "APK System-QGate v2.0.28: Perbaikan keterbacaan panel menu sidebar (solid bersih di Mode Terang & Gelap), sinkronisasi penuh seluruh filter Dashboard ke Q-Gate Chain & Export Excel (Sumber Data, Kategori Check, Jenis Inspeksi, Jenis NG), auto-reset template saat ganti plant, anti race-condition & debounce filter, validasi rentang tanggal, RBAC granular Delivery & Claim (PPM), pencarian server-side Assign Part >500 part, serta kolom Area Asal pada Export Excel Laporan Scrap (mendukung update in-place tanpa uninstall)."
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     AlertCircle,
     ArrowRight,
@@ -53,6 +53,10 @@ interface ChainResponse {
         active_template_id: number | null;
         basis: 'check_date' | 'production_lot';
         include_legacy: boolean;
+    };
+    capabilities?: {
+        can_create_delivery: boolean;
+        can_delete_delivery: boolean;
     };
     templates: Array<{ id: number; name: string; plant: string; linked_parts_count: number }>;
     kpis: {
@@ -137,6 +141,10 @@ export interface QGateChainPanelProps {
     partQ?: string;
     customerQ?: string;
     shiftId?: string;
+    sourceType?: 'all' | 'form' | 'excel_import';
+    checkCategory?: 'all' | 'initial' | 'recheck';
+    inspectionTypeId?: string;
+    ngTypeId?: string;
 }
 
 function fmtPct(v: number | null): string {
@@ -151,6 +159,10 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
     partQ = '',
     customerQ = '',
     shiftId = '',
+    sourceType = 'all',
+    checkCategory = 'all',
+    inspectionTypeId = '',
+    ngTypeId = '',
 }) => {
     const [data, setData] = useState<ChainResponse | null>(null);
     const [loading, setLoading] = useState(true);
@@ -159,6 +171,12 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
     const [basis, setBasis] = useState<'check_date' | 'production_lot'>('check_date');
     const [lotNo, setLotNo] = useState('');
     const [includeLegacy, setIncludeLegacy] = useState(true);
+    const reqSeqRef = useRef(0);
+
+    // Reset selected template when plant changes so a KIIC template ID is never sent for GIIC
+    useEffect(() => {
+        setTemplateId('');
+    }, [plant]);
 
     // Customer Delivery / Claim modal state
     const [deliveryOpen, setDeliveryOpen] = useState(false);
@@ -173,8 +191,13 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
     const [delDo, setDelDo] = useState('');
     const [savingDel, setSavingDel] = useState(false);
     const [delMsg, setDelMsg] = useState('');
+    const [delMsgIsError, setDelMsgIsError] = useState(false);
+
+    const canCreateDelivery = Boolean(data?.capabilities?.can_create_delivery);
+    const canDeleteDelivery = Boolean(data?.capabilities?.can_delete_delivery);
 
     const loadChain = useCallback(async () => {
+        const seq = ++reqSeqRef.current;
         setLoading(true);
         setError('');
         try {
@@ -189,19 +212,43 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
             if (partQ.trim()) params.set('part_q', partQ.trim());
             if (customerQ.trim()) params.set('customer', customerQ.trim());
             if (shiftId) params.set('shift_id', shiftId);
+            if (sourceType && sourceType !== 'all') params.set('source_type', sourceType);
+            if (checkCategory && checkCategory !== 'all') params.set('check_category', checkCategory);
+            if (inspectionTypeId) params.set('inspection_type_id', inspectionTypeId);
+            if (ngTypeId) params.set('ng_type_id', ngTypeId);
             if (templateId) params.set('flow_template_id', templateId);
             params.set('basis', basis);
             if (lotNo.trim()) params.set('lot_no', lotNo.trim());
             params.set('include_legacy', includeLegacy ? 'true' : 'false');
 
             const res = await apiRequest<ChainResponse>(`/inspection-dashboard/chain?${params.toString()}`);
+            if (seq !== reqSeqRef.current) return;
             setData(res);
         } catch (err) {
+            if (seq !== reqSeqRef.current) return;
             setError(toFriendlyErrorMessage(err));
         } finally {
-            setLoading(false);
+            if (seq === reqSeqRef.current) {
+                setLoading(false);
+            }
         }
-    }, [plant, from, to, allDates, partQ, customerQ, shiftId, templateId, basis, lotNo, includeLegacy]);
+    }, [
+        plant,
+        from,
+        to,
+        allDates,
+        partQ,
+        customerQ,
+        shiftId,
+        sourceType,
+        checkCategory,
+        inspectionTypeId,
+        ngTypeId,
+        templateId,
+        basis,
+        lotNo,
+        includeLegacy,
+    ]);
 
     useEffect(() => {
         const t = window.setTimeout(() => void loadChain(), 150);
@@ -228,13 +275,16 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
     const handleOpenDelivery = () => {
         setDeliveryOpen(true);
         setDelMsg('');
+        setDelMsgIsError(false);
         void loadDeliveries();
     };
 
     const handleSaveDelivery = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!canCreateDelivery) return;
         setSavingDel(true);
         setDelMsg('');
+        setDelMsgIsError(false);
         try {
             await apiRequest('/inspection-dashboard/customer-delivery', {
                 method: 'POST',
@@ -253,9 +303,11 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
             setDelQty('');
             setDelClaim('0');
             setDelDo('');
+            setDelMsgIsError(false);
             setDelMsg('Data Qty Delivery & Claim berhasil disimpan.');
             await Promise.all([loadDeliveries(), loadChain()]);
         } catch (err) {
+            setDelMsgIsError(true);
             setDelMsg(toFriendlyErrorMessage(err));
         } finally {
             setSavingDel(false);
@@ -263,11 +315,15 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
     };
 
     const handleDeleteDelivery = async (id: number) => {
+        if (!canDeleteDelivery) return;
+        setDelMsg('');
+        setDelMsgIsError(false);
         try {
             await apiRequest(`/inspection-dashboard/customer-delivery/${id}`, { method: 'DELETE' });
             await Promise.all([loadDeliveries(), loadChain()]);
-        } catch {
-            /* ignore */
+        } catch (err) {
+            setDelMsgIsError(true);
+            setDelMsg(toFriendlyErrorMessage(err));
         }
     };
 
@@ -299,6 +355,7 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
                         <option value="">Template Otomatis / Default</option>
                         {(data?.templates || []).map((t) => (
                             <option key={t.id} value={String(t.id)}>
+                                {plant === 'all' ? `[${t.plant}] ` : ''}
                                 {t.name} ({t.linked_parts_count} part)
                             </option>
                         ))}
@@ -719,68 +776,84 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
                             </button>
                         </div>
 
-                        <form onSubmit={handleSaveDelivery} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                            <input
-                                type="date"
-                                required
-                                value={delDate}
-                                onChange={(e) => setDelDate(e.target.value)}
-                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                            <input
-                                type="text"
-                                required
-                                value={delCustomer}
-                                onChange={(e) => setDelCustomer(e.target.value)}
-                                placeholder="Customer (mis. MMKI / ADM) *"
-                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                            <input
-                                type="text"
-                                value={delPartNumber}
-                                onChange={(e) => setDelPartNumber(e.target.value)}
-                                placeholder="Part Number (opsional)"
-                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                            <input
-                                type="number"
-                                min={0}
-                                required
-                                value={delQty}
-                                onChange={(e) => setDelQty(e.target.value)}
-                                placeholder="Qty Delivery (pcs) *"
-                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                            <input
-                                type="number"
-                                min={0}
-                                value={delClaim}
-                                onChange={(e) => setDelClaim(e.target.value)}
-                                placeholder="Qty Claim Customer (pcs)"
-                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                            <div className="flex gap-2">
+                        {canCreateDelivery ? (
+                            <form onSubmit={handleSaveDelivery} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                <input
+                                    type="date"
+                                    required
+                                    value={delDate}
+                                    onChange={(e) => setDelDate(e.target.value)}
+                                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                />
                                 <input
                                     type="text"
-                                    value={delDo}
-                                    onChange={(e) => setDelDo(e.target.value)}
-                                    placeholder="No. DO (opsional)"
-                                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                    required
+                                    value={delCustomer}
+                                    onChange={(e) => setDelCustomer(e.target.value)}
+                                    placeholder="Customer (mis. MMKI / ADM) *"
+                                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                                 />
-                                <button
-                                    type="submit"
-                                    disabled={savingDel}
-                                    className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
-                                >
-                                    {savingDel ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-                                    Simpan
-                                </button>
-                            </div>
-                        </form>
+                                <input
+                                    type="text"
+                                    value={delPartNumber}
+                                    onChange={(e) => setDelPartNumber(e.target.value)}
+                                    placeholder="Part Number (opsional)"
+                                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                />
+                                <input
+                                    type="number"
+                                    min={0}
+                                    required
+                                    value={delQty}
+                                    onChange={(e) => setDelQty(e.target.value)}
+                                    placeholder="Qty Delivery (pcs) *"
+                                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                />
+                                <input
+                                    type="number"
+                                    min={0}
+                                    value={delClaim}
+                                    onChange={(e) => setDelClaim(e.target.value)}
+                                    placeholder="Qty Claim Customer (pcs)"
+                                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                />
+                                <div className="flex gap-2">
+                                    <input
+                                        type="text"
+                                        value={delDo}
+                                        onChange={(e) => setDelDo(e.target.value)}
+                                        placeholder="No. DO (opsional)"
+                                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={savingDel}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                                    >
+                                        {savingDel ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                                        Simpan
+                                    </button>
+                                </div>
+                            </form>
+                        ) : (
+                            <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                                Mode baca saja: role Anda belum memiliki izin <code>qgate_chain.create</code> untuk menambah log Delivery &amp; Claim.
+                            </p>
+                        )}
 
                         {delMsg && (
-                            <div className="mt-2 flex items-center gap-1.5 text-xs text-teal-600 dark:text-teal-300">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
+                            <div
+                                className={`mt-2 flex items-center gap-1.5 text-xs ${
+                                    delMsgIsError
+                                        ? 'text-rose-600 dark:text-rose-300'
+                                        : 'text-teal-600 dark:text-teal-300'
+                                }`}
+                            >
+                                {delMsgIsError ? (
+                                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                ) : (
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                )}
                                 <span>{delMsg}</span>
                             </div>
                         )}
@@ -822,14 +895,18 @@ export const QGateChainPanel: React.FC<QGateChainPanelProps> = ({
                                                     {log.qty_claim.toLocaleString('id-ID')}
                                                 </td>
                                                 <td className="px-3 py-2 text-right">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => void handleDeleteDelivery(log.id)}
-                                                        className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
-                                                        title="Hapus"
-                                                    >
-                                                        <Trash2 className="h-3.5 w-3.5" />
-                                                    </button>
+                                                    {canDeleteDelivery ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void handleDeleteDelivery(log.id)}
+                                                            className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
+                                                            title="Hapus"
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    ) : (
+                                                        <span className="text-slate-400">—</span>
+                                                    )}
                                                 </td>
                                             </tr>
                                         ))

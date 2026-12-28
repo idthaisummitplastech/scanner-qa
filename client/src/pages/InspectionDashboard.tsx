@@ -363,7 +363,11 @@ export const InspectionDashboard: React.FC = () => {
         inspectorQ,
     ]);
 
+    const summaryReqSeqRef = useRef(0);
+    const recordsReqSeqRef = useRef(0);
+
     const loadSummary = useCallback(async () => {
+        const seq = ++summaryReqSeqRef.current;
         setLoadingSummary(true);
         setErrorMsg(null);
         try {
@@ -371,17 +375,22 @@ export const InspectionDashboard: React.FC = () => {
             const res = await apiRequest<DashboardSummaryResponse & { success: boolean }>(
                 `/inspection-dashboard/summary?${params.toString()}`
             );
+            if (seq !== summaryReqSeqRef.current) return;
             setSummary(res);
         } catch (err) {
+            if (seq !== summaryReqSeqRef.current) return;
             setErrorMsg(
                 toFriendlyErrorMessage(err, 'Gagal memuat ringkasan Dashboard Inspeksi.')
             );
         } finally {
-            setLoadingSummary(false);
+            if (seq === summaryReqSeqRef.current) {
+                setLoadingSummary(false);
+            }
         }
     }, [buildQueryParams]);
 
     const loadRecords = useCallback(async () => {
+        const seq = ++recordsReqSeqRef.current;
         setLoadingRecords(true);
         try {
             const params = buildQueryParams();
@@ -391,22 +400,28 @@ export const InspectionDashboard: React.FC = () => {
                 items: DrilldownRecord[];
                 pagination: { total: number; total_pages: number };
             }>(`/inspection-dashboard/records?${params.toString()}`);
+            if (seq !== recordsReqSeqRef.current) return;
             setRecords(res.items || []);
             setRecTotal(res.pagination?.total || 0);
             setRecTotalPages(res.pagination?.total_pages || 1);
         } catch (err) {
+            if (seq !== recordsReqSeqRef.current) return;
             setErrorMsg(toFriendlyErrorMessage(err, 'Gagal memuat tabel data inspeksi.'));
         } finally {
-            setLoadingRecords(false);
+            if (seq === recordsReqSeqRef.current) {
+                setLoadingRecords(false);
+            }
         }
     }, [buildQueryParams, recPage]);
 
     useEffect(() => {
-        void loadSummary();
+        const t = window.setTimeout(() => void loadSummary(), 180);
+        return () => window.clearTimeout(t);
     }, [loadSummary]);
 
     useEffect(() => {
-        void loadRecords();
+        const t = window.setTimeout(() => void loadRecords(), 180);
+        return () => window.clearTimeout(t);
     }, [loadRecords]);
 
     const handleResetFilters = () => {
@@ -927,6 +942,10 @@ export const InspectionDashboard: React.FC = () => {
                 partQ={partQ}
                 customerQ={customerQ}
                 shiftId={shiftId}
+                sourceType={sourceType}
+                checkCategory={checkCategory}
+                inspectionTypeId={typeId}
+                ngTypeId={ngTypeId}
             />
 
             {/* Interactive Repeat-NG Panel: Part + Spesifik Part NG Terulang */}

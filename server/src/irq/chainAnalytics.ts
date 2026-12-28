@@ -709,7 +709,6 @@ export async function getQGateChainAnalytics(
     const scope = await getActorScopeConstraint(actor, pool);
 
     const plantFilter = normalizePlacementPlantFilter(query.plant);
-    const effectivePlant: 'KIIC' | 'GIIC' = plantFilter === 'GIIC' ? 'GIIC' : 'KIIC';
     const allDates = query.all_dates === 'true';
     const includeLegacy = query.include_legacy !== 'false';
     const basis: 'check_date' | 'production_lot' =
@@ -719,6 +718,18 @@ export async function getQGateChainAnalytics(
     const modelQ = cleanText(query.model, 80);
     const customerQ = cleanText(query.customer, 100);
     const shiftId = query.shift_id ? parseStrictPositiveInt(query.shift_id) : null;
+    const inspectionTypeId = query.inspection_type_id
+        ? parseStrictPositiveInt(query.inspection_type_id)
+        : null;
+    const ngTypeId = query.ng_type_id ? parseStrictPositiveInt(query.ng_type_id) : null;
+    const sourceType =
+        query.source_type === 'form' || query.source_type === 'excel_import'
+            ? query.source_type
+            : 'all';
+    const checkCategory =
+        query.check_category === 'initial' || query.check_category === 'recheck'
+            ? query.check_category
+            : 'all';
     const requestedTemplateId = query.flow_template_id
         ? parseStrictPositiveInt(query.flow_template_id)
         : null;
@@ -740,28 +751,41 @@ export async function getQGateChainAnalytics(
         } else if (!query.from) {
             to = today;
         }
+        if (from && to && from > to) {
+            fail(400, 'Tanggal mulai tidak boleh lebih besar dari tanggal akhir.');
+        }
     }
 
-    // 1. Resolve flow template (explicit -> part's assigned template -> plant default)
+    // 1. Resolve flow template (explicit if matches plant -> part's assigned template -> plant default)
+    const templatePlantParam =
+        plantFilter === 'KIIC' || plantFilter === 'GIIC' ? plantFilter : null;
     const templatesRes = await pool.query(
         `SELECT t.id, t.plant, t.code, t.name, t.description, t.is_default,
                 (SELECT COUNT(*)::int FROM part_variants pv WHERE pv.flow_template_id = t.id) AS linked_parts_count
          FROM process_flow_templates t
          WHERE t.is_active = true AND ($1::text IS NULL OR t.plant = $1)
-         ORDER BY t.is_default DESC, t.sort_order ASC, t.id ASC`,
-        [plantFilter === 'KIIC' || plantFilter === 'GIIC' ? plantFilter : effectivePlant]
+         ORDER BY CASE WHEN t.plant = 'KIIC' THEN 0 ELSE 1 END, t.is_default DESC, t.sort_order ASC, t.id ASC`,
+        [templatePlantParam]
     );
 
-    let activeTemplateId: number | null = requestedTemplateId;
+    const validRequestedTemplateId =
+        requestedTemplateId &&
+        templatesRes.rows.some((t) => Number(t.id) === requestedTemplateId)
+            ? requestedTemplateId
+            : null;
+
+    let activeTemplateId: number | null = validRequestedTemplateId;
     if (!activeTemplateId && partQ) {
         const pvTpl = await pool.query(
-            `SELECT flow_template_id
-             FROM part_variants
-             WHERE flow_template_id IS NOT NULL
-               AND (lower(part_number) = lower($1) OR part_number ILIKE $2)
-             ORDER BY CASE WHEN lower(part_number) = lower($1) THEN 0 ELSE 1 END, id ASC
+            `SELECT pv.flow_template_id
+             FROM part_variants pv
+             JOIN process_flow_templates t ON t.id = pv.flow_template_id AND t.is_active = true
+             WHERE pv.flow_template_id IS NOT NULL
+               AND ($3::text IS NULL OR t.plant = $3)
+               AND (lower(pv.part_number) = lower($1) OR pv.part_number ILIKE $2)
+             ORDER BY CASE WHEN lower(pv.part_number) = lower($1) THEN 0 ELSE 1 END, pv.id ASC
              LIMIT 1`,
-            [partQ, `%${partQ}%`]
+            [partQ, `%${partQ}%`, templatePlantParam]
         );
         if (pvTpl.rows[0]?.flow_template_id) {
             activeTemplateId = Number(pvTpl.rows[0].flow_template_id);
@@ -833,6 +857,19 @@ export async function getQGateChainAnalytics(
         lineParams.push(shiftId);
         lineConds.push(`b.shift_id = $${lineParams.length}`);
     }
+    if (inspectionTypeId) {
+        lineParams.push(inspectionTypeId);
+        lineConds.push(`b.inspection_type_id = $${lineParams.length}`);
+    }
+    if (sourceType !== 'all') {
+        lineParams.push(sourceType);
+        lineConds.push(`b.source_type = $${lineParams.length}`);
+    }
+    if (checkCategory === 'initial') {
+        lineConds.push(`COALESCE(l.is_first_pass, true) = true`);
+    } else if (checkCategory === 'recheck') {
+        lineConds.push(`COALESCE(l.is_first_pass, true) = false`);
+    }
     if (partQ) {
         lineParams.push(`%${partQ}%`);
         lineConds.push(`(l.part_number ILIKE $${lineParams.length} OR l.part_name ILIKE $${lineParams.length})`);
@@ -845,14 +882,14 @@ export async function getQGateChainAnalytics(
         lineParams.push(`%${customerQ}%`);
         lineConds.push(`l.customer ILIKE $${lineParams.length}`);
     }
-    if (requestedTemplateId) {
-        const selectedTpl = templatesRes.rows.find((t) => Number(t.id) === requestedTemplateId);
+    if (validRequestedTemplateId) {
+        const selectedTpl = templatesRes.rows.find((t) => Number(t.id) === validRequestedTemplateId);
         const linkedPartsCount = Number(selectedTpl?.linked_parts_count || 0);
         const stageAreaIds = stagesRes.rows
             .map((r) => Number(r.working_area_id))
             .filter((id) => Number.isFinite(id) && id > 0);
         if (linkedPartsCount > 0) {
-            lineParams.push(requestedTemplateId);
+            lineParams.push(validRequestedTemplateId);
             lineConds.push(
                 `EXISTS (SELECT 1 FROM part_variants pv_t WHERE pv_t.id = l.part_variant_id AND pv_t.flow_template_id = $${lineParams.length})`
             );
@@ -862,7 +899,19 @@ export async function getQGateChainAnalytics(
         }
     }
 
+    const defectConds = [...lineConds];
+    const defectParams = [...lineParams];
+    if (ngTypeId) {
+        lineParams.push(ngTypeId);
+        lineConds.push(
+            `EXISTS (SELECT 1 FROM inspection_line_defects d_f WHERE d_f.line_id = l.id AND d_f.ng_type_id = $${lineParams.length})`
+        );
+        defectParams.push(ngTypeId);
+        defectConds.push(`d.ng_type_id = $${defectParams.length}`);
+    }
+
     const lineWhere = `WHERE ${lineConds.join(' AND ')}`;
+    const defectWhere = `WHERE ${defectConds.join(' AND ')}`;
 
     // 3. Scrap reports filter
     const scrapConds: string[] = [];
@@ -875,13 +924,15 @@ export async function getQGateChainAnalytics(
             scrapConds.push(`s.plant = $${scrapParams.length}`);
         }
     }
-    if (from) {
-        scrapParams.push(from);
-        scrapConds.push(`s.report_date >= $${scrapParams.length}::date`);
-    }
-    if (to) {
-        scrapParams.push(to);
-        scrapConds.push(`s.report_date <= $${scrapParams.length}::date`);
+    if (!(basis === 'production_lot' && lotQ)) {
+        if (from) {
+            scrapParams.push(from);
+            scrapConds.push(`s.report_date >= $${scrapParams.length}::date`);
+        }
+        if (to) {
+            scrapParams.push(to);
+            scrapConds.push(`s.report_date <= $${scrapParams.length}::date`);
+        }
     }
     if (partQ) {
         scrapParams.push(`%${partQ}%`);
@@ -908,13 +959,22 @@ export async function getQGateChainAnalytics(
             delConds.push(`c.plant = $${delParams.length}`);
         }
     }
-    if (from) {
-        delParams.push(from);
-        delConds.push(`c.delivery_date >= $${delParams.length}::date`);
-    }
-    if (to) {
-        delParams.push(to);
-        delConds.push(`c.delivery_date <= $${delParams.length}::date`);
+    if (basis === 'production_lot' && lotQ) {
+        delParams.push(`%${lotQ}%`);
+        delConds.push(`c.do_number ILIKE $${delParams.length}`);
+    } else {
+        if (from) {
+            delParams.push(from);
+            delConds.push(`c.delivery_date >= $${delParams.length}::date`);
+        }
+        if (to) {
+            delParams.push(to);
+            delConds.push(`c.delivery_date <= $${delParams.length}::date`);
+        }
+        if (lotQ) {
+            delParams.push(`%${lotQ}%`);
+            delConds.push(`c.do_number ILIKE $${delParams.length}`);
+        }
     }
     if (partQ) {
         delParams.push(`%${partQ}%`);
@@ -923,10 +983,6 @@ export async function getQGateChainAnalytics(
     if (customerQ) {
         delParams.push(`%${customerQ}%`);
         delConds.push(`c.customer ILIKE $${delParams.length}`);
-    }
-    if (lotQ) {
-        delParams.push(`%${lotQ}%`);
-        delConds.push(`c.do_number ILIKE $${delParams.length}`);
     }
     const delWhere = delConds.length ? `WHERE ${delConds.join(' AND ')}` : '';
 
@@ -965,11 +1021,11 @@ export async function getQGateChainAnalytics(
              JOIN inspection_line_defects d ON d.line_id = l.id
              LEFT JOIN inspection_working_areas wa_det ON wa_det.id = b.working_area_id
              LEFT JOIN inspection_working_areas wa_orig ON wa_orig.id = d.origin_area_id
-             ${lineWhere}
+             ${defectWhere}
              GROUP BY b.working_area_id, b.working_area_name_snapshot, COALESCE(wa_det.area_type, 'internal'),
                       d.origin_area_id, COALESCE(NULLIF(btrim(d.origin_area_name_snapshot), ''), wa_orig.name, ''),
                       COALESCE(d.disposition, 'UNSPECIFIED')`,
-            lineParams
+            defectParams
         ),
         pool.query(
             `SELECT COALESCE(SUM(s.qty), 0)::bigint AS total_scrap_qty
