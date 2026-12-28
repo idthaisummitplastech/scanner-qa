@@ -30,6 +30,7 @@ interface SopDocEntry {
     category: 'pengguna' | 'operasional' | 'teknis';
     mdRelPath: string;
     pdfRelPath?: string;
+    pptxRelPath?: string;
 }
 
 const DOCS_ROOT = path.resolve(__dirname, '../../../docs');
@@ -44,6 +45,28 @@ const SOP_CATALOG: SopDocEntry[] = [
         category: 'pengguna',
         mdRelPath: 'qa/SOP-Pengguna-System-QGate.md',
         pdfRelPath: 'qa/SOP-Pengguna-System-QGate.pdf',
+    },
+    {
+        id: 'prd-flow-database',
+        title: 'PRD, System Flow & Database Architecture (PDF & PowerPoint)',
+        subtitle:
+            'Presentasi lengkap 14 slide berisi Product Requirements Document (PRD), Arsitektur Sistem, User Flow lintas peran, Q-Gate Chain Analytics, Data Flow & State Machine, serta ERD lengkap 51 tabel PostgreSQL (86 FK, 164 Indexes).',
+        audience: 'Manajemen, GM, Supervisor, Admin QC, Tim IT & Super Admin',
+        category: 'teknis',
+        mdRelPath: 'prd-system-qgate.md',
+        pdfRelPath: 'System-QGate-PRD-Flow-Database.pdf',
+        pptxRelPath: 'System-QGate-PRD-Flow-Database.pptx',
+    },
+    {
+        id: 'flow-database-spec',
+        title: 'Spesifikasi Alur Sistem, State Machine & ERD Database (51 Tabel)',
+        subtitle:
+            'Dokumentasi teknis mendalam: alur operasional, alur data, 3 state machine, peta 5 domain database, daftar index concurrency, dan kontrak API utama.',
+        audience: 'Tim IT, Developer, Admin QC & Super Admin',
+        category: 'teknis',
+        mdRelPath: 'flow-database-system-qgate.md',
+        pdfRelPath: 'System-QGate-PRD-Flow-Database.pdf',
+        pptxRelPath: 'System-QGate-PRD-Flow-Database.pptx',
     },
     {
         id: 'sop-operasional-prod',
@@ -77,8 +100,10 @@ router.get('/list', (_req: Request, res: Response) => {
     const items = SOP_CATALOG.map((doc) => {
         const mdAbs = resolveDocFile(doc.mdRelPath);
         const pdfAbs = doc.pdfRelPath ? resolveDocFile(doc.pdfRelPath) : null;
+        const pptxAbs = doc.pptxRelPath ? resolveDocFile(doc.pptxRelPath) : null;
         const mdStat = mdAbs ? fs.statSync(mdAbs) : null;
         const pdfStat = pdfAbs ? fs.statSync(pdfAbs) : null;
+        const pptxStat = pptxAbs ? fs.statSync(pptxAbs) : null;
         return {
             id: doc.id,
             title: doc.title,
@@ -87,11 +112,13 @@ router.get('/list', (_req: Request, res: Response) => {
             category: doc.category,
             has_markdown: Boolean(mdAbs),
             has_pdf: Boolean(pdfAbs),
+            has_pptx: Boolean(pptxAbs),
             md_size_bytes: mdStat?.size ?? 0,
             pdf_size_bytes: pdfStat?.size ?? 0,
-            updated_at: (pdfStat?.mtime || mdStat?.mtime || new Date()).toISOString(),
+            pptx_size_bytes: pptxStat?.size ?? 0,
+            updated_at: (pptxStat?.mtime || pdfStat?.mtime || mdStat?.mtime || new Date()).toISOString(),
         };
-    }).filter((item) => item.has_markdown || item.has_pdf);
+    }).filter((item) => item.has_markdown || item.has_pdf || item.has_pptx);
 
     return res.json({ success: true, items });
 });
@@ -150,13 +177,25 @@ router.get('/download/:docId', (req: Request, res: Response) => {
         return res.status(404).json({ success: false, message: 'Dokumen SOP tidak ditemukan.' });
     }
     const fmt = typeof req.query.format === 'string' ? req.query.format.toLowerCase() : 'pdf';
-    const rel = fmt === 'md' ? doc.mdRelPath : doc.pdfRelPath || doc.mdRelPath;
+    const rel =
+        fmt === 'md'
+            ? doc.mdRelPath
+            : fmt === 'pptx'
+              ? doc.pptxRelPath || ''
+              : doc.pdfRelPath || doc.mdRelPath;
+    if (!rel) {
+        return res.status(404).json({ success: false, message: `File format ${fmt.toUpperCase()} tidak tersedia untuk dokumen ini.` });
+    }
     const abs = resolveDocFile(rel);
     if (!abs) {
         return res.status(404).json({ success: false, message: `File SOP format ${fmt.toUpperCase()} belum tersedia.` });
     }
     const filename = path.basename(abs);
-    const mime = filename.endsWith('.pdf') ? 'application/pdf' : 'text/markdown; charset=utf-8';
+    const mime = filename.endsWith('.pdf')
+        ? 'application/pdf'
+        : filename.endsWith('.pptx')
+          ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+          : 'text/markdown; charset=utf-8';
     res.setHeader('Content-Type', mime);
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Cache-Control', 'no-cache');

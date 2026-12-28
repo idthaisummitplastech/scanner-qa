@@ -401,10 +401,10 @@ export const NetworkStatusWidget: React.FC = () => {
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape') setIsOpen(false);
         };
-        document.addEventListener('mousedown', onDown);
+        document.addEventListener('pointerdown', onDown);
         document.addEventListener('keydown', onKey);
         return () => {
-            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('pointerdown', onDown);
             document.removeEventListener('keydown', onKey);
         };
     }, [isOpen]);
@@ -600,7 +600,8 @@ export const NetworkStatusWidget: React.FC = () => {
                 <div
                     role="dialog"
                     aria-label="Panel telemetri jaringan dan server"
-                    className="fixed inset-x-3 top-16 max-h-[calc(100vh-5.5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] sm:max-h-[80vh] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a] shadow-2xl z-50 text-left animate-catch-pop"
+                    data-lenis-prevent
+                    className="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top,0px))] max-h-[calc(100dvh-5.5rem)] overflow-y-auto overscroll-contain sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] sm:max-h-[80vh] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a] shadow-2xl z-50 text-left animate-catch-pop"
                 >
                     {/* Header */}
                     <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 flex items-center justify-between gap-2">

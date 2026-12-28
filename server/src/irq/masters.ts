@@ -1085,6 +1085,7 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
     const { page, limit, offset } = pageParams(query);
     const search = cleanStr(query.search, 120);
     const checkArea = cleanCode(query.check_area, 50);
+    const model = cleanStr(query.model, 120);
     const customer = cleanStr(query.customer, 120);
     const plant = normalizePlantFilter(query.plant);
     const active = query.active === 'true' ? true : query.active === 'false' ? false : null;
@@ -1102,6 +1103,10 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
     if (checkArea) {
         params.push(checkArea);
         conditions.push(`upper(p.check_area_code) = $${params.length}`);
+    }
+    if (model) {
+        params.push(model);
+        conditions.push(`lower(btrim(p.model)) = lower($${params.length})`);
     }
     if (customer) {
         params.push(customer);
@@ -1152,18 +1157,34 @@ export async function listParts(query: Record<string, unknown>, db: Pick<PoolCli
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, limit, offset]
     );
-    const checkAreasRes =
+    const [checkAreasRes, modelsRes] = await Promise.all([
         plant && hasExt
-            ? await db.query(
+            ? db.query(
                   'SELECT DISTINCT check_area_code FROM part_variants WHERE plant = $1 ORDER BY check_area_code ASC',
                   [plant]
               )
-            : await db.query(
+            : db.query(
                   'SELECT DISTINCT check_area_code FROM part_variants ORDER BY check_area_code ASC'
-              );
+              ),
+        plant && hasExt
+            ? db.query(
+                  `SELECT DISTINCT btrim(model) AS model
+                   FROM part_variants
+                   WHERE plant = $1 AND model IS NOT NULL AND btrim(model) <> ''
+                   ORDER BY btrim(model) ASC`,
+                  [plant]
+              )
+            : db.query(
+                  `SELECT DISTINCT btrim(model) AS model
+                   FROM part_variants
+                   WHERE model IS NOT NULL AND btrim(model) <> ''
+                   ORDER BY btrim(model) ASC`
+              ),
+    ]);
     return {
         items: listRes.rows,
         check_areas: checkAreasRes.rows.map((r) => r.check_area_code),
+        models: modelsRes.rows.map((r) => r.model as string),
         page,
         limit,
         total: countRes.rows[0].total,

@@ -220,13 +220,19 @@ html:not(.dark) body {
   color: #0f172a !important;
 }
 
-/* Top Navbar ONLY — Crisp Frosted Porcelain in Light Mode (never leaks to page <header> tags) */
+/* Top Navbar ONLY — backdrop-filter placed on ::before so header NEVER traps fixed mobile popovers */
 html:not(.dark) header.glass-navbar {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-bottom-color: rgba(203, 213, 225, 0.9) !important;
+  box-shadow: 0 4px 20px -6px rgba(15, 23, 42, 0.08) !important;
+}
+html:not(.dark) header.glass-navbar::before {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.94)) !important;
   backdrop-filter: blur(16px) saturate(140%) !important;
   -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
-  border-bottom-color: rgba(203, 213, 225, 0.9) !important;
-  box-shadow: 0 4px 20px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
 }
 
 /* App Sidebar ONLY — Crisp Two-Level Sidenav in Light Mode (never leaks to page <aside> columns) */
@@ -656,10 +662,20 @@ html.dark main {
 
 /* Crisp High-Readability Chrome: Navbar, Two-Level Sidenav, Floating APK Bottom Dock, Modals */
 .glass-navbar {
+  position: sticky;
+  background: transparent;
+  box-shadow: 0 8px 28px -12px rgba(0, 0, 0, 0.55);
+}
+.glass-navbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background: linear-gradient(180deg, rgba(13, 19, 33, 0.95), rgba(11, 17, 30, 0.93));
   backdrop-filter: blur(16px) saturate(145%);
   -webkit-backdrop-filter: blur(16px) saturate(145%);
-  box-shadow: 0 8px 28px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .glass-rail {

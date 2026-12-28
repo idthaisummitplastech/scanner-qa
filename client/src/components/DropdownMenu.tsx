@@ -52,10 +52,10 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('pointerdown', onMouseDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('pointerdown', onMouseDown);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
@@ -94,6 +94,7 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
       {open && (
         <div
           role="menu"
+          data-lenis-prevent
           className={`absolute z-[60] mt-1.5 ${menuWidthClass} max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-[#111827] shadow-xl ring-1 ring-black/5 dark:ring-white/5 ${
             align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left'
           }`}

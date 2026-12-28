@@ -361,6 +361,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMob
     sections.ops.length === 1 &&
     sections.ops[0]?.key === 'inspection.dashboard';
 
+  // Lock background page scroll while mobile drawer is open on phones/PWA
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileOpen]);
+
   const handleSelectSection = (sec: SectionId) => {
     hapticTap();
     clearHoverTimers();
@@ -702,7 +712,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMob
             className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
             onClick={() => onCloseMobile?.()}
           />
-          <aside className="app-sidenav relative z-10 w-[300px] max-w-[88vw] h-full glass-subpanel shadow-2xl pt-safe flex flex-col animate-panel-enter">
+          <aside className="app-sidenav relative z-10 w-[300px] max-w-[88vw] h-[100dvh] glass-subpanel shadow-2xl pt-safe flex flex-col animate-panel-enter">
             <div className="flex items-center justify-between px-4 h-14 border-b border-slate-200/70 dark:border-slate-800/80 shrink-0">
               <div className="flex items-center gap-2">
                 <span className="w-7 h-7 rounded-lg neu-btn-primary text-white flex items-center justify-center">
@@ -759,7 +769,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMob
 
             <div className="px-3 py-2 shrink-0">{renderPlantSwitcher()}</div>
 
-            <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
+            <nav
+              className="flex-1 overflow-y-auto overscroll-contain px-3 py-2 space-y-1"
+              data-lenis-prevent
+            >
               {activeItems.map((item, idx) => renderNavLink(item, idx))}
             </nav>
 

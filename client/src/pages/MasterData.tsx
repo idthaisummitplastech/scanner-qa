@@ -32,6 +32,7 @@ import { MasterLinkPicker, LinkOptionItem } from '../components/MasterLinkPicker
 import { AreaPartLinkModal } from '../components/AreaPartLinkModal';
 import { QrBarcodeScannerModal } from '../components/QrBarcodeScannerModal';
 import { ProcessFlowBuilder } from '../components/ProcessFlowBuilder';
+import { SearchableSelect } from '../components/SearchableSelect';
 import { DetailCardsSkeleton, TableRowsSkeleton } from '../components/Skeleton';
 
 type TabKey = 'parts' | 'subparts' | 'ng_types' | 'qgates' | 'areas' | 'flow_chain' | 'references';
@@ -317,9 +318,11 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
     const [partPage, setPartPage] = useState(1);
     const [partSearch, setPartSearch] = useState('');
     const [partCheckArea, setPartCheckArea] = useState('');
+    const [partModelFilter, setPartModelFilter] = useState('');
     const [partAreaFilter, setPartAreaFilter] = useState('');
     const [partActiveFilter, setPartActiveFilter] = useState('');
     const [checkAreas, setCheckAreas] = useState<string[]>([]);
+    const [partModels, setPartModels] = useState<string[]>([]);
 
     // NG Types state
     const [ngTypes, setNgTypes] = useState<NgTypeItem[]>([]);
@@ -442,6 +445,8 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             setPartPage(1);
             setNgPage(1);
             setPartAreaFilter('');
+            setPartModelFilter('');
+            setPartCheckArea('');
         }
     }, [forcedPlant, plant]);
 
@@ -474,15 +479,20 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
         const qs = new URLSearchParams({ page: String(partPage), plant });
         if (partSearch.trim()) qs.set('search', partSearch.trim());
         if (partCheckArea) qs.set('check_area', partCheckArea);
+        if (partModelFilter) qs.set('model', partModelFilter);
         if (partAreaFilter) qs.set('working_area_id', partAreaFilter);
         if (partActiveFilter) qs.set('active', partActiveFilter);
-        const res = await apiRequest<{ items: PartItem[]; check_areas: string[]; total: number }>(
-            `/master/parts?${qs.toString()}`
-        );
+        const res = await apiRequest<{
+            items: PartItem[];
+            check_areas: string[];
+            models?: string[];
+            total: number;
+        }>(`/master/parts?${qs.toString()}`);
         setParts(res.items);
         setPartTotal(res.total);
         setCheckAreas(res.check_areas);
-    }, [plant, partPage, partSearch, partCheckArea, partAreaFilter, partActiveFilter]);
+        setPartModels(res.models || []);
+    }, [plant, partPage, partSearch, partCheckArea, partModelFilter, partAreaFilter, partActiveFilter]);
 
     const loadNgTypes = useCallback(async () => {
         const qs = new URLSearchParams({ page: String(ngPage), plant });
@@ -774,6 +784,8 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                         setPartPage(1);
                                         setNgPage(1);
                                         setPartAreaFilter('');
+                                        setPartModelFilter('');
+                                        setPartCheckArea('');
                                     }}
                                     className={`px-3 py-2 transition ${
                                         plant === p
@@ -863,6 +875,8 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                     setPartPage(1);
                                     setNgPage(1);
                                     setPartAreaFilter('');
+                                    setPartModelFilter('');
+                                    setPartCheckArea('');
                                     setCopiedSwitchPlant(null);
                                 }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
@@ -1015,7 +1029,7 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
             {tab === 'parts' && (
                 <section className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-4">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 min-w-0">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                                 <input
                                     aria-label="Cari part master"
@@ -1036,6 +1050,19 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                     <QrCode size={15} />
                                 </button>
                             </div>
+                            <SearchableSelect
+                                ariaLabel="Filter Model Part"
+                                placeholder="Semua Model"
+                                searchPlaceholder="Cari model..."
+                                emptyText="Model tidak ditemukan."
+                                clearable
+                                value={partModelFilter}
+                                options={partModels.map((m) => ({ value: m, label: m }))}
+                                onChange={(val) => {
+                                    setPartPage(1);
+                                    setPartModelFilter(val);
+                                }}
+                            />
                             <select
                                 aria-label="Filter Check Area"
                                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white"
@@ -1082,34 +1109,53 @@ export const MasterData: React.FC<{ forcedPlant?: PlantCode }> = ({ forcedPlant 
                                 <option value="false">Nonaktif</option>
                             </select>
                         </div>
-                        <button
-                            type="button"
-                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold transition shrink-0"
-                            onClick={() =>
-                                setPartModal({
-                                    id: 0,
-                                    plant,
-                                    part_number: '',
-                                    check_area_code: 'AS1',
-                                    material_description: '',
-                                    model: '',
-                                    product_type: 'Finished Goods',
-                                    manufactured_by: plant,
-                                    customer: '',
-                                    delivery_by: '',
-                                    supplier_name: '',
-                                    supplier_nick_name: '',
-                                    unique_code: '',
-                                    barcode_aliases_text: '',
-                                    working_area_ids: [],
-                                    subpart_ids: [],
-                                    ng_type_ids: [],
-                                    is_active: true,
-                                })
-                            }
-                        >
-                            <Plus size={15} /> Tambah Part
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                            {(partSearch || partModelFilter || partCheckArea || partAreaFilter || partActiveFilter) && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setPartSearch('');
+                                        setPartModelFilter('');
+                                        setPartCheckArea('');
+                                        setPartAreaFilter('');
+                                        setPartActiveFilter('');
+                                        setPartPage(1);
+                                    }}
+                                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-rose-400 text-xs font-medium text-slate-600 dark:text-slate-300 transition shrink-0"
+                                    title="Reset semua filter Part Master"
+                                >
+                                    <X size={14} /> Reset
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold transition shrink-0"
+                                onClick={() =>
+                                    setPartModal({
+                                        id: 0,
+                                        plant,
+                                        part_number: '',
+                                        check_area_code: 'AS1',
+                                        material_description: '',
+                                        model: '',
+                                        product_type: 'Finished Goods',
+                                        manufactured_by: plant,
+                                        customer: '',
+                                        delivery_by: '',
+                                        supplier_name: '',
+                                        supplier_nick_name: '',
+                                        unique_code: '',
+                                        barcode_aliases_text: '',
+                                        working_area_ids: [],
+                                        subpart_ids: [],
+                                        ng_type_ids: [],
+                                        is_active: true,
+                                    })
+                                }
+                            >
+                                <Plus size={15} /> Tambah Part
+                            </button>
+                        </div>
                     </div>
 
                     {/* Mobile Cards for Part Master */}

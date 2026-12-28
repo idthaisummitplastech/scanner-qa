@@ -23,12 +23,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     const root = document.documentElement;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (theme === 'dark') {
       root.classList.add('dark');
       root.classList.remove('light');
+      if (metaTheme) metaTheme.setAttribute('content', '#090d16');
     } else {
       root.classList.remove('dark');
       root.classList.add('light');
+      if (metaTheme) metaTheme.setAttribute('content', '#f8fafc');
     }
     localStorage.setItem('qgate_theme', theme);
   }, [theme]);

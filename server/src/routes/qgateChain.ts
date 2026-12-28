@@ -78,11 +78,16 @@ router.get('/parts', async (req, res) => {
         }
         const plant = normalizePlantFilter(req.query.plant);
         const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+        const model = typeof req.query.model === 'string' ? req.query.model.trim().slice(0, 120) : '';
         const params: unknown[] = [];
         const conds: string[] = ['pv.is_active = true'];
         if (plant) {
             params.push(plant);
             conds.push(`pv.plant = $${params.length}`);
+        }
+        if (model) {
+            params.push(model);
+            conds.push(`lower(btrim(pv.model)) = lower($${params.length})`);
         }
         let orderBySql = 'ORDER BY pv.part_number ASC, pv.id ASC';
         if (q) {
@@ -115,15 +120,35 @@ router.get('/parts', async (req, res) => {
                 pv.part_number ASC,
                 pv.id ASC`;
         }
-        const resParts = await pool.query(
-            `SELECT pv.id, pv.part_number, pv.material_description, pv.model, pv.customer, pv.plant, pv.flow_template_id
-             FROM part_variants pv
-             WHERE ${conds.join(' AND ')}
-             ${orderBySql}
-             LIMIT 500`,
-            params
-        );
-        return res.json({ success: true, items: resParts.rows });
+        const [resParts, resModels] = await Promise.all([
+            pool.query(
+                `SELECT pv.id, pv.part_number, pv.material_description, pv.model, pv.customer, pv.plant, pv.flow_template_id
+                 FROM part_variants pv
+                 WHERE ${conds.join(' AND ')}
+                 ${orderBySql}
+                 LIMIT 500`,
+                params
+            ),
+            plant
+                ? pool.query(
+                      `SELECT DISTINCT btrim(model) AS model
+                       FROM part_variants
+                       WHERE is_active = true AND plant = $1 AND model IS NOT NULL AND btrim(model) <> ''
+                       ORDER BY btrim(model) ASC`,
+                      [plant]
+                  )
+                : pool.query(
+                      `SELECT DISTINCT btrim(model) AS model
+                       FROM part_variants
+                       WHERE is_active = true AND model IS NOT NULL AND btrim(model) <> ''
+                       ORDER BY btrim(model) ASC`
+                  ),
+        ]);
+        return res.json({
+            success: true,
+            items: resParts.rows,
+            models: resModels.rows.map((r) => r.model as string),
+        });
     } catch (e) {
         return respondError(res, e);
     }

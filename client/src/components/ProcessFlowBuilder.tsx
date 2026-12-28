@@ -148,6 +148,8 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
     // Bulk assign parts modal state
     const [assignOpen, setAssignOpen] = useState(false);
     const [partSearch, setPartSearch] = useState('');
+    const [partModelFilter, setPartModelFilter] = useState('');
+    const [partModels, setPartModels] = useState<string[]>([]);
     const [partList, setPartList] = useState<PartOptionLite[]>([]);
     const [selectedPartIds, setSelectedPartIds] = useState<number[]>([]);
     const [loadingParts, setLoadingParts] = useState(false);
@@ -428,15 +430,17 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
     };
 
     const loadPartsForAssign = useCallback(
-        async (searchText: string) => {
+        async (searchText: string, modelFilter: string) => {
             setLoadingParts(true);
             try {
                 const params = new URLSearchParams({ plant });
                 if (searchText.trim()) params.set('q', searchText.trim());
-                const res = await apiRequest<{ items: PartOptionLite[] }>(
+                if (modelFilter.trim()) params.set('model', modelFilter.trim());
+                const res = await apiRequest<{ items: PartOptionLite[]; models?: string[] }>(
                     `/qgate-chain/parts?${params.toString()}`
                 );
                 setPartList(res.items || []);
+                if (res.models) setPartModels(res.models);
             } catch (err) {
                 setError(toFriendlyErrorMessage(err));
             } finally {
@@ -450,15 +454,16 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
         if (!activeTemplate || !capabilities.can_edit) return;
         setAssignOpen(true);
         setPartSearch('');
+        setPartModelFilter('');
         setSelectedPartIds((activeTemplate.linked_parts || []).map((p) => p.id));
-        await loadPartsForAssign('');
+        await loadPartsForAssign('', '');
     };
 
     useEffect(() => {
         if (!assignOpen) return;
-        const t = window.setTimeout(() => void loadPartsForAssign(partSearch), 220);
+        const t = window.setTimeout(() => void loadPartsForAssign(partSearch, partModelFilter), 220);
         return () => window.clearTimeout(t);
-    }, [assignOpen, partSearch, loadPartsForAssign]);
+    }, [assignOpen, partSearch, partModelFilter, loadPartsForAssign]);
 
     const handleSavePartAssignment = async () => {
         if (!activeTemplate) return;
@@ -1113,7 +1118,7 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
                         </div>
 
                         <div className="my-3 flex flex-wrap items-center gap-2">
-                            <div className="relative flex-1">
+                            <div className="relative flex-1 min-w-[180px]">
                                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                                 <input
                                     type="text"
@@ -1123,6 +1128,19 @@ export const ProcessFlowBuilder: React.FC<{ plant: PlantCode }> = ({ plant }) =>
                                     className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                                 />
                             </div>
+                            <select
+                                aria-label="Filter Model Part"
+                                value={partModelFilter}
+                                onChange={(e) => setPartModelFilter(e.target.value)}
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                            >
+                                <option value="">Semua Model</option>
+                                {partModels.map((m) => (
+                                    <option key={m} value={m}>
+                                        {m}
+                                    </option>
+                                ))}
+                            </select>
                             <button
                                 type="button"
                                 onClick={() =>

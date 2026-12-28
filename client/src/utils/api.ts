@@ -78,10 +78,12 @@ export async function saveOrDownloadBlob(blob: Blob, filename: string): Promise<
   const a = document.createElement('a');
   a.href = url;
   a.download = safeName;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.URL.revokeObjectURL(url);
+  // Delay revoke so mobile Chrome/Safari PWA finishes reading the blob asynchronously
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
 }
 
 export async function downloadAuthenticatedFile(endpoint: string, fallbackName: string): Promise<void> {

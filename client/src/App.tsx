@@ -106,7 +106,7 @@ const ProtectedLayout: React.FC<{
 
   if (user?.must_change_password) {
     return (
-      <div className="flex items-center justify-center min-h-[calc(100vh-3.5rem)] p-4 bg-slate-100 dark:bg-[#090d16]">
+      <div className="flex items-center justify-center min-h-[calc(100dvh-3.5rem)] p-4 bg-slate-100 dark:bg-[#090d16]">
         <ChangePasswordModal
           isOpen={true}
           isForced={true}
@@ -125,7 +125,7 @@ const ProtectedLayout: React.FC<{
   }
 
   return (
-    <div className="flex flex-1 min-h-[calc(100vh-3.5rem)]">
+    <div className="flex flex-1 min-h-[calc(100dvh-3.5rem)]">
       <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={onCloseMobileMenu} />
       <main className="min-w-0 flex-1 bg-slate-100 dark:bg-[#090d16] pb-28 md:pb-8 transition-colors duration-200">
         <AnimatedRouteStage routeKey={routeLocation.pathname}>
@@ -204,7 +204,7 @@ const AppShell: React.FC = () => {
   const renderScannerRoute = () => {
     if (isAuthenticated && user && !user.must_change_password) {
       return (
-        <div className="flex flex-1 min-h-[calc(100vh-3.5rem)]">
+        <div className="flex flex-1 min-h-[calc(100dvh-3.5rem)]">
           <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
           <main className="min-w-0 flex-1 bg-slate-100 dark:bg-[#090d16] pb-24 md:pb-6 transition-colors duration-200">
             <PublicScanner />
@@ -224,7 +224,7 @@ const AppShell: React.FC = () => {
         mobileMenuOpen={mobileMenuOpen}
         closeMobileMenu={() => setMobileMenuOpen(false)}
       />
-      <div className="min-h-screen bg-slate-100 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors duration-200">
+      <div className="min-h-[100dvh] bg-slate-100 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors duration-200">
         <Navbar
           showMenuButton={showMobileMenuButton}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}

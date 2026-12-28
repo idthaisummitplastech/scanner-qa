@@ -275,10 +275,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsNotifOpen(false);
     };
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('pointerdown', onDown);
       document.removeEventListener('keydown', onKey);
     };
   }, [isNotifOpen]);
@@ -624,7 +624,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, showMenuButton
                       </button>
 
                       {isNotifOpen && (
-                        <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-[430px] max-w-[calc(100vw-1.5rem)] rounded-2xl glass-modal shadow-2xl z-50 overflow-hidden text-left animate-panel-enter">
+                        <div className="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top,0px))] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-[430px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5.5rem)] rounded-2xl glass-modal shadow-2xl z-50 overflow-hidden text-left animate-panel-enter">
                           <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-200/70 dark:border-slate-800 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-xs font-extrabold text-slate-900 dark:text-white">

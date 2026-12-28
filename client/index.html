@@ -8,6 +8,7 @@
     <meta name="theme-color" content="#090d16" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>System-QGate | Industrial Quality Inspection & Barcode Video Gateway</title>
     <meta name="description" content="System-QGate - Multi-Station Quality Inspection & Barcode Video SOP Gateway System" />
@@ -18,18 +19,21 @@
       (function() {
         try {
           const theme = localStorage.getItem('qgate_theme') || 'dark';
+          const metaTheme = document.querySelector('meta[name="theme-color"]');
           if (theme === 'dark') {
             document.documentElement.classList.add('dark');
             document.documentElement.classList.remove('light');
+            if (metaTheme) metaTheme.setAttribute('content', '#090d16');
           } else {
             document.documentElement.classList.remove('dark');
             document.documentElement.classList.add('light');
+            if (metaTheme) metaTheme.setAttribute('content', '#f8fafc');
           }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="bg-slate-100 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 font-['Plus_Jakarta_Sans',sans-serif] antialiased selection:bg-teal-500 selection:text-white min-h-screen">
+  <body class="bg-slate-100 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 font-['Plus_Jakarta_Sans',sans-serif] antialiased selection:bg-teal-500 selection:text-white min-h-[100dvh]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
@@ -28,6 +28,29 @@ interface BottomTab {
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) => {
   const { user } = useAuth();
   const prefersReduced = useReducedMotion();
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  // Auto-hide bottom dock while mobile virtual keyboard is open so it never covers active inputs
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const baseHeight = Math.max(window.innerHeight, vv.height);
+    const onResize = () => {
+      const ratio = vv.height / Math.max(1, baseHeight);
+      const activeTag = document.activeElement?.tagName;
+      const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+      setKeyboardOpen(ratio < 0.76 && isTyping);
+    };
+    vv.addEventListener('resize', onResize);
+    window.addEventListener('focusin', onResize);
+    window.addEventListener('focusout', onResize);
+    return () => {
+      vv.removeEventListener('resize', onResize);
+      window.removeEventListener('focusin', onResize);
+      window.removeEventListener('focusout', onResize);
+    };
+  }, []);
 
   const tabs = useMemo<BottomTab[]>(() => {
     const keys = new Set((user?.menus || []).map((m) => m.key));
@@ -56,6 +79,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
     }
     return list.slice(0, 4);
   }, [user?.menus]);
+
+  if (keyboardOpen) return null;
 
   return (
     <div className="app-bottom-nav md:hidden fixed bottom-0 inset-x-0 z-40 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pointer-events-none">

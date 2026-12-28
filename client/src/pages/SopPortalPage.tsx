@@ -22,8 +22,10 @@ interface SopDocSummary {
     category: 'pengguna' | 'operasional' | 'teknis';
     has_markdown: boolean;
     has_pdf: boolean;
+    has_pptx?: boolean;
     md_size_bytes: number;
     pdf_size_bytes: number;
+    pptx_size_bytes?: number;
     updated_at: string;
 }
 
@@ -202,12 +204,12 @@ export const SopPortalPage: React.FC = () => {
         [docs, selectedId]
     );
 
-    const handleDownload = async (doc: SopDocSummary, format: 'pdf' | 'md') => {
+    const handleDownload = async (doc: SopDocSummary, format: 'pdf' | 'pptx' | 'md') => {
         const busyKey = `${doc.id}:${format}`;
         setDownloading(busyKey);
         setError(null);
         try {
-            const ext = format === 'pdf' ? 'pdf' : 'md';
+            const ext = format === 'pdf' ? 'pdf' : format === 'pptx' ? 'pptx' : 'md';
             await downloadAuthenticatedFile(
                 `/sop/download/${doc.id}?format=${format}`,
                 `${doc.id}.${ext}`
@@ -319,7 +321,11 @@ export const SopPortalPage: React.FC = () => {
                                 >
                                     <div className="flex items-start justify-between gap-2">
                                         <span className="rounded-md bg-slate-200/80 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700 dark:text-slate-300">
-                                            {doc.category === 'pengguna' ? 'SOP Pengguna' : 'SOP Operasional'}
+                                            {doc.category === 'pengguna'
+                                                ? 'SOP Pengguna'
+                                                : doc.category === 'teknis'
+                                                  ? 'PRD & Arsitektur'
+                                                  : 'SOP Operasional'}
                                         </span>
                                         <span className="text-[10px] text-slate-500">
                                             Update {new Date(doc.updated_at).toLocaleDateString('id-ID')}
@@ -351,6 +357,24 @@ export const SopPortalPage: React.FC = () => {
                                                     <FileDown className="w-3.5 h-3.5" />
                                                 )}
                                                 Unduh PDF ({formatSize(doc.pdf_size_bytes)})
+                                            </button>
+                                        )}
+                                        {doc.has_pptx && (
+                                            <button
+                                                type="button"
+                                                disabled={downloading === `${doc.id}:pptx`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    void handleDownload(doc, 'pptx');
+                                                }}
+                                                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-white"
+                                            >
+                                                {downloading === `${doc.id}:pptx` ? (
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                ) : (
+                                                    <FileDown className="w-3.5 h-3.5" />
+                                                )}
+                                                Unduh PPTX ({formatSize(doc.pptx_size_bytes || 0)})
                                             </button>
                                         )}
                                         {doc.has_markdown && (
